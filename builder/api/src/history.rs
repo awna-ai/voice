@@ -20,6 +20,14 @@ use voice_ingest::{
 pub(crate) const FIND: &str = "Voice couldn't find that assistant. Close it and open it again.";
 pub(crate) const ELSEWHERE: &str =
     "This assistant keeps its history outside your Claude folder. Use the voice command for it.";
+pub(crate) const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't read yet. Read it with crew_decisions.py from your copy of Voice instead.";
+/// The app can't keep a compartment map's fences yet, so its history readers stop for a member with one.
+fn no_compartment_map(member: &Member) -> Result<()> {
+    if member.extra.contains_key("compartments") {
+        return Err(failure(COMPARTMENTS));
+    }
+    Ok(())
+}
 pub(crate) const PERMISSION: &str =
     "Voice needs your permission before it reads anything. Give it in the first step.";
 pub(crate) fn failure(message: &str) -> Failure {
@@ -96,6 +104,7 @@ pub fn can_read_in(home: &Path, request: SlugRequest) -> Result<()> {
 }
 pub fn claude_code_folders_in(home: &Path, request: SlugRequest) -> Result<ClaudeCodeFolders> {
     let member = readable(home, &request.slug)?;
+    no_compartment_map(&member)?;
     let projects = home.join(".claude/projects");
     if !projects.try_exists().map_err(|_| failure(FOLDERS))? {
         return Ok(ClaudeCodeFolders {
@@ -136,6 +145,7 @@ pub fn read_claude_code_in(
     progress: &mut dyn FnMut(ReadProgress),
 ) -> Result<ReadCounts> {
     let (member, _lock) = locked(home, &request.slug)?;
+    no_compartment_map(&member)?;
     let projects = home.join(".claude/projects");
     if !projects.try_exists().map_err(|_| failure(READ))? {
         return Ok(empty_read_counts());
@@ -421,6 +431,7 @@ pub fn read_claudeai_in(
 }
 pub fn merge_histories_in(home: &Path, request: SlugRequest) -> Result<MergeCounts> {
     let (member, _lock) = locked(home, &request.slug)?;
+    no_compartment_map(&member)?;
     let names = private::list_private(home, &request.slug).map_err(|_| failure(MERGE))?;
     let discovered = corpus::discover(&names, "decisions.jsonl");
     if discovered.is_empty() {
