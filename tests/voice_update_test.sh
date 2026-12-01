@@ -91,12 +91,39 @@ echo 'discard gate stdout'
 echo 'discard gate stderr' >&2
 exit "$(cat "$CASE/gate-code")"
 STUB
+cat >"$tmp/bin/clock" <<'STUB'
+#!/bin/bash
+case "$1" in
+  +%H) cat "$CASE/hour" ;;
+  +%s) if [ -f "$CASE/now" ]; then cat "$CASE/now"; else /bin/date +%s; fi ;;
+esac
+STUB
+cat >"$tmp/bin/ps" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >>"$CASE/ps-calls"
+[ ! -f "$CASE/ps-fail" ] || exit 1
+[ -f "$CASE/processes" ] || exit 0
+while read -r pid rest; do
+  if [ ! -f "$CASE/stubborn" ] && [ -f "$CASE/kill" ] && grep -Fxq -- "-TERM $pid" "$CASE/kill"; then continue; fi
+  printf '%s %s\n' "$pid" "$rest"
+done <"$CASE/processes"
+STUB
+cat >"$tmp/bin/kill" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >>"$CASE/kill"
+STUB
+cat >"$tmp/bin/open" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >>"$CASE/open"
+[ ! -f "$CASE/open-fail" ]
+STUB
 chmod +x "$tmp/bin/"*
 new_case() {
   export CASE="$tmp/case-$1"
   mkdir -p "$CASE/home"
   home="$CASE/home"
   state="$home/.local/state/voice/update"
+  echo 12 >"$CASE/hour"
   echo good >"$CASE/build-mode"
   echo 0 >"$CASE/gate-code"
 }
@@ -112,7 +139,9 @@ run() {
     VOICE_UPDATE_NET_GIT="$tmp/bin/net-git" VOICE_UPDATE_BUILD_CMD="$tmp/bin/build" \
     VOICE_UPDATE_INSTALL_CMD="$tmp/bin/install" VOICE_UPDATE_NOTIFY="$tmp/bin/notify" \
     VOICE_UPDATE_GATE="${gate_path-$tmp/bin/gate}" \
-    bash "$source" "$@" >"$CASE/out" 2>"$CASE/err" || rc=$?
+    VOICE_UPDATE_DATE="$tmp/bin/clock" VOICE_UPDATE_PS="$tmp/bin/ps" \
+    VOICE_UPDATE_KILL="$tmp/bin/kill" VOICE_UPDATE_OPEN="$tmp/bin/open" VOICE_UPDATE_QUIT_WAIT=1 \
+    /bin/bash "$source" "$@" >"$CASE/out" 2>"$CASE/err" || rc=$?
 }
 status() {
   [ "$rc" = "$1" ] || { cat "$CASE/out" "$CASE/err" >&2; fail "expected exit $1, got $rc"; }
@@ -379,7 +408,139 @@ build_output() {
   contains "$state/last-build.log" "$green"
   if grep -Fq "$first_green" "$state/last-build.log"; then fail 'build log was appended'; fi
 }
-fixups='atomic_copy off_main read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output'
+# A fake bundle and fixed clock make process ages independent of the test's duration.
+relaunch_fixture() {
+  new_case "$1"
+  app="$home/Applications/Voice.app"
+  executable='Voice [test] & app'
+  exe="$app/Contents/MacOS/$executable"
+  mkdir -p "$state" "$app/Contents/MacOS"
+  /usr/bin/plutil -create xml1 "$app/Contents/Info.plist"
+  /usr/bin/plutil -insert CFBundleExecutable -string "$executable" "$app/Contents/Info.plist"
+  echo "$green" >"$state/installed-commit"
+  echo installed >"$state/installed-at"
+  epoch=$(stat -f %m "$state/installed-at")
+  echo "$((epoch + 100))" >"$CASE/now"
+  echo 04 >"$CASE/hour"
+  printf '123 10:00 %s\n' "$exe" >"$CASE/processes"
+}
+no_relaunch() {
+  status 0
+  lines kill 0
+  lines open 0
+  if [ -f "$state/update.log" ] && grep -Eq 'relaunched Voice|did not quit|could not reopen' "$state/update.log"; then
+    fail 'unexpected relaunch log'
+  fi
+}
+relaunch_success() {
+  status 0
+  printf '%s\n' '-TERM 123' >"$CASE/expected-kill"
+  cmp "$CASE/expected-kill" "$CASE/kill" || fail 'wrong quit signal or pid'
+  lines open 1
+  [ "$(cat "$CASE/open")" = "$app" ] || fail 'opened wrong app'
+  contains "$state/update.log" "relaunched Voice: it started before the install of $short"
+}
+relaunch_current() {
+  relaunch_fixture relaunch-current
+  run
+  relaunch_success
+  lines build-cwd 0
+}
+relaunch_hours() {
+  for hour in 03 05; do
+    relaunch_fixture "relaunch-$hour"
+    echo "$hour" >"$CASE/hour"
+    run
+    no_relaunch
+    lines ps-calls 0
+  done
+}
+relaunch_new() {
+  relaunch_fixture relaunch-new
+  printf '123 00:30 %s\n' "$exe" >"$CASE/processes"
+  run
+  no_relaunch
+}
+relaunch_absent() {
+  relaunch_fixture relaunch-absent
+  : >"$CASE/processes"
+  run
+  no_relaunch
+}
+relaunch_lookalikes() {
+  relaunch_fixture relaunch-lookalikes
+  printf '101 10:00 %s/Contents/MacOS/voice radio serve\n102 10:00 %s/Contents/MacOS/radio\n103 10:00 %s-helper\n104 10:00 /tmp/dev/target/debug/%s\n' \
+    "$app" "$app" "$exe" "$executable" >"$CASE/processes"
+  run
+  no_relaunch
+}
+relaunch_args() {
+  relaunch_fixture relaunch-args
+  printf '123 10:00 %s --flag\n' "$exe" >"$CASE/processes"
+  run
+  relaunch_success
+}
+relaunch_ages() {
+  relaunch_fixture relaunch-ages
+  echo "$((epoch + 1000))" >"$CASE/now"
+  printf '101 1-02:03:04 %s\n102 02:03:04 %s\n103 08:09 %s\n104 bad %s\n' "$exe" "$exe" "$exe" "$exe" >"$CASE/processes"
+  run
+  status 0
+  printf '%s\n' '-TERM 101' '-TERM 102' >"$CASE/expected-kill"
+  cmp "$CASE/expected-kill" "$CASE/kill" || fail 'wrong elapsed-time parsing'
+  lines open 1
+  contains "$state/update.log" "relaunched Voice: it started before the install of $short"
+}
+relaunch_stubborn() {
+  relaunch_fixture relaunch-stubborn
+  : >"$CASE/stubborn"
+  run
+  status 0
+  lines kill 1
+  contains "$CASE/kill" '-TERM 123'
+  lines open 0
+  contains "$state/update.log" 'Voice did not quit within 1 s; trying again on the next run'
+}
+relaunch_open_failure() {
+  relaunch_fixture relaunch-open-failure
+  : >"$CASE/open-fail"
+  run
+  status 0
+  lines kill 1
+  contains "$CASE/kill" '-TERM 123'
+  lines open 1
+  contains "$state/update.log" 'could not reopen Voice after quitting it'
+}
+relaunch_install() {
+  relaunch_fixture relaunch-install
+  # The process is newer than the prior install, but older than the install this run makes.
+  touch -t 202001010000 "$state/installed-at"
+  echo "$(( $(/bin/date +%s) + 10 ))" >"$CASE/now"
+  land
+  run
+  relaunch_success
+  installed
+  lines build-cwd 1
+}
+relaunch_dry() {
+  relaunch_fixture relaunch-dry
+  run --dry-run
+  no_relaunch
+}
+relaunch_locked() {
+  relaunch_fixture relaunch-locked
+  mkdir "$state/lock"
+  run
+  no_relaunch
+  contains "$state/update.log" 'another update is running; skipping'
+}
+relaunch_no_marker() {
+  relaunch_fixture relaunch-no-marker
+  rm "$state/installed-at"
+  run
+  no_relaunch
+}
+fixups='atomic_copy off_main read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker'
 if [ "$#" = 0 ]; then
   # The default list contains only the fixed function names above.
   # shellcheck disable=SC2086
@@ -582,4 +743,4 @@ lines install 0
 lines notify 0
 [ ! -e "$state/installed-commit" ] || fail 'original updater continued after re-exec'
 echo 'voice_update_test: case 12 passed'
-echo 'voice_update_test: all 12 original cases and 14 fix-up cases passed'
+echo 'voice_update_test: all 12 original cases, 14 fix-up cases and 13 relaunch cases passed'

@@ -12,6 +12,7 @@ real_cargo=$(command -v cargo || true)
 git -C "$repo" worktree add --quiet --detach "$tmp/wt" HEAD
 cp "$repo/scripts/ci-local.sh" "$tmp/wt/scripts/ci-local.sh"
 cp "$repo/tests/voice_update_test.sh" "$tmp/wt/tests/voice_update_test.sh"
+cp "$repo/tests/install_voice_updater_test.sh" "$tmp/wt/tests/install_voice_updater_test.sh"
 cd "$tmp/wt"
 commit() { git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=t -c user.email=t@example.invalid commit --allow-empty -qm "$1"; }
 # Stub every suite in the disposable checkout; scan the caller's real sources below.
@@ -87,7 +88,7 @@ done
 echo 'ci_local_test: usage passed'
 
 python_suites='crew_decisions crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe'
-shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh'
+shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh'
 prefix='VOICE_REQUIRE_PARITY=1 '
 if [ "$(uname -s)" = Darwin ]; then prefix+='VOICE_REQUIRE_SANDBOX=1 '; fi
 cat > "$tmp/trees" <<'GOLDEN'
@@ -105,6 +106,7 @@ GOLDEN
   echo 'bash tests/fetch_radio_test.sh'
   echo 'bash tests/build_mac_app_test.sh'
   echo 'bash tests/voice_update_test.sh'
+  echo 'bash tests/install_voice_updater_test.sh'
   echo 'bash tests/ci_local_test.sh'
   echo 'bash tests/verify_main_test.sh'
   echo "$shellcheck_line"
@@ -280,7 +282,7 @@ for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bo
   esac
   reset
 done
-for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json; do
+for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json; do
   case_name=$path
   change "$path"
   touched
@@ -302,6 +304,15 @@ for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_te
       no_tests ;;
     tests/voice_update_test.sh)
       expect_step 'bash tests/voice_update_test.sh'
+      no_tests ;;
+    scripts/install-voice-updater.sh)
+      expect_step 'bash tests/install_voice_updater_test.sh'
+      expect_step 'bash tests/crew_install_test.sh'
+      reject_step 'bash tests/voice_update_test.sh'
+      no_tests ;;
+    tests/install_voice_updater_test.sh)
+      expect_step 'bash tests/install_voice_updater_test.sh'
+      reject_step 'bash tests/voice_update_test.sh'
       no_tests ;;
     scripts/slack_select.py)
       expect_step 'bash tests/crew_install_test.sh'
