@@ -17,6 +17,7 @@ const SKIP: &str =
 const PERMISSION: &str =
     "Voice needs your permission before it reads anything. Give it in the first step.";
 const EXPORT_BAD: &str = "Voice couldn't read this download. Check it's the file claude.ai sent you, then choose it again.";
+const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't read yet. Read it with crew_decisions.py from your copy of Voice instead.";
 
 fn available() -> bool {
     let output = Command::new("/usr/bin/sandbox-exec")
@@ -208,6 +209,40 @@ fn claude_code_folders_dry_run_and_saved_read_match_the_api() {
         no_canary_in(&h.state());
         h.no_runs();
     }
+}
+
+#[test]
+fn a_compartment_map_is_refused_before_the_reader_starts() {
+    if !available() {
+        return;
+    }
+    let h = Home::new(true);
+    fs::write(
+        h.path.join(".claude/crew/pebble/private.json"),
+        json!({"compartments": "compartments.json"}).to_string(),
+    )
+    .unwrap();
+    for with_history in [false, true] {
+        if with_history {
+            h.code_history();
+        }
+        for dry_run in [true, false] {
+            assert_eq!(
+                reader_client::claude_code_folders(&h.path, &h.place(), slug())
+                    .unwrap_err()
+                    .message,
+                COMPARTMENTS
+            );
+            assert_eq!(
+                reader_client::read_claude_code(&h.path, &h.place(), read(dry_run), &mut |_| {})
+                    .unwrap_err()
+                    .message,
+                COMPARTMENTS
+            );
+            h.no_runs();
+        }
+    }
+    assert!(!h.state().join("decisions-claude-code.jsonl").exists());
 }
 
 #[test]
