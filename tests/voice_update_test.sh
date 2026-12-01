@@ -125,6 +125,7 @@ lines() {
 contains() { grep -Fq -- "$2" "$1" || fail "missing '$2' in $1"; }
 cleaned() {
   [ ! -e "$state/worktree" ] && [ ! -e "$state/lock" ] || fail 'scratch worktree or lock remains'
+  [ -z "$(find "$state" -maxdepth 1 -name 'unpack.*')" ] || fail 'unzip scratch remains'
   [ "$(git -C "$tmp/clone" worktree list --porcelain | grep -c '^worktree ')" = 1 ] || fail 'registered scratch worktree remains'
 }
 installed() {
@@ -132,6 +133,10 @@ installed() {
   grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$' "$state/installed-at" || fail 'missing install date'
   [ ! -e "$state/failed-commit" ] || fail 'failure marker remains'
   [ -d "$home/Applications/Voice.app" ] || fail 'app missing'
+  case "$(tail -n 1 "$CASE/install")" in
+    "$state"/unpack.*/Voice) ;;
+    *) fail 'unzip scratch was outside the state folder' ;;
+  esac
   cleaned
 }
 failed() {
@@ -220,11 +225,18 @@ cleanup_error() {
 # Fail after removing the worktree, only once a build has actually run.
 if [ -f "$CASE/build-cwd" ]; then
   case "${2:-}" in
-    "$HOME/.local/state/voice/update/worktree"|"$CASE"/tmp.*) exit 1 ;;
+    "$HOME/.local/state/voice/update/worktree"|"$HOME/.local/state/voice/update"/unpack.*) exit 1 ;;
   esac
 fi
 STUB
-  chmod +x "$home/.cargo/bin/rm"
+  cat >"$home/.cargo/bin/chmod" <<'STUB'
+#!/bin/bash
+/bin/chmod "$@"
+case "${3:-}" in
+  "$HOME/.local/state/voice/update"/unpack.*) exit 1 ;;
+esac
+STUB
+  chmod +x "$home/.cargo/bin/rm" "$home/.cargo/bin/chmod"
   run
   status 0
   installed
