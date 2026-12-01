@@ -32,9 +32,13 @@ if [ -n "$gate" ] && { [[ "$gate" != /* ]] || [ ! -f "$gate" ] || [ ! -x "$gate"
   exit 2
 fi
 if [ -n "$gate" ]; then
+  if ! target=$(/usr/bin/readlink -f "$gate") || [ -z "$target" ]; then
+    echo "install-voice-updater: the gate and its folder must belong to you or root and be writable only by their owner: $gate" >&2
+    exit 2
+  fi
   uid=$(id -u)
-  for path in "$gate" "$(dirname "$gate")"; do
-    if ! owner=$(stat -f %u "$path") || ! mode=$(stat -f %Lp "$path") ||
+  for path in "$(dirname "$gate")" "$target" "$(dirname "$target")"; do
+    if ! owner=$(stat -L -f %u "$path") || ! mode=$(stat -L -f %Lp "$path") ||
        { [ "$owner" != "$uid" ] && [ "$owner" != 0 ]; } || [ "$((8#$mode & 8#022))" != 0 ]; then
       echo "install-voice-updater: the gate and its folder must belong to you or root and be writable only by their owner: $gate" >&2
       exit 2
