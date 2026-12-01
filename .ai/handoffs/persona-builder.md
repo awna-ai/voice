@@ -2,6 +2,37 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## FC2.1: Voice's updater builds and installs from green (2026-12-01, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **What it is:** `scripts/voice-update.sh`, for a scheduler to run every 15 minutes (the LaunchAgent is FC2.2).
+  It fetches `refs/green/main` and `main` with Apple's `/usr/bin/git`, refuses a green commit that `main` does not
+  hold, runs the green copy of itself when it differs (renamed into place, never rewritten under a running
+  copy), takes an owned lock, and when green moved past `installed-commit` (or the app is missing) runs the
+  `VOICE_UPDATE_GATE` executable (exit 2 waits), builds the commit with `scripts/build-mac-app.sh` in a scratch
+  worktree under `~/.local/state/voice/update/` (private, 700), unzips the zip and runs its
+  `install.sh --no-open`. A failed commit is recorded, notified once, and not retried until green moves or
+  `--force`. `--dry-run` reports only. `tests/voice_update_test.sh` (macOS only) drives it with stand-ins and pins
+  the lines of the real build and installer it relies on; `ci-local.sh` runs it.
+- **Commits (Codex; committed by Claude):** brief `bd3bde1`, test `1f132c0` (red: script missing), code and
+  wiring `9a7e258`; fix-up 1 (the Verifier's must-fix and the reviews' should-fixes) brief `16cdc45`, tests
+  `0f0de1c`, code `d7479b7`; fix-up 2 (the repeat review's three small findings: the comment, the stale-lock
+  re-check, the unzip folder in the state folder) brief `c2f79a8`, tests `eed7b9f`, code `cf6ebb0` (25 lines, in
+  files the repeat Verifier read, so her pass holds).
+- **Verified (measured):** the suite 26 cases green, `ci_local_test` and shellcheck pass; my mutations (fetch
+  with plain `git`; `updater.sh` written in place) each red, restored with `cmp`. Codex's mutations: 6 then 13,
+  all red (provider-reported). **Verifier (Fable) on `9a7e258`: FAIL**, one must-fix (the in-place re-exec copy,
+  reproduced with two runs) and should-fixes, all in fix-up 1, with the security review's (green not checked to
+  be on `main`, a racy stale lock, the state folder readable by others). **Repeat Verifier (Opus) on `d7479b7`:
+  PASS**, 14 of 17 mutations killed (2 equivalent, 1 test gap closed in fix-up 2), and `worktree add --force`
+  checked to refuse a non-empty folder. Security review: on `9a7e258` one must-fix and three should-fixes (all in
+  fix-up 1); on the fix-ups no must-fix and one should-fix left open: a refused green is written to
+  `failed-commit`, so if green and main were ever fetched out of step, that green waits for the next green move
+  (one fetch takes both refs, and green only points at commits on main, so not expected; a candidate follow-up).
+- **Not verified:** a real build and install through the updater, a real scheduler (its PATH, and the local
+  network rule for Apple's git), the notification as macOS shows it. A run killed by a signal frees its lock but
+  leaves the build child running (noted, not fixed). Each green move is a cold build (no shared cargo cache).
+
 ## KT-F1: each Linux Secret Service item is labelled by its service (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached; V-Q26's rule).
