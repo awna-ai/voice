@@ -80,3 +80,33 @@ Call `no_compartment_map(&member)?;` in exactly three places, and nowhere else:
   `scripts/ci-local.sh`.
 - Commit nothing; leave the changes in the working tree. Summarise: files changed, the red result per test, and the
   green runs.
+
+## Fix-up 1 (the Verifier's must-fix and should-fixes)
+
+On a Mac the app doesn't call the `_in` functions for folders and reading: `builder/api/src/reader_client.rs`
+`claude_code_folders` and `read_claude_code` run them in the sandboxed `voice reader` child, and the parent passes
+through only the error sentences in `Judge::line`'s list. `history::COMPARTMENTS` isn't in it, so a Mac user sees
+"couldn't look through / read … Close it and open it again" instead. And when `~/.claude/projects` is missing, both
+client functions return an empty answer before the child (and its check) ever runs.
+
+1. **Red**, in `builder/cli/tests/reader_app.rs`, using its `Home` fixture ("Pebble") and the `available()` skip like
+   its other tests: `a_compartment_map_is_refused_before_the_reader_starts`. Write
+   `.claude/crew/pebble/private.json` as `{"compartments": "compartments.json"}`. Then, first with no
+   `.claude/projects` folder and again after `h.code_history()`: `reader_client::claude_code_folders` and
+   `reader_client::read_claude_code` with `read(true)` and `read(false)` each return `Err` whose `message` equals the
+   exact `COMPARTMENTS` sentence (copy it as a test constant); `h.no_runs()` after each pair; and
+   `.claude/state/pebble/decisions-claude-code.jsonl` does not exist at the end. Run
+   `cargo test --locked --jobs 2 -p voice-cli --test reader_app -- --test-threads=2` and record the red.
+2. **Green**, in the library only:
+   - `builder/api/src/history.rs`: make `no_compartment_map` `pub(crate)`. Nothing else changes there.
+   - `builder/api/src/reader_client.rs`: in `claude_code_folders` and `read_claude_code`, replace
+     `history::readable(home, &request.slug)?;` with
+     `history::no_compartment_map(&history::readable(home, &request.slug)?)?;`, so the check runs before
+     `projects` is looked at and before any run folder or child starts.
+   - In `Judge::line`'s list, add `history::COMPARTMENTS,` right after `history::ELSEWHERE,`, so a refusal from the
+     child (a map added after the parent's check) still reaches the user as written.
+3. **Checks**, all green: `cargo fmt --check`;
+   `cargo test --locked --jobs 2 -p voice-cli --test reader_app --test reader -- --test-threads=2`;
+   `cargo test --locked --jobs 2 -p voice-api --test history -- --test-threads=2`;
+   `cargo clippy --all-targets --locked --jobs 2 -- -D warnings`. Also prove the list entry the one way a test can't
+   reach it in time: say so in your summary rather than adding a racy test.
