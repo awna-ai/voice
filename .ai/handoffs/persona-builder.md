@@ -2,6 +2,30 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF52 with VF49: the stored-record readers drop what a later fence covers (2026-12-01, lane: V1)
+
+- **Status: built; Verifier and security review next, then the land.**
+- **The gap:** `mine` never opens a fenced folder, so a corpus holds a fenced record only when the fence was added
+  after mining. Python re-checked stored records only in `similar` and the live-log mine; `merge`, `chunk`, `split`
+  and `tally` passed such a record on, so `chunk` could write it into the training chunk sent to labelers. The Rust
+  `chunk`, `split` and `tally` had no compartment handling at all.
+- **Decided at pickup:** VF49 is the same fix (it also names `tally`), so one slice closes both cards. Python gets
+  one helper, `unfenced`, that drops whatever `record_compartment` fences and says how many records it left out on
+  stderr; `merge` counts inline and prints the same sentence once. `shingle` is left alone on purpose: it is the leak
+  check, and dropping fenced records there would hide a fenced record's text in a written document. The Rust `chunk`,
+  `split` (dry run included) and `tally` refuse a member with a map, as VF54 did for `mine`, `folders`, `merge` and
+  `similar`, naming the Python command that now handles it.
+- **Commits (Codex; committed by Claude, her sandbox can't write the worktree's git folder):** brief, tests, code,
+  this record.
+- **Verified:** the four new Python reader tests fail on `origin/main`'s script and pass on this one (measured);
+  `python3 -m unittest tests.crew_decisions_test` 309 run, OK (measured). Codex reported `cargo fmt --check`,
+  `cargo test --locked -p voice-cli --test compartment_refusal` (14 passed) and `cargo clippy` green, and all seven
+  call-site mutations red, restored by `cmp` (provider-reported).
+- **Not verified:** stored records with no `project` field: `record_compartment` needs one when a map is set. Every
+  writer in the script sets it (mine, live, mail, claude.ai, rounds), and one old chunk test fixture lacking it was
+  given one.
+- **Left:** VF55b (the Rust readers that can't refuse) still waits on V-Q34.
+
 ## VF55a: the app's history readers refuse a member with a compartment map (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
