@@ -18,7 +18,10 @@ printf '#!/bin/bash\nexit 0\n' >"$fixture_repo/scripts/voice-update.sh"
 cat >"$tmp/bin/launchctl" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >>"$CASE/launchctl"
-if [ "$1" = bootstrap ] && [ -f "$CASE/bootstrap-fail" ]; then exit 5; fi
+if [ "$1" = bootstrap ]; then
+  if [ -f "$CASE/bootstrap-fail" ]; then exit 5; fi
+  if [ -f "$CASE/bootstrap-fail-once" ]; then rm "$CASE/bootstrap-fail-once"; exit 5; fi
+fi
 if [ -f "$CASE/launchctl-code" ]; then exit "$(cat "$CASE/launchctl-code")"; fi
 STUB
 chmod +x "$tmp/bin/launchctl"
@@ -71,7 +74,8 @@ echo 'install_voice_updater_test: default passed'
 new_case gate
 gate="$tmp/bin/gate & check"
 printf '#!/bin/bash\nexit 0\n' >"$gate"
-chmod +x "$gate"
+chmod 755 "$gate"
+chmod 755 "$tmp/bin"
 run --gate "$gate"
 status 0
 value EnvironmentVariables.VOICE_UPDATE_GATE "$gate"
@@ -86,6 +90,19 @@ run
 status 0
 absent EnvironmentVariables
 echo 'install_voice_updater_test: gate, battery and reinstall passed'
+for unsafe in gate-mode folder-mode; do
+  new_case "$unsafe"
+  case "$unsafe" in
+    gate-mode) chmod 775 "$gate" ;;
+    folder-mode) chmod 777 "$tmp/bin" ;;
+  esac
+  run --gate "$gate"
+  status 2
+  [ ! -e "$home/Library" ] && [ ! -e "$state" ] && [ ! -e "$CASE/launchctl" ] || fail 'unsafe gate wrote files or called launchctl'
+  contains "$CASE/err" "install-voice-updater: the gate and its folder must belong to you or root and be writable only by their owner: $gate"
+  chmod 755 "$gate" "$tmp/bin"
+done
+echo 'install_voice_updater_test: unsafe gate modes passed'
 printf '#!/bin/bash\n' >"$tmp/not-executable"
 for refusal in relative not-executable folder missing-value battery uninstall unknown duplicate-gate duplicate-battery duplicate-uninstall; do
   new_case "$refusal"
@@ -123,11 +140,31 @@ contains "$CASE/out" "Removed ai.awna.voice.updater. Kept ~/Applications/Voice.a
 echo 3 >"$CASE/launchctl-code"
 run --uninstall
 status 0
+new_case uninstall-missing-checkout
+run
+status 0
+: >"$CASE/launchctl"
+saved_repo="$fixture_repo"
+fixture_repo="$tmp/checkout-gone"
+run --uninstall
+status 0
+[ ! -e "$dest" ] && [ -d "$state" ] || fail 'uninstall without checkout removed wrong files'
+printf 'bootout gui/%s/ai.awna.voice.updater\n' "$(id -u)" >"$CASE/expected"
+cmp "$CASE/expected" "$CASE/launchctl" || fail 'wrong uninstall without checkout call'
+fixture_repo="$saved_repo"
+echo 'install_voice_updater_test: uninstall without checkout passed'
 new_case bootstrap-failure
 : >"$CASE/bootstrap-fail"
 run
 status 1
-contains "$CASE/err" "install-voice-updater: launchctl could not load $dest"
+contains "$CASE/err" "install-voice-updater: launchctl could not load $dest; run this again to load it"
+[ "$(grep -c '^bootstrap ' "$CASE/launchctl")" = 2 ] || fail 'failed bootstrap was not retried'
+new_case bootstrap-retry
+: >"$CASE/bootstrap-fail-once"
+run
+status 0
+[ "$(grep -c '^bootstrap ' "$CASE/launchctl")" = 2 ] || fail 'transient bootstrap was not retried'
+echo 'install_voice_updater_test: bootstrap retry passed'
 new_case missing-updater
 saved_repo="$fixture_repo"
 fixture_repo="$tmp/missing"
@@ -152,4 +189,4 @@ env -u VOICE_UPDATE_REPO HOME="$home" VOICE_UPDATE_LAUNCHCTL="$tmp/bin/launchctl
   /bin/bash "$tmp/worktree/scripts/install-voice-updater.sh" >"$CASE/out" 2>"$CASE/err" || rc=$?
 status 0
 value ProgramArguments.1 "$fixture_repo/scripts/voice-update.sh"
-echo 'install_voice_updater_test: all 9 case groups passed'
+echo 'install_voice_updater_test: all 9 original case groups and 4 added cases passed'

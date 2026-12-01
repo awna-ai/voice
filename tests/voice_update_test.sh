@@ -101,7 +101,8 @@ STUB
 cat >"$tmp/bin/ps" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >>"$CASE/ps-calls"
-[ ! -f "$CASE/ps-fail" ] || exit 1
+# A failed scan can still have written partial output; it must never be used.
+if [ -f "$CASE/ps-fail" ]; then cat "$CASE/processes"; exit 1; fi
 [ -f "$CASE/processes" ] || exit 0
 while read -r pid rest; do
   if [ ! -f "$CASE/stubborn" ] && [ -f "$CASE/kill" ] && grep -Fxq -- "-TERM $pid" "$CASE/kill"; then continue; fi
@@ -439,12 +440,18 @@ relaunch_success() {
   lines open 1
   [ "$(cat "$CASE/open")" = "$app" ] || fail 'opened wrong app'
   contains "$state/update.log" "relaunched Voice: it started before the install of $short"
+  [ ! -e "$state/reopen-pending" ] || fail 'successful relaunch kept pending marker'
 }
 relaunch_current() {
   relaunch_fixture relaunch-current
   run
   relaunch_success
   lines build-cwd 0
+  printf '%s\n' "-xww -U $(id -u) -o pid=,etime=,command=" >"$CASE/expected-ps-line"
+  lines ps-calls 2
+  while IFS= read -r call; do
+    [ "$call" = "$(cat "$CASE/expected-ps-line")" ] || fail "wrong ps arguments: $call"
+  done <"$CASE/ps-calls"
 }
 relaunch_hours() {
   for hour in 03 05; do
@@ -499,7 +506,17 @@ relaunch_stubborn() {
   lines kill 1
   contains "$CASE/kill" '-TERM 123'
   lines open 0
-  contains "$state/update.log" 'Voice did not quit within 1 s; trying again on the next run'
+  [ -f "$state/reopen-pending" ] || fail 'quit timeout lost pending reopen'
+  contains "$state/update.log" 'Voice did not quit within 1 s; it reopens once it has quit'
+  : >"$CASE/processes"
+  echo 12 >"$CASE/hour"
+  run
+  status 0
+  lines kill 1
+  lines open 1
+  [ "$(cat "$CASE/open")" = "$app" ] || fail 'reopened wrong app'
+  contains "$state/update.log" 'reopened Voice after the 04:00 relaunch'
+  [ ! -e "$state/reopen-pending" ] || fail 'reopen kept pending marker'
 }
 relaunch_open_failure() {
   relaunch_fixture relaunch-open-failure
@@ -510,6 +527,51 @@ relaunch_open_failure() {
   contains "$CASE/kill" '-TERM 123'
   lines open 1
   contains "$state/update.log" 'could not reopen Voice after quitting it'
+  [ -f "$state/reopen-pending" ] || fail 'failed open lost pending reopen'
+  rm "$CASE/open-fail"
+  echo 12 >"$CASE/hour"
+  run
+  status 0
+  lines kill 1
+  lines open 2
+  [ "$(tail -n 1 "$CASE/open")" = "$app" ] || fail 'reopened wrong app'
+  contains "$state/update.log" 'reopened Voice after the 04:00 relaunch'
+  [ ! -e "$state/reopen-pending" ] || fail 'retry kept pending marker'
+}
+reopen_running() {
+  relaunch_fixture reopen-running
+  : >"$state/reopen-pending"
+  echo 12 >"$CASE/hour"
+  run
+  no_relaunch
+  lines ps-calls 1
+  [ ! -e "$state/reopen-pending" ] || fail 'running Voice kept pending marker'
+  [ ! -e "$state/update.log" ] || fail 'running Voice recovery logged work'
+}
+reopen_dry() {
+  relaunch_fixture reopen-dry
+  : >"$state/reopen-pending"
+  : >"$CASE/processes"
+  run --dry-run
+  no_relaunch
+  lines ps-calls 0
+  [ -f "$state/reopen-pending" ] || fail 'dry run removed pending marker'
+}
+relaunch_ps_failure() {
+  relaunch_fixture relaunch-ps-failure
+  : >"$CASE/ps-fail"
+  run
+  no_relaunch
+  lines ps-calls 1
+  [ ! -e "$state/reopen-pending" ] || fail 'failed first scan wrote pending marker'
+}
+relaunch_executable_missing() {
+  relaunch_fixture relaunch-executable-missing
+  /usr/bin/plutil -remove CFBundleExecutable "$app/Contents/Info.plist"
+  run
+  no_relaunch
+  lines ps-calls 0
+  contains "$state/update.log" "could not read Voice's executable name; not relaunching"
 }
 relaunch_install() {
   relaunch_fixture relaunch-install
@@ -540,7 +602,7 @@ relaunch_no_marker() {
   run
   no_relaunch
 }
-fixups='atomic_copy off_main read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker'
+fixups='atomic_copy off_main read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
 if [ "$#" = 0 ]; then
   # The default list contains only the fixed function names above.
   # shellcheck disable=SC2086
@@ -743,4 +805,4 @@ lines install 0
 lines notify 0
 [ ! -e "$state/installed-commit" ] || fail 'original updater continued after re-exec'
 echo 'voice_update_test: case 12 passed'
-echo 'voice_update_test: all 12 original cases, 14 fix-up cases and 13 relaunch cases passed'
+echo 'voice_update_test: all 12 original cases, 14 fix-up cases and 17 relaunch/reopen cases passed'
