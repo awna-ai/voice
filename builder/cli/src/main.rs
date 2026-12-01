@@ -1391,6 +1391,7 @@ fn split_corpus(
     }
     let home = home()?;
     let member = checked_member(&member_dir, &home)?;
+    refuse_compartment_map(&member, &member_dir, "split")?;
     let _lock = if dry_run {
         None
     } else {
@@ -1454,6 +1455,7 @@ fn json_at(home: &std::path::Path, slug: &str, argument: &str) -> Result<Vec<u8>
 fn chunk(member_dir: PathBuf, corpus: String, out_dir: String, size: u64) -> Result<()> {
     use voice_ingest::private::{private_folder, write_private_at};
     let (member, home) = member_and_home(&member_dir)?;
+    refuse_compartment_map(&member, &member_dir, "chunk")?;
     let _lock = history_lock_existing(&home, &member.slug, || nothing_yet(&member.slug))?;
     let records = corpus_at(&home, &member.slug, &corpus)?;
     let size = usize::try_from(size).map_err(|_| Error::Invalid("--size is too large".into()))?;
@@ -1493,6 +1495,7 @@ fn check_labels(
 fn tally(member_dir: PathBuf, corpus: String, labels: String, json: bool) -> Result<()> {
     use voice_steps::{input::read_objects, labels as steps};
     let (member, home) = member_and_home(&member_dir)?;
+    refuse_compartment_map(&member, &member_dir, "tally")?;
     let records = corpus_at(&home, &member.slug, &corpus)?;
     let given = read_objects(&labels, &json_at(&home, &member.slug, &labels)?)?;
     let rows = steps::tally(&corpus, &records, &labels, &given)?;

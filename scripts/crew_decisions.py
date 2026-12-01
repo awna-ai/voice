@@ -38,6 +38,7 @@ adds one open item, with the text as one argv element.
   merge [--in FILE...] [--train FILE...] [--rounds FILE...] --out decisions.jsonl
       Merge history and training inputs; question rounds keep their imported split and never
       move the history cutoff.
+      Records a fence now covers are left out, here and in chunk, split and tally.
   tally --corpus decisions.jsonl --labels labels.json [--json]
       Outcomes per decision category over the training split. Every training record must
       carry one label; a held-out record may carry a category but never a reason.
@@ -762,6 +763,22 @@ def record_compartment(c, record):
         return fold(project) == prefix or fold(project).startswith(prefix + "-")
     found = [(len(project_name(encode(folder))), name) for name, folder in declared_folders(c) if matches(folder)]
     return max(found)[1] if found else "p:" + project
+
+
+def report_fenced(command, count):
+    if count:
+        print(f"{command}: left out {count} {'record' if count == 1 else 'records'} from a fenced folder",
+              file=sys.stderr)
+
+
+def unfenced(m, records, command):
+    """Drop every stored record a fence covers today, so a record mined before its fence was added never
+    reaches a written file or a count. Without a compartment map every record is kept."""
+    if m.compartments is None:
+        return records
+    kept = [r for r in records if record_compartment(m.compartments, r) != "fenced"]
+    report_fenced(command, len(records) - len(kept))
+    return kept
 
 
 def cwd_of(args):
@@ -1690,7 +1707,12 @@ def tally_markdown(result):
 
 
 def cmd_tally(m, args):
-    result = tally(read_jsonl(args.corpus), json.loads(Path(args.labels).read_text()))
+    full = read_jsonl(args.corpus)
+    corpus = unfenced(m, full, "tally")
+    removed = {r["id"] for r in full} - {r["id"] for r in corpus}
+    labels = json.loads(Path(args.labels).read_text())
+    labels = {k: v for k, v in labels.items() if k not in removed}
+    result = tally(corpus, labels)
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else tally_markdown(result))
     return 0
 
@@ -1703,7 +1725,8 @@ def answer_fields(m):
 
 
 def cmd_split(m, args):
-    held = [r for r in read_jsonl(args.corpus) if r["kind"] == "question" and r["split"] == "heldout"]
+    corpus = unfenced(m, read_jsonl(args.corpus), "split")
+    held = [r for r in corpus if r["kind"] == "question" and r["split"] == "heldout"]
     write_jsonl(args.questions, [{k: r[k] for k in QUESTION_FIELDS} for r in held])
     write_jsonl(args.answers, [{k: r[k] for k in answer_fields(m)} for r in held])
     print(f"split {len(held)} held-out questions")
@@ -2818,12 +2841,16 @@ def cmd_merge(m, args):
     if not inputs:
         raise Failed("merge needs at least one input")
     by_id, seen, fixed_splits, duplicates, dropped = {}, set(), {}, 0, Counter()
+    fenced = 0
     for path, mode in inputs:
         for r in read_jsonl(path):
             if not isinstance(r, dict):
                 raise Failed(f"{path}: a line is not a JSON object")
             if mode == "round" and r.get("split") not in ("train", "heldout"):
                 raise Failed(f"{path}: round split must be train or heldout")
+            if m.compartments is not None and record_compartment(m.compartments, r) == "fenced":
+                fenced += 1
+                continue
             if r["id"] in seen:
                 duplicates += 1
                 continue
@@ -2838,6 +2865,7 @@ def cmd_merge(m, args):
             by_id[r["id"]] = r
             if mode != "history":
                 fixed_splits[r["id"]] = "train" if mode == "train" else r["split"]
+    report_fenced("merge", fenced)
     merged = sorted(by_id.values(), key=lambda r: (r["timestamp"], r["id"]))
     cutoff = mark_split([r for r in merged if r["id"] not in fixed_splits], args.holdout, args.cutoff)
     for r in merged:
@@ -3410,7 +3438,7 @@ def codebook(m):
 
 
 def cmd_chunk(m, args):
-    corpus = read_jsonl(args.corpus)
+    corpus = unfenced(m, read_jsonl(args.corpus), "chunk")
     train = [{k: v for k, v in r.items() if k not in ("fence_folder", "fence_folder_resolved")}
              for r in corpus if r["split"] == "train"]
     held = [{"kind": "question", **{k: r[k] for k in QUESTION_FIELDS}}
