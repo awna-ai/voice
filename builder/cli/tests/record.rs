@@ -538,6 +538,86 @@ fn refuses_member_state_outside_private_folder() {
     assert!(!f.home.join("elsewhere").exists());
 }
 
+fn assert_compartment_refusal(f: &Fixture, out: &Output) {
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let expected = format!(
+        "Ari keeps decisions by compartment, and voice record can't do that yet, so nothing was kept. \
+         From your copy of Voice, run this with the same flags instead: \
+         python3 scripts/crew_decisions.py --member {} record",
+        f.member.join("member.json").display(),
+    );
+    assert!(
+        text(&out.stderr).contains(&expected),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!f.log().exists());
+}
+
+#[test]
+fn refuses_a_member_with_a_compartment_map_in_member_json() {
+    let f = Fixture::new();
+    f.seed();
+    let path = f.member.join("member.json");
+    let mut member: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    member["compartments"] = json!("compartments.json");
+    fs::write(path, member.to_string()).unwrap();
+    assert_compartment_refusal(&f, &f.run(&args()));
+}
+
+#[test]
+fn refuses_a_member_with_a_compartment_map_in_private_json() {
+    let f = Fixture::new();
+    f.seed();
+    fs::write(
+        f.member.join("private.json"),
+        json!({"compartments": "compartments.json"}).to_string(),
+    )
+    .unwrap();
+    assert_compartment_refusal(&f, &f.run(&args()));
+}
+
+#[test]
+fn refuses_a_compartment_map_whatever_its_value() {
+    for value in [json!(null), json!({}), json!(1)] {
+        let f = Fixture::new();
+        f.seed();
+        let path = f.member.join("member.json");
+        let mut member: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        member["compartments"] = value;
+        fs::write(path, member.to_string()).unwrap();
+        assert_compartment_refusal(&f, &f.run(&args()));
+    }
+}
+
+#[test]
+fn refuses_a_compartment_map_before_reading_stdin() {
+    let f = Fixture::new();
+    f.seed();
+    let path = f.member.join("member.json");
+    let mut member: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    member["compartments"] = json!("compartments.json");
+    fs::write(path, member.to_string()).unwrap();
+    assert_compartment_refusal(
+        &f,
+        &f.stdin(&["--stdin"], stdin_row().to_string().as_bytes()),
+    );
+}
+
+#[test]
+fn help_still_works_with_a_compartment_map() {
+    let f = Fixture::new();
+    f.seed();
+    let path = f.member.join("member.json");
+    let mut member: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    member["compartments"] = json!("compartments.json");
+    fs::write(path, member.to_string()).unwrap();
+    let out = f.run(&["--help"]);
+    success(&out);
+    assert!(text(&out.stdout).contains("--ari-pick"));
+    assert!(!f.log().exists());
+}
+
 #[test]
 fn rule_without_value_before_answer() {
     let f = Fixture::new();
