@@ -2,6 +2,40 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF54: `voice mine`, `folders`, `merge` and `similar` refuse a member with a compartment map (2026-12-01, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** VF53 made `voice record` refuse a member with a `compartments` key; no other Rust command read the
+  map, so for such a member they worked as if no folder were fenced. Python's `mine`, `folders`, `merge` and
+  `similar` use it (fenced folders never opened, compartment filters, fenced records dropped).
+- **Decided at pickup, per command:** these four **refuse**, as `record` does, naming the Python command of the
+  same name (no script calls the Rust four for a member with a map, checked by search). `build`, `refresh`,
+  `interview` and `keep` also read the history, but a member with a map runs `refresh`, `keep` and `interview draft`
+  through its growth loop, so a refusal there would stop that loop: they need the port, filed as **VF55**
+  `oYRU8AVu` (Backlog, blocked by VF54) together with the app's history reader (`builder/api/src/history.rs`).
+  `tally`, `split`, `score` and the rest match Python, whose versions don't read the map. The `claudeai` commands have
+  no Python counterpart and no folders to fence.
+- **The change:** one helper, `refuse_compartment_map`, in `builder/cli/src/main.rs`, called in the four commands
+  right after the member is read and before any transcript, corpus, lock or state folder is touched (`similar`'s
+  `--stdin` query read stays first). The key's presence is the test, whatever its value, in either file.
+- **Commits (Codex; committed by Claude):** brief `cc1c02b`, tests `78b437d`, code `74ff100`.
+- **Fix-up 1 (tests only):** brief `c3cb8af`, tests `70ca1a7`: `merge` and `similar` with a map and no state
+  folder get the refusal, so a check moved after the lock or the corpus read goes red (the Verifier's should-fix and
+  one nit). 19 added lines in a file the Verifier read, so her pass holds.
+- **Verified:** red first (provider-reported: the eight refusal tests exited 0 before the check; the guard test
+  without a map passed throughout); fix-up 1's two tests red on the late-check mutations, main.rs restored by `cmp`
+  (provider-reported). **Verifier (Fable) on `74ff100`: PASS**, 1 should-fix (fixed above), 3 nits accepted;
+  measured by her: 50 tests across the five suites passed, clippy and fmt clean, 8 mutations (6 red, 2 survived,
+  closed by fix-up 1), about 20 live probes of the built binary (flag combinations, `--stdin`, relative, trailing-slash
+  and symlinked member paths, the key added or nulled in `private.json`), the state folder unchanged by every refusal.
+  **Security review: no high findings**; one medium out of scope (the app's reader, the CLI's twin, is VF55), two lows
+  accepted.
+- **Nits accepted:** the member path is printed as given and unquoted, so a relative path resolves only from the
+  same folder (as VF53); bad `--stdin` JSON for `similar` gets the usage error before the map check (reads no
+  history); the name and path are not stripped of control characters (the caller's own config and argv).
+- **Not verified:** off macOS. The hidden `voice reader` steps reach the app's reader with no map check (read by the
+  Verifier, not run); VF55 covers them.
+
 ## VF53: the Rust `voice record` refuses a member with a compartment map (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
