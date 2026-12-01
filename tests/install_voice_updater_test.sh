@@ -103,6 +103,29 @@ for unsafe in gate-mode folder-mode; do
   chmod 755 "$gate" "$tmp/bin"
 done
 echo 'install_voice_updater_test: unsafe gate modes passed'
+mkdir -p "$tmp/gate-links" "$tmp/gate-targets"
+chmod 755 "$tmp/gate-links" "$tmp/gate-targets"
+target="$tmp/gate-targets/gate & check"
+cp "$gate" "$target"
+gate="$tmp/gate-links/gate & check"
+ln -s "$target" "$gate"
+for unsafe in symlink-target-mode symlink-folder-mode; do
+  new_case "$unsafe"
+  case "$unsafe" in
+    symlink-target-mode) chmod 777 "$target" ;;
+    symlink-folder-mode) chmod 777 "$tmp/gate-targets" ;;
+  esac
+  run --gate "$gate"
+  status 2
+  [ ! -e "$home/Library" ] && [ ! -e "$state" ] && [ ! -e "$CASE/launchctl" ] || fail 'unsafe symlinked gate wrote files or called launchctl'
+  contains "$CASE/err" "install-voice-updater: the gate and its folder must belong to you or root and be writable only by their owner: $gate"
+  chmod 755 "$target" "$tmp/gate-targets"
+done
+new_case symlink-safe
+run --gate "$gate"
+status 0
+value EnvironmentVariables.VOICE_UPDATE_GATE "$gate"
+echo 'install_voice_updater_test: symlink target modes and original path passed'
 printf '#!/bin/bash\n' >"$tmp/not-executable"
 for refusal in relative not-executable folder missing-value battery uninstall unknown duplicate-gate duplicate-battery duplicate-uninstall; do
   new_case "$refusal"
@@ -189,4 +212,4 @@ env -u VOICE_UPDATE_REPO HOME="$home" VOICE_UPDATE_LAUNCHCTL="$tmp/bin/launchctl
   /bin/bash "$tmp/worktree/scripts/install-voice-updater.sh" >"$CASE/out" 2>"$CASE/err" || rc=$?
 status 0
 value ProgramArguments.1 "$fixture_repo/scripts/voice-update.sh"
-echo 'install_voice_updater_test: all 9 original case groups and 4 added cases passed'
+echo 'install_voice_updater_test: all 9 original case groups and 7 added cases passed'
