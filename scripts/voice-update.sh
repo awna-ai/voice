@@ -33,46 +33,78 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=${VOICE_UPDATE_REPO:-$(cd "$here" && cd "$(git rev-parse --git-common-dir)/.." && pwd)}
 state="$HOME/.local/state/voice/update"
 mkdir -p "$state"
+chmod 700 "$state"
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$state/update.log"; }
+notify() {
+  local message="Updating Voice to $short failed: $1. Log: $state/last-build.log"
+  if [ -n "${VOICE_UPDATE_NOTIFY:-}" ]; then
+    "$VOICE_UPDATE_NOTIFY" Voice "$message" >/dev/null 2>&1 || true
+  else
+    /usr/bin/osascript -e 'on run argv' \
+      -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+      -e 'end run' Voice "$message" >/dev/null 2>&1 || true
+  fi
+}
 # A background process on macOS can be refused the local network unless the binary
 # is Apple's own git; the green ref may live on a machine on that network.
 net_git=${VOICE_UPDATE_NET_GIT:-/usr/bin/git}
 if [ -z "${VOICE_UPDATE_NET_GIT:-}" ] && [ ! -x /usr/bin/git ]; then net_git=git; fi
 ref=refs/remotes/origin/green-main
-if ! "$net_git" -C "$repo" fetch --quiet origin +refs/green/main:refs/remotes/origin/green-main; then
+if ! "$net_git" -C "$repo" fetch --quiet origin +refs/green/main:refs/remotes/origin/green-main \
+  +refs/heads/main:refs/remotes/origin/main; then
   log 'fetch failed; using the last fetched green'
 fi
 if ! git -C "$repo" rev-parse --verify --quiet "$ref" >/dev/null; then
   log 'no green commit fetched yet; nothing to update'
   exit 0
 fi
+commit=$(git -C "$repo" rev-parse "$ref")
+short=${commit:0:12}
+# Someone who can push only to main must not be able to run code here through green.
+if ! git -C "$repo" merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+  if [ "$(cat "$state/failed-commit" 2>/dev/null || true)" != "$commit" ]; then
+    printf '%s\n' "$commit" >"$state/failed-commit"
+    log "FAILED $short: green is not on main"
+    notify 'green is not on main'
+  fi
+  exit 1
+fi
 # Whoever moves green already decides what is built, so running its updater adds no trust.
 if [ -z "${VOICE_UPDATE_REEXEC:-}" ] &&
   upstream=$(git -C "$repo" rev-parse --verify --quiet "$ref:scripts/voice-update.sh") &&
   [ "$upstream" != "$(git hash-object "${BASH_SOURCE[0]}")" ]; then
-  git -C "$repo" show "$upstream" >"$state/updater.sh"
+  # Rename a new file into place so a shell still reading the old copy keeps its bytes.
+  updater=$(mktemp "$state/updater.XXXXXX")
+  git -C "$repo" show "$upstream" >"$updater"
+  mv -f "$updater" "$state/updater.sh"
   VOICE_UPDATE_REEXEC=1 VOICE_UPDATE_REPO="$repo" exec bash "$state/updater.sh" "$@"
 fi
 lock="$state/lock"
 if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +180)" ]; then
-  rmdir "$lock" 2>/dev/null || true
+  stale=$(mktemp -u "$state/lock.stale.XXXXXX")
+  if mv "$lock" "$stale" 2>/dev/null; then rm -rf "$stale" || true; fi
 fi
 mkdir "$lock" 2>/dev/null || { log 'another update is running; skipping'; exit 0; }
+owner="$$-$RANDOM"
+printf '%s\n' "$owner" >"$lock/owner"
 worktree="$state/worktree"
 unpacked=
 remove_worktree() {
   git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1 || true
-  rm -rf "$worktree"
-  git -C "$repo" worktree prune
+  chmod -R u+w "$worktree" 2>/dev/null || true
+  rm -rf "$worktree" || true
 }
 cleanup() {
-  remove_worktree
-  if [ -n "$unpacked" ]; then rm -rf "$unpacked"; fi
-  rmdir "$lock" 2>/dev/null || true
+  remove_worktree || true
+  if [ -n "$unpacked" ]; then
+    chmod -R u+w "$unpacked" 2>/dev/null || true
+    rm -rf "$unpacked" || true
+  fi
+  if [ "$(cat "$lock/owner" 2>/dev/null || true)" = "$owner" ]; then
+    rm -rf "$lock" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
-commit=$(git -C "$repo" rev-parse "$ref")
-short=${commit:0:12}
 if [ "$force" = 0 ]; then
   if { [ "$(cat "$state/installed-commit" 2>/dev/null || true)" = "$commit" ] &&
        [ -e "$HOME/Applications/Voice.app" ]; } ||
@@ -98,18 +130,11 @@ fi
 fail() {
   printf '%s\n' "$commit" >"$state/failed-commit"
   log "FAILED $short: $1 (log: $state/last-build.log)"
-  local message="Updating Voice to $short failed: $1. Log: $state/last-build.log"
-  if [ -n "${VOICE_UPDATE_NOTIFY:-}" ]; then
-    "$VOICE_UPDATE_NOTIFY" Voice "$message" >/dev/null 2>&1 || true
-  else
-    /usr/bin/osascript -e 'on run argv' \
-      -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
-      -e 'end run' Voice "$message" >/dev/null 2>&1 || true
-  fi
+  notify "$1"
   exit 1
 }
 remove_worktree
-git -C "$repo" worktree add --detach --quiet "$worktree" "$commit"
+git -C "$repo" worktree add --force --detach --quiet "$worktree" "$commit" || fail 'could not make the scratch worktree'
 log "building $short"
 if ! (
   cd "$worktree" || exit 1
@@ -124,9 +149,9 @@ fi
 shopt -s nullglob
 zips=("$worktree"/dist/voice-*-mac-*.zip)
 [ "${#zips[@]}" = 1 ] || fail 'the build left no single app zip'
-unpacked=$(mktemp -d)
+unpacked=$(mktemp -d) || fail 'could not unpack the app zip'
 if ! /usr/bin/ditto -x -k "${zips[0]}" "$unpacked" >>"$state/last-build.log" 2>&1; then
-  fail 'the app zip has no Voice folder'
+  fail 'could not unpack the app zip'
 fi
 folder="$unpacked/Voice"
 [ -f "$folder/install.sh" ] && [ -d "$folder/Voice.app" ] || fail 'the app zip has no Voice folder'

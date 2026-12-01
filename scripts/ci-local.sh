@@ -191,17 +191,18 @@ map_path() {
     # Rust install parity and the crew installer test consume the guided bootstrap.
     bootstrap/*) pick voice-core; shell_picked+='crew_install ' ;;
     # The Radio fetch and build tests read the downloader; the crew installer test copies scripts/.
-    scripts/fetch-radio.sh) shell_picked+='fetch_radio crew_install build_mac_app voice_update ' ;;
-    # The build test reads the build script; the crew installer test copies scripts/.
+    scripts/fetch-radio.sh) shell_picked+='fetch_radio crew_install build_mac_app ' ;;
+    # The build and updater tests read the build script; the crew installer test copies scripts/.
     scripts/build-mac-app.sh) shell_picked+='crew_install build_mac_app voice_update ' ;;
     # The main check and release guard test reads them; the crew installer test copies scripts/.
     scripts/verify-main.sh|scripts/release-check.sh) shell_picked+='verify_main crew_install ' ;;
+    # The updater test reads the updater; the crew installer test copies scripts/.
     scripts/voice-update.sh) shell_picked+='voice_update crew_install ' ;;
     # Each shell test exercises itself.
     tests/crew_install_test.sh) shell_picked+='crew_install ' ;;
     tests/mac_install_test.sh) shell_picked+='mac_install ' ;;
     tests/fetch_radio_test.sh) shell_picked+='fetch_radio ' ;;
-    tests/build_mac_app_test.sh) shell_picked+='build_mac_app voice_update ' ;;
+    tests/build_mac_app_test.sh) shell_picked+='build_mac_app ' ;;
     tests/verify_main_test.sh) shell_picked+='verify_main ' ;;
     tests/voice_update_test.sh) shell_picked+='voice_update ' ;;
     # Unmapped inputs can affect any test, so fail safe to the full gate.
