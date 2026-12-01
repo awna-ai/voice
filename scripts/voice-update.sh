@@ -60,7 +60,7 @@ if ! git -C "$repo" rev-parse --verify --quiet "$ref" >/dev/null; then
 fi
 commit=$(git -C "$repo" rev-parse "$ref")
 short=${commit:0:12}
-# Someone who can push only to main must not be able to run code here through green.
+# A commit that green points at but main does not hold has had no review: never build or run it.
 if ! git -C "$repo" merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
   if [ "$(cat "$state/failed-commit" 2>/dev/null || true)" != "$commit" ]; then
     printf '%s\n' "$commit" >"$state/failed-commit"
@@ -82,7 +82,15 @@ fi
 lock="$state/lock"
 if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +180)" ]; then
   stale=$(mktemp -u "$state/lock.stale.XXXXXX")
-  if mv "$lock" "$stale" 2>/dev/null; then rm -rf "$stale" || true; fi
+  if mv "$lock" "$stale" 2>/dev/null; then
+    if [ -n "$(find "$stale" -maxdepth 0 -mmin +180)" ]; then
+      rm -rf "$stale" || true
+    else
+      mv "$stale" "$lock" 2>/dev/null || true
+      log 'another update is running; skipping'
+      exit 0
+    fi
+  fi
 fi
 mkdir "$lock" 2>/dev/null || { log 'another update is running; skipping'; exit 0; }
 owner="$$-$RANDOM"
@@ -149,7 +157,7 @@ fi
 shopt -s nullglob
 zips=("$worktree"/dist/voice-*-mac-*.zip)
 [ "${#zips[@]}" = 1 ] || fail 'the build left no single app zip'
-unpacked=$(mktemp -d) || fail 'could not unpack the app zip'
+unpacked=$(mktemp -d "$state/unpack.XXXXXX") || fail 'could not unpack the app zip'
 if ! /usr/bin/ditto -x -k "${zips[0]}" "$unpacked" >>"$state/last-build.log" 2>&1; then
   fail 'could not unpack the app zip'
 fi
