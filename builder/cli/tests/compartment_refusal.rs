@@ -298,6 +298,70 @@ fn tally_refuses_a_map() {
 }
 
 #[test]
+fn distil_in_refuses_a_map() {
+    let f = Fixture::new();
+    f.seed();
+    f.add_map(json!("compartments.json"));
+    let before = f.snapshot();
+    f.assert_refused(
+        &f.run(
+            "distil-in",
+            &[
+                "--corpus",
+                "decisions.jsonl",
+                "--labels",
+                "labels.json",
+                "--out-dir",
+                "distil",
+            ],
+        ),
+        "distil-in",
+    );
+    assert_eq!(f.snapshot(), before);
+}
+
+#[test]
+fn stored_readers_refuse_a_map_before_the_state_folder_exists() {
+    for (command, args) in [
+        (
+            "chunk",
+            vec!["--corpus", "decisions.jsonl", "--out-dir", "chunks"],
+        ),
+        (
+            "split",
+            vec![
+                "--corpus",
+                "decisions.jsonl",
+                "--questions",
+                "q.jsonl",
+                "--answers",
+                "a.jsonl",
+            ],
+        ),
+        (
+            "tally",
+            vec!["--corpus", "decisions.jsonl", "--labels", "labels.json"],
+        ),
+        (
+            "distil-in",
+            vec![
+                "--corpus",
+                "decisions.jsonl",
+                "--labels",
+                "labels.json",
+                "--out-dir",
+                "distil",
+            ],
+        ),
+    ] {
+        let f = Fixture::new();
+        f.add_map(json!("compartments.json"));
+        f.assert_refused(&f.run(command, &args), command);
+        assert!(!f.home.join(".claude/state").exists(), "{command}");
+    }
+}
+
+#[test]
 fn without_a_map_the_commands_still_run() {
     let f = Fixture::new();
     f.seed();
