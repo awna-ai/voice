@@ -195,11 +195,30 @@ fn merge_refuses_a_map() {
 }
 
 #[test]
+fn merge_refuses_a_map_before_the_state_folder_exists() {
+    let f = Fixture::new();
+    f.add_map(json!("compartments.json"));
+    f.assert_refused(
+        &f.run("merge", &["--in", "decisions-claude-code.jsonl"]),
+        "merge",
+    );
+    assert!(!f.home.join(".claude/state").exists());
+}
+
+#[test]
 fn similar_refuses_a_map() {
     let f = Fixture::new();
     f.seed();
     f.add_map(json!("compartments.json"));
     f.assert_refused(&f.run("similar", &["--query", "small patch"]), "similar");
+}
+
+#[test]
+fn similar_refuses_a_map_before_the_corpus_is_read() {
+    let f = Fixture::new();
+    f.add_map(json!("compartments.json"));
+    f.assert_refused(&f.run("similar", &["--query", "small patch"]), "similar");
+    assert!(!f.home.join(".claude/state").exists());
 }
 
 #[test]
