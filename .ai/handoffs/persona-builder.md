@@ -2,6 +2,29 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF53: the Rust `voice record` refuses a member with a compartment map (2026-12-01, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** Python's `cmd_record` uses a member's compartment map (it refuses fenced work and writes
+  `compartment` and `fence_folder_resolved`). The Rust `voice record` had no compartment code, so for such a member
+  it recorded fenced work with only the literal spelling.
+- **Decided at pickup: refuse, don't port.** No Rust command reads the map, and porting Python's path rules is a
+  large security port. `record::run` now stops with exit 1, after argv parsing and before stdin is read or anything
+  is written, when the merged member config (`member.json` with `private.json` laid over it) has a `compartments`
+  key, whatever its value. The sentence names the Python command, which takes the same flags and stdin keys.
+- **Commits (Codex; committed by Claude):** brief `27097af`, tests `569841e`, code `1ee6d21`.
+- **Verified:** red first (provider-reported: the four refusal tests exited 0 before the check); record suite 25
+  passed, fmt and clippy clean (provider-reported, then re-run by the Verifier: 25 passed, measured). Verifier
+  (Fable) on `1ee6d21`: **PASS**, 0 must-fix, 0 should-fix; about 20 live probes of the built binary (both files,
+  every value type, flag forms, `--stdin`, member path forms) and 3 mutations, each red. Security review: no findings.
+- **Nits accepted:** a relative member path is printed as given; for a `compartments` value Python can't read, the
+  named command fails too until the config is fixed; the before-stdin test feeds a valid row, so it would not catch
+  the check moving after the read; a missing required flag gets clap's usage error first. None writes a line.
+- **Not verified:** off macOS. My own mutation run was skipped while the Verifier tested in the same worktree; hers
+  stand in for it.
+- **Follow-up:** no other Rust command reads a compartment map either, so `voice mine` and the rest ignore fences
+  for such a member (the Verifier's out-of-scope note). Filed as its own card.
+
 ## FC2.2: Voice's updater agent and its 04:00 relaunch (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
