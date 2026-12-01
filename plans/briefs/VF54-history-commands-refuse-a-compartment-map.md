@@ -117,3 +117,21 @@ Call it in exactly these four places, and nowhere else:
   `scripts/ci-local.sh` (the reviewer runs it).
 - Commit nothing; leave the changes in the working tree. Summarise: files changed, the red result per test, and the
   green runs.
+
+## Fix-up 1 (the Verifier's should-fix and one nit; tests only)
+
+The Verifier moved `merge`'s check after the history lock, and `similar`'s after `corpus_at`, and both mutations
+stayed green: every `merge` and `similar` test seeds the state first, so the lock file and corpus already exist and
+nothing tells a refusal before the read from one after it. Add two tests to
+`builder/cli/tests/compartment_refusal.rs`, with no `seed()`, so a check placed late meets the missing-state error
+first:
+
+- `merge_refuses_a_map_before_the_state_folder_exists`: map in `member.json` (`json!("compartments.json")`), no
+  seed; `merge --in decisions-claude-code.jsonl` gets `assert_refused` (the compartment sentence, not the
+  "isn't there yet" one), and `.claude/state` does not exist afterwards.
+- `similar_refuses_a_map_before_the_corpus_is_read`: the same, with `similar --query "small patch"`.
+
+Prove each new test is load-bearing: back up `builder/cli/src/main.rs` with `cp`, move the `merge` call to just
+after the `let _lock = …;` statement, run the new merge test and record it red; restore with `cp` and check with
+`cmp`. Then the same for `similar` (the call moved to after `let records = corpus_at(...)?;`). Never use
+`git checkout --`. Then run the checks in step 3 again. Change nothing else; commit nothing.
