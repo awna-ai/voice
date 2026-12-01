@@ -1029,6 +1029,23 @@ fn checked_member(
     })?;
     Ok(member)
 }
+/// Stops a history command for a member with a compartment map: it can't keep the map's fences yet.
+fn refuse_compartment_map(
+    member: &voice_core::member::Member,
+    member_dir: &std::path::Path,
+    command: &str,
+) -> Result<()> {
+    if member.extra.contains_key("compartments") {
+        return Err(Error::Invalid(format!(
+            "{name} keeps history by compartment, and voice {command} can't do that yet, so it stopped before \
+             reading your history. From your copy of Voice, run python3 scripts/crew_decisions.py --member {path} \
+             {command} instead; add --help to see its options.",
+            name = member.name,
+            path = member_dir.join("member.json").display(),
+        )));
+    }
+    Ok(())
+}
 fn nothing_yet(slug: &str) -> Error {
     Error::Invalid(format!(
         "~/.claude/state/{slug} isn't there yet, so there's nothing to read. Start with voice mine, voice claudeai titles or voice interview draft."
@@ -1064,6 +1081,7 @@ fn mine(
     let split = split_choice(holdout, cutoff)?;
     let home = home()?;
     let member = checked_member(&member_dir, &home)?;
+    refuse_compartment_map(&member, &member_dir, "mine")?;
     let projects = projects_path(projects, &home)?;
     let filters = Filters::compile(&member.filters)?;
     let _lock = if dry_run {
@@ -1288,6 +1306,7 @@ fn merge(
     let split = split_choice(holdout, cutoff)?;
     let home = home()?;
     let member = checked_member(&member_dir, &home)?;
+    refuse_compartment_map(&member, &member_dir, "merge")?;
     let _lock = if dry_run {
         None
     } else {
@@ -1563,6 +1582,7 @@ fn similar(
         query.expect("clap requires --query without --stdin")
     };
     let (member, home) = member_and_home(&member_dir)?;
+    refuse_compartment_map(&member, &member_dir, "similar")?;
     let records = corpus_at(&home, &member.slug, &corpus)?;
     let hits = steps::similar(&member, &corpus, &records, &query, k)?;
     print!(
@@ -1646,6 +1666,7 @@ fn folders(member_dir: PathBuf, projects: Option<PathBuf>) -> Result<()> {
     use voice_ingest::{filters::Filters, mine};
     let home = home()?;
     let member = read_member(&member_dir.join("member.json"))?;
+    refuse_compartment_map(&member, &member_dir, "folders")?;
     let filters = Filters::compile(&member.filters)?;
     let projects = projects_path(projects, &home)?;
     print!(
