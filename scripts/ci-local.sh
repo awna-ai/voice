@@ -39,9 +39,9 @@ add() {
 }
 note() { echo "$*" >&2; }
 python_suites='crew_decisions crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe'
-shell_suites='crew_install mac_install fetch_radio build_mac_app ci_local verify_main'
-mac_only_suites='crew_decisions crew_documents read_fence_probe mac_install fetch_radio build_mac_app'
-shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh'
+shell_suites='crew_install mac_install fetch_radio build_mac_app voice_update ci_local verify_main'
+mac_only_suites='crew_decisions crew_documents read_fence_probe mac_install fetch_radio build_mac_app voice_update'
+shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh'
 cargo_present=false
 if command -v cargo >/dev/null 2>&1; then cargo_present=true; fi
 host_os=$(uname -s)
@@ -158,7 +158,7 @@ map_path() {
     # Both voice-grow and the Python spec suite read the golden files.
     builder/grow/tests/golden/*) pick voice-grow; python_picked+='growth_loop_spec ' ;;
     # The Mac installer, Radio fetch and build tests read the shipped installer files.
-    builder/install/*) shell_picked+='mac_install fetch_radio build_mac_app ' ;;
+    builder/install/*) shell_picked+='mac_install fetch_radio build_mac_app voice_update ' ;;
     # The sandbox probes read the Rust helper and its Seatbelt profile.
     builder/agent/src/sandbox.rs|builder/agent/sandbox/*)
       pick voice-agent; python_picked+='claude_sandbox_probe read_fence_probe ' ;;
@@ -191,17 +191,19 @@ map_path() {
     # Rust install parity and the crew installer test consume the guided bootstrap.
     bootstrap/*) pick voice-core; shell_picked+='crew_install ' ;;
     # The Radio fetch and build tests read the downloader; the crew installer test copies scripts/.
-    scripts/fetch-radio.sh) shell_picked+='fetch_radio crew_install build_mac_app ' ;;
+    scripts/fetch-radio.sh) shell_picked+='fetch_radio crew_install build_mac_app voice_update ' ;;
     # The build test reads the build script; the crew installer test copies scripts/.
-    scripts/build-mac-app.sh) shell_picked+='crew_install build_mac_app ' ;;
+    scripts/build-mac-app.sh) shell_picked+='crew_install build_mac_app voice_update ' ;;
     # The main check and release guard test reads them; the crew installer test copies scripts/.
     scripts/verify-main.sh|scripts/release-check.sh) shell_picked+='verify_main crew_install ' ;;
+    scripts/voice-update.sh) shell_picked+='voice_update crew_install ' ;;
     # Each shell test exercises itself.
     tests/crew_install_test.sh) shell_picked+='crew_install ' ;;
     tests/mac_install_test.sh) shell_picked+='mac_install ' ;;
     tests/fetch_radio_test.sh) shell_picked+='fetch_radio ' ;;
-    tests/build_mac_app_test.sh) shell_picked+='build_mac_app ' ;;
+    tests/build_mac_app_test.sh) shell_picked+='build_mac_app voice_update ' ;;
     tests/verify_main_test.sh) shell_picked+='verify_main ' ;;
+    tests/voice_update_test.sh) shell_picked+='voice_update ' ;;
     # Unmapped inputs can affect any test, so fail safe to the full gate.
     *) path_fallback 'maps to no part' ;;
   esac
