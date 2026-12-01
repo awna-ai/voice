@@ -1516,6 +1516,7 @@ fn distil_in(member_dir: PathBuf, corpus: String, labels: String, out_dir: Strin
     };
     use voice_steps::{book::book, distil, input::read_objects};
     let (member, home) = member_and_home(&member_dir)?;
+    refuse_compartment_map(&member, &member_dir, "distil-in")?;
     let _lock = history_lock_existing(&home, &member.slug, || nothing_yet(&member.slug))?;
     let book = book(&member)?;
     let records = corpus_at(&home, &member.slug, &corpus)?;

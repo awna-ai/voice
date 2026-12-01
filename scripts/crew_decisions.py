@@ -3445,6 +3445,10 @@ def cmd_chunk(m, args):
             for r in corpus if r["split"] == "heldout" and r["kind"] == "question"]
     out = Path(args.out_dir)
     os.close(private_directory(out))
+    with os.scandir(out) as entries:
+        for entry in entries:
+            if re.fullmatch(r"(train|heldout)-[0-9]+\.jsonl", entry.name) and entry.is_file(follow_symlinks=False):
+                os.unlink(entry.path)
     counts = {}
     for name, records in (("train", train), ("heldout", held)):
         parts = [records[i:i + args.size] for i in range(0, len(records), args.size)]
@@ -3508,7 +3512,7 @@ def cmd_distil_in(m, args):
     group_of = {c: g for g, cs in groups.items() for c in cs}
     labels = json.loads(Path(args.labels).read_text())
     out = {g: [] for g in groups}
-    for r in read_jsonl(args.corpus):
+    for r in unfenced(m, read_jsonl(args.corpus), "distil-in"):
         if r["split"] != "train":
             continue
         label = labels[r["id"]]
