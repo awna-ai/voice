@@ -82,6 +82,7 @@ impl<T: DeserializeOwned> Judge<'_, T> {
                     &voice_agent::text::no_grant(voice_agent::grants::Capability::CalendarRead),
                     history::FIND,
                     history::ELSEWHERE,
+                    history::COMPARTMENTS,
                     history::PERMISSION,
                     history::BUSY,
                     history::SAVE,
@@ -288,7 +289,7 @@ pub fn claude_code_folders(
     place: &Place<'_>,
     request: SlugRequest,
 ) -> Result<ClaudeCodeFolders> {
-    history::readable(home, &request.slug)?;
+    history::no_compartment_map(&history::readable(home, &request.slug)?)?;
     let projects = home.join(".claude/projects");
     match fs::symlink_metadata(&projects) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -316,7 +317,7 @@ pub fn read_claude_code(
     request: ReadRequest,
     progress: &mut dyn FnMut(ReadProgress),
 ) -> Result<ReadCounts> {
-    history::readable(home, &request.slug)?;
+    history::no_compartment_map(&history::readable(home, &request.slug)?)?;
     let projects = home.join(".claude/projects");
     match fs::symlink_metadata(&projects) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

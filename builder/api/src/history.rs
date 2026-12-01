@@ -22,7 +22,7 @@ pub(crate) const ELSEWHERE: &str =
     "This assistant keeps its history outside your Claude folder. Use the voice command for it.";
 pub(crate) const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't read yet. Read it with crew_decisions.py from your copy of Voice instead.";
 /// The app can't keep a compartment map's fences yet, so its history readers stop for a member with one.
-fn no_compartment_map(member: &Member) -> Result<()> {
+pub(crate) fn no_compartment_map(member: &Member) -> Result<()> {
     if member.extra.contains_key("compartments") {
         return Err(failure(COMPARTMENTS));
     }
