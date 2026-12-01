@@ -10,7 +10,7 @@ script="$repo/scripts/voice-update.sh"
 fail() { echo "voice_update_test: $*" >&2; exit 1; }
 [ -f "$script" ] || fail 'scripts/voice-update.sh is missing'
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'chmod -R u+w "$tmp" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 # Resolve /var's symlink so pwd and worktree paths compare byte for byte.
 tmp=$(cd "$tmp" && pwd -P)
 git_q() {
@@ -46,6 +46,8 @@ cat >"$tmp/bin/build" <<'STUB'
 set -euo pipefail
 pwd -P >>"$CASE/build-cwd"
 git rev-parse HEAD >>"$CASE/build-sha"
+git rev-parse HEAD
+printf '%s\n' "$PATH" >"$CASE/build-path"
 echo 'build stdout'
 echo 'build stderr' >&2
 mode=$(cat "$CASE/build-mode")
@@ -55,7 +57,17 @@ mkdir -p dist/Voice/Voice.app
 printf '#!/bin/bash\nexit 0\n' >dist/Voice/install.sh
 if [ "$mode" = no-folder ]; then rm dist/Voice/install.sh; fi
 /usr/bin/ditto -c -k --keepParent dist/Voice dist/voice-9.9.9-mac-arm64.zip
+if [ "$mode" = bad-zip ]; then echo invalid >dist/voice-9.9.9-mac-arm64.zip; fi
 if [ "$mode" = two-zips ]; then cp dist/voice-9.9.9-mac-arm64.zip dist/voice-9.9.8-mac-arm64.zip; fi
+if [ "$mode" = read-only ]; then
+  mkdir read-only
+  echo kept >read-only/file
+  chmod 555 read-only
+fi
+if [ "$mode" = other-owner ]; then
+  cat "$HOME/.local/state/voice/update/lock/owner" >"$CASE/original-owner" 2>/dev/null || true
+  echo other >"$HOME/.local/state/voice/update/lock/owner"
+fi
 STUB
 cat >"$tmp/bin/install" <<'STUB'
 #!/bin/bash
@@ -89,12 +101,18 @@ new_case() {
   echo 0 >"$CASE/gate-code"
 }
 run() {
+  local source="$script"
+  local repo_env=("VOICE_UPDATE_REPO=$tmp/clone")
+  if [ "${infer_repo:-0}" = 1 ]; then
+    source="$tmp/clone/scripts/voice-update.sh"
+    repo_env=(-u VOICE_UPDATE_REPO)
+  fi
   rc=0
-  HOME="$home" TMPDIR="$CASE" VOICE_UPDATE_REPO="$tmp/clone" \
+  env "${repo_env[@]}" HOME="$home" TMPDIR="$CASE" \
     VOICE_UPDATE_NET_GIT="$tmp/bin/net-git" VOICE_UPDATE_BUILD_CMD="$tmp/bin/build" \
     VOICE_UPDATE_INSTALL_CMD="$tmp/bin/install" VOICE_UPDATE_NOTIFY="$tmp/bin/notify" \
     VOICE_UPDATE_GATE="${gate_path-$tmp/bin/gate}" \
-    bash "$script" "$@" >"$CASE/out" 2>"$CASE/err" || rc=$?
+    bash "$source" "$@" >"$CASE/out" 2>"$CASE/err" || rc=$?
 }
 status() {
   [ "$rc" = "$1" ] || { cat "$CASE/out" "$CASE/err" >&2; fail "expected exit $1, got $rc"; }
@@ -126,6 +144,243 @@ failed() {
   cleaned
 }
 
+# Each fix-up can run alone to prove its assertion against the previous updater.
+atomic_copy() {
+  new_case atomic-copy
+  cat >"$tmp/upstream/scripts/voice-update.sh" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$VOICE_UPDATE_REEXEC" >"$CASE/reexec"
+printf '%s\n' "${VOICE_UPDATE_REPO:-}" >"$CASE/reexec-repo"
+STUB
+  land
+  infer_repo=1 run
+  status 0
+  [ "$(cat "$CASE/reexec")" = 1 ] || fail 'green updater did not re-exec'
+  [ "$(cat "$CASE/reexec-repo")" = "$tmp/clone" ] || fail 're-exec lost the repo'
+  inode=$(stat -f %i "$state/updater.sh")
+  # Keep the old inode alive so a rename cannot immediately reuse its number.
+  exec 9<"$state/updater.sh"
+  echo '# changed green updater' >>"$tmp/upstream/scripts/voice-update.sh"
+  land
+  infer_repo=1 run
+  status 0
+  [ "$(stat -f %i "$state/updater.sh")" != "$inode" ] || fail 'green updater was overwritten in place'
+  exec 9<&-
+  [ -z "$(find "$state" -name 'updater.*' ! -name updater.sh)" ] || fail 'updater temp remains'
+  cmp "$tmp/upstream/scripts/voice-update.sh" "$state/updater.sh" || fail 'wrong updater copied'
+  cp "$script" "$tmp/upstream/scripts/voice-update.sh"
+  land
+}
+off_main() {
+  new_case off-main
+  cat >"$tmp/upstream/scripts/voice-update.sh" <<'STUB'
+#!/bin/bash
+echo reexec >"$CASE/reexec"
+STUB
+  git_q -C "$tmp/upstream" add -A
+  git_q -C "$tmp/upstream" commit -q -m off-main
+  git_q -C "$tmp/upstream" push -q origin HEAD:refs/green/main
+  green=$(git -C "$tmp/upstream" rev-parse HEAD)
+  short=${green:0:12}
+  run
+  status 1
+  [ "$(cat "$state/failed-commit")" = "$green" ] || fail 'off-main failure not recorded'
+  contains "$state/update.log" "FAILED $short: green is not on main"
+  contains "$CASE/notify" "Updating Voice to $short failed: green is not on main. Log: $state/last-build.log"
+  lines notify 2
+  lines build-cwd 0
+  lines install 0
+  [ ! -e "$CASE/reexec" ] && [ ! -e "$state/updater.sh" ] || fail 'off-main updater ran'
+  [ ! -e "$state/lock" ] || fail 'off-main refusal took the lock'
+  run
+  status 1
+  lines notify 2
+  [ ! -e "$CASE/reexec" ] || fail 'off-main updater ran on retry'
+  cp "$script" "$tmp/upstream/scripts/voice-update.sh"
+  land
+}
+read_only() {
+  new_case read-only
+  echo read-only >"$CASE/build-mode"
+  run
+  status 0
+  installed
+  land
+  run
+  status 0
+  installed
+  lines build-cwd 2
+}
+cleanup_error() {
+  new_case cleanup-error
+  mkdir -p "$home/.cargo/bin"
+  cat >"$home/.cargo/bin/rm" <<'STUB'
+#!/bin/bash
+/bin/rm "$@"
+# Fail after removing the worktree, only once a build has actually run.
+if [ -f "$CASE/build-cwd" ]; then
+  case "${2:-}" in
+    "$HOME/.local/state/voice/update/worktree"|"$CASE"/tmp.*) exit 1 ;;
+  esac
+fi
+STUB
+  chmod +x "$home/.cargo/bin/rm"
+  run
+  status 0
+  installed
+}
+lock_owner() {
+  new_case lock-owner
+  echo other-owner >"$CASE/build-mode"
+  run
+  status 0
+  [ -s "$CASE/original-owner" ] || fail 'lock had no owner token'
+  [ -d "$state/lock" ] || fail 'removed another owner lock'
+  [ "$(cat "$state/lock/owner")" = other ] || fail 'changed another owner token'
+  [ "$(cat "$state/installed-commit")" = "$green" ] || fail 'owner case did not install'
+  [ ! -e "$state/worktree" ] || fail 'owner case left scratch worktree'
+}
+lock_age() {
+  new_case lock-age
+  mkdir -p "$state/lock"
+  echo previous-owner >"$state/lock/owner"
+  touch -t "$(date -v-170M +%Y%m%d%H%M)" "$state/lock"
+  run
+  status 0
+  lines build-cwd 0
+  [ "$(cat "$state/lock/owner")" = previous-owner ] || fail 'reaped a 170-minute lock'
+  touch -t "$(date -v-181M +%Y%m%d%H%M)" "$state/lock"
+  run
+  status 0
+  installed
+  lines build-cwd 1
+  [ -z "$(find "$state" -name 'lock.stale.*')" ] || fail 'stale lock temp remains'
+}
+leftover() {
+  new_case leftover
+  mkdir -p "$state"
+  git_q -C "$tmp/clone" worktree add --detach "$state/worktree" HEAD
+  echo junk >"$state/worktree/junk"
+  run
+  status 0
+  installed
+  lines build-cwd 1
+}
+missing_registered() {
+  new_case missing-registered
+  mkdir -p "$state"
+  git_q -C "$tmp/clone" worktree add --detach "$state/worktree" HEAD
+  rm -rf "$state/worktree"
+  # Another person's missing worktree registration must not be pruned either.
+  git_q -C "$tmp/clone" worktree add --detach "$CASE/kept" HEAD
+  rm -rf "$CASE/kept"
+  mkdir -p "$home/.cargo/bin"
+  cat >"$home/.cargo/bin/git" <<'STUB'
+#!/bin/bash
+# Simulate a failed removal of the missing registration, not of a live worktree.
+if [ "${3:-}" = worktree ] && [ "${4:-}" = remove ] &&
+  [ "${6:-}" = "$HOME/.local/state/voice/update/worktree" ] && [ ! -e "$6" ]; then
+  exit 1
+fi
+exec /usr/bin/git "$@"
+STUB
+  chmod +x "$home/.cargo/bin/git"
+  run
+  status 0
+  [ "$(cat "$state/installed-commit")" = "$green" ] || fail 'missing registered worktree blocked install'
+  [ ! -e "$state/lock" ] && [ ! -e "$state/worktree" ] || fail 'scratch remains'
+  git -C "$tmp/clone" worktree list --porcelain >"$CASE/worktrees"
+  contains "$CASE/worktrees" "worktree $CASE/kept"
+  git_q -C "$tmp/clone" worktree remove --force "$CASE/kept"
+}
+private_state() {
+  new_case private-state
+  mkdir -p "$state"
+  chmod 755 "$state"
+  run
+  status 0
+  [ "$(stat -f %Lp "$state")" = 700 ] || fail 'state mode is not 700'
+  installed
+}
+worktree_failure() {
+  new_case worktree-failure
+  mkdir -p "$state" "$home/.cargo/bin"
+  echo previous >"$state/installed-commit"
+  cat >"$home/.cargo/bin/git" <<'STUB'
+#!/bin/bash
+if [ "${3:-}" = worktree ] && [ "${4:-}" = add ]; then exit 1; fi
+exec /usr/bin/git "$@"
+STUB
+  chmod +x "$home/.cargo/bin/git"
+  run
+  failed 'could not make the scratch worktree'
+  lines build-cwd 0
+  lines install 0
+}
+unpack_temp_failure() {
+  new_case unpack-temp-failure
+  mkdir -p "$state" "$home/.cargo/bin"
+  echo previous >"$state/installed-commit"
+  printf '#!/bin/bash\nexit 1\n' >"$home/.cargo/bin/mktemp"
+  chmod +x "$home/.cargo/bin/mktemp"
+  run
+  failed 'could not unpack the app zip'
+  lines build-cwd 1
+  lines install 0
+}
+unpack_failure() {
+  new_case unpack-failure
+  mkdir -p "$state"
+  echo previous >"$state/installed-commit"
+  echo bad-zip >"$CASE/build-mode"
+  run
+  failed 'could not unpack the app zip'
+  lines build-cwd 1
+  lines install 0
+}
+build_contract() {
+  # Escape the literal variables so the drift scanner sees only the real reads below.
+  for line in "name=\"voice-\$version-mac-\$label\"" "zip=\"\$repo/dist/\$name.zip\"" \
+    "package=\"\$staging/Voice\"" "cp builder/install/install.sh \"\$package/install.sh\""; do
+    contains "$repo/scripts/build-mac-app.sh" "$line"
+  done
+  contains "$repo/builder/install/install.sh" '1:--no-open) no_open=true ;;'
+}
+build_output() {
+  new_case build-output
+  run
+  status 0
+  installed
+  first_green=$green
+  contains "$state/last-build.log" "$first_green"
+  case "$(cat "$CASE/build-path")" in
+    "$home/.cargo/bin:"*) ;;
+    *) fail 'build PATH does not start with cargo bin' ;;
+  esac
+  for file in "$state/update.log" "$CASE/out"; do
+    if grep -Fq 'discard gate stdout' "$file"; then fail 'gate output was not discarded'; fi
+  done
+  land
+  run
+  status 0
+  installed
+  contains "$state/last-build.log" "$green"
+  if grep -Fq "$first_green" "$state/last-build.log"; then fail 'build log was appended'; fi
+}
+fixups='atomic_copy off_main read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output'
+if [ "$#" = 0 ]; then
+  # The default list contains only the fixed function names above.
+  # shellcheck disable=SC2086
+  set -- $fixups original
+fi
+for test in "$@"; do
+  [ "$test" != original ] || continue
+  case " $fixups " in *" $test "*) ;; *) fail "unknown case: $test" ;; esac
+  "$test"
+  echo "voice_update_test: fix-up $test passed"
+done
+case " $* " in *' original '*) ;; *) exit 0 ;; esac
+
 new_case first
 run
 status 0
@@ -137,7 +392,8 @@ lines install 1
 [ ! -e "$(cat "$CASE/install")" ] || fail 'unzip scratch remains'
 [ "$(git -C "$tmp/clone" rev-parse HEAD)" = "$clone_head" ] || fail 'clone HEAD changed'
 [ "$(git -C "$tmp/clone" status --porcelain)" = "$clone_status" ] || fail 'clone status changed'
-printf '%s\n' -C "$tmp/clone" fetch --quiet origin +refs/green/main:refs/remotes/origin/green-main >"$CASE/expected-net"
+printf '%s\n' -C "$tmp/clone" fetch --quiet origin +refs/green/main:refs/remotes/origin/green-main \
+  +refs/heads/main:refs/remotes/origin/main >"$CASE/expected-net"
 cmp "$CASE/net" "$CASE/expected-net" || fail 'net git ran something other than fetch'
 for text in 'build stdout' 'build stderr' 'install stdout' 'install stderr'; do contains "$state/last-build.log" "$text"; done
 lines notify 0
@@ -314,4 +570,4 @@ lines install 0
 lines notify 0
 [ ! -e "$state/installed-commit" ] || fail 'original updater continued after re-exec'
 echo 'voice_update_test: case 12 passed'
-echo 'voice_update_test: all 12 cases passed'
+echo 'voice_update_test: all 12 original cases and 14 fix-up cases passed'

@@ -254,6 +254,12 @@ expect_step() {
     regressions=$((regressions + 1))
   fi
 }
+reject_step() {
+  if grep -Fx -- "$1" "$tmp/out" >/dev/null; then
+    echo "ci_local_test: RED $case_name: unexpected $1" >&2
+    regressions=$((regressions + 1))
+  fi
+}
 expect_crate() {
   if [ -n "$real_cargo" ] && ! grep -E "cargo test .* -p $1( |$)" "$tmp/out" >/dev/null; then
     echo "ci_local_test: RED $case_name: missing crate $1" >&2
@@ -303,9 +309,13 @@ for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_te
     scripts/fetch-radio.sh)
       expect_step 'bash tests/fetch_radio_test.sh'
       expect_step 'bash tests/crew_install_test.sh'
+      expect_step 'bash tests/build_mac_app_test.sh'
+      reject_step 'bash tests/voice_update_test.sh' ;;
+    scripts/build-mac-app.sh)
       expect_step 'bash tests/build_mac_app_test.sh'; expect_step 'bash tests/voice_update_test.sh' ;;
-    scripts/build-mac-app.sh|tests/build_mac_app_test.sh)
-      expect_step 'bash tests/build_mac_app_test.sh'; expect_step 'bash tests/voice_update_test.sh' ;;
+    tests/build_mac_app_test.sh)
+      expect_step 'bash tests/build_mac_app_test.sh'
+      reject_step 'bash tests/voice_update_test.sh' ;;
     tests/slack_mine_test.py)
       expect_step 'python3 tests/slack_mine_test.py'
       if grep -Fx 'bash tests/crew_install_test.sh' "$tmp/out" >/dev/null; then
