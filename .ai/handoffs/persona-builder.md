@@ -2,6 +2,38 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF55a: the app's history readers refuse a member with a compartment map (2026-12-01, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** the app's Claude Code steps (`builder/api/src/history.rs` folders, read, merge; on a Mac, folders and
+  read run through the sandboxed `voice reader` child via `reader_client.rs`) call the same ingest code as the CLI
+  commands VF54 stopped, with no compartment check.
+- **Decided at pickup:** refuse only in those steps, not in the shared `readable()`. The app already serves a member
+  with a map, and its chat, building and review go through `readable()` too. The claude.ai steps have no folders to
+  fence. Split from VF55 together with VF55b (the port, parked on V-Q34).
+- **The change:** `COMPARTMENTS` (one plain sentence, no path) and `no_compartment_map` in `history.rs`, called in
+  `claude_code_folders_in`, `read_claude_code_in` and `merge_histories_in` before anything is listed, read or written
+  (the state lock is an `flock` and writes nothing). Fix-up 1: the Mac client functions check the map right after
+  `readable()`, before the projects folder or any run folder, and the sentence is on the reader's pass-through list.
+- **Commits (Codex; committed by Claude):** brief `abe8d42`, tests `8e25700`, code `9d53ace`; fix-up 1 brief
+  `7864baa`, tests `9717499`, code `6b36812`.
+- **Verified:** red first (provider-reported, the three refusal tests failed on the folder step returning `Ok`).
+  Fix-up 1's test, run by me with `VOICE_REQUIRE_SANDBOX=1` (Codex's sandbox can't nest `sandbox-exec`): reader_app
+  14 passed; removing both client checks turned it red; restored by `cmp` (measured). **Verifier (Fable) on
+  `9d53ace`: FAIL** with 1 must-fix (the Mac pass-through list lacked the sentence; measured through the real binary
+  under `sandbox-exec`) and 3 should-fixes (the two client early returns, no Mac-route test), all fixed in fix-up 1;
+  her 6 mutations were red. **Security review:** the same medium and two lows, fixed by fix-up 1; one out-of-scope
+  low (below).
+- **Not verified:** off macOS; the allowlist entry is reachable only if the map appears between the parent's check
+  and the child's, so no test drives it.
+- **Follow-up:** `builder/api/src/sending.rs` sends the stored Claude Code history to another computer with no map
+  check (security review, out of scope); added to VF55b's spec.
+- **Repeat Verifier (Opus) on `6b36812`: PASS**, 2 nits accepted: nothing but a race reaches the allowlist entry (her
+  paired mutation proved it carries the sentence: with only the client checks removed the child's sentence came
+  through, and with the entry removed too the generic one did); off a Mac a member with a map gets the busy sentence,
+  not the compartments one, while another job holds the lock (no data touched). Measured by her: reader_app 14,
+  reader 4, history 16 passed; clippy and fmt clean.
+
 ## VF54: `voice mine`, `folders`, `merge` and `similar` refuse a member with a compartment map (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
