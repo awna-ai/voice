@@ -2,6 +2,29 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## KT-F1: each Linux Secret Service item is labelled by its service (2026-12-01, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached; V-Q26's rule).
+- **The bug:** `builder/keystore` gave every Linux Secret Service item the fixed label "Voice: GitHub sign-in",
+  so the Claude Console key showed under that name in the person's password manager.
+- **The fix:** `voice_keystore::label(service)` holds the table (`voice.github` → "Voice: GitHub sign-in",
+  `voice.claude-console` → "Voice: Claude Console key", any other → "Voice: <service>"), and `System::entry`
+  adds the label beside the fixed modifiers only on Linux (`labelled`). Windows and `over()` send what they sent
+  before. The label is display text only: the store finds an item by service and user, so no stored item is
+  lost; an item already stored keeps its old label until it is saved again.
+- **Commits (Codex; committed by Claude):** brief `8f55ba9`, code and tests `abf30a5`; fix-up 1 (the Verifier's
+  should-fix: no test drove `entry()`) brief `7fbfa7a`, test only `da772b4`.
+- **Verified:** keystore tests 9 passed, fmt and clippy clean (measured, on `da772b4`); mutation `entry` →
+  `self.modifiers("voice.github")` turns only the new `entry` test red (measured); Codex's three mutations on
+  each change all red (provider-reported). Verifier (Fable) on `abf30a5`: PASS, one should-fix, closed by
+  fix-up 1. Security review: no findings on `abf30a5`, none on fix-up 1.
+- **Repeat Verifier (Opus) on `da772b4`: PASS.** She confirmed fix-up 1 is test only, the mutation turns the new
+  test red, the Linux and Windows-msvc checks pass, and the label carries only the service name. Her note: the
+  store applies a label only when it creates an item, so an item saved before this change keeps the old label
+  until it is deleted and saved again (worth a line in release notes).
+- **Not verified:** a real Secret Service on Linux (no Linux desktop here); the label as a password manager
+  shows it.
+
 ## VF48: a stored record keeps its folder spelling, re-checked against the fences when it is read (2026-11-21, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached; V-Q26's rule).
