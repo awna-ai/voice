@@ -71,6 +71,15 @@ pub fn run(member_dir: PathBuf, args: Vec<String>) -> Result<()> {
                 .exit();
         }
     }
+    if member.extra.contains_key("compartments") {
+        return Err(Error::Invalid(format!(
+            "{name} keeps decisions by compartment, and voice record can't do that yet, so nothing was kept. \
+             From your copy of Voice, run this with the same flags instead: \
+             python3 scripts/crew_decisions.py --member {path} record",
+            name = member.name,
+            path = member_dir.join("member.json").display(),
+        )));
+    }
     let input = if matches.get_flag("stdin") {
         let input: RecordInput = crate::stdin_json::read(&command);
         for (valid, message) in [
