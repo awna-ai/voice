@@ -243,9 +243,89 @@ fn similar_stdin_refuses_a_map() {
 }
 
 #[test]
-fn without_a_map_the_four_still_run() {
+fn chunk_refuses_a_map() {
     let f = Fixture::new();
     f.seed();
+    f.add_map(json!("compartments.json"));
+    let before = f.snapshot();
+    f.assert_refused(
+        &f.run(
+            "chunk",
+            &["--corpus", "decisions.jsonl", "--out-dir", "chunks"],
+        ),
+        "chunk",
+    );
+    assert_eq!(f.snapshot(), before);
+}
+
+#[test]
+fn split_refuses_a_map() {
+    let f = Fixture::new();
+    f.seed();
+    f.add_map(json!("compartments.json"));
+    let before = f.snapshot();
+    for dry_run in [false, true] {
+        let mut args = vec![
+            "--corpus",
+            "decisions.jsonl",
+            "--questions",
+            "q.jsonl",
+            "--answers",
+            "a.jsonl",
+        ];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        f.assert_refused(&f.run("split", &args), "split");
+        assert_eq!(f.snapshot(), before);
+    }
+}
+
+#[test]
+fn tally_refuses_a_map() {
+    let f = Fixture::new();
+    f.seed();
+    f.add_map(json!("compartments.json"));
+    let before = f.snapshot();
+    f.assert_refused(
+        &f.run(
+            "tally",
+            &["--corpus", "decisions.jsonl", "--labels", "labels.json"],
+        ),
+        "tally",
+    );
+    assert_eq!(f.snapshot(), before);
+}
+
+#[test]
+fn without_a_map_the_commands_still_run() {
+    let f = Fixture::new();
+    f.seed();
+    for (command, args) in [
+        (
+            "chunk",
+            vec!["--corpus", "decisions.jsonl", "--out-dir", "chunks"],
+        ),
+        (
+            "split",
+            vec![
+                "--corpus",
+                "decisions.jsonl",
+                "--questions",
+                "q.jsonl",
+                "--answers",
+                "a.jsonl",
+            ],
+        ),
+    ] {
+        let out = f.run(command, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     let folders = f.run("folders", &[]);
     assert_eq!(folders.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&folders.stdout).contains("projects-demo"));

@@ -2445,10 +2445,10 @@ class Compartments(unittest.TestCase):
         self.assertEqual(self.c.live_record(m, self.live_line(work="~/projects/client/secret/x.md")), "in a fenced folder")
 
     def test_chunk_drops_the_stored_folder_spelling(self):
-        records = [{"id": "message-1", "kind": "message", "split": "train", "text": "keep the review queue",
+        records = [{"id": "message-1", "kind": "message", "project": "work", "split": "train", "text": "keep the review queue",
                     "fence_folder": self.c.fold(self.c.encode("~/projects/work")),
                     "fence_folder_resolved": self.c.fold(self.c.encode("~/projects/real"))},
-                   {"id": "message-2", "kind": "message", "split": "train", "text": "keep the scope small"}]
+                   {"id": "message-2", "kind": "message", "project": "work", "split": "train", "text": "keep the scope small"}]
         (self.h.root / "corpus.jsonl").write_text("".join(json.dumps(row) + "\n" for row in records))
         proc = self.h.crew(self.member, "chunk", "--corpus", "corpus.jsonl", "--out-dir", "chunks", "--size", "2")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -2710,6 +2710,107 @@ class Compartments(unittest.TestCase):
                                  expected)
                 self.assertEqual(hits, [{"kind": "message", "date": "2026-09-01", "project": "work",
                                          "text": text}] if expected else [])
+
+    def stored_reader_rows(self, kind="message", split="train"):
+        rows = []
+        for ident, project, compartment, text in (
+                ("secret", self.c.project_name(self.c.encode("~/projects/secret-lab")), "p:secret-lab",
+                 "the violet lantern follows seven quiet paper boats"),
+                ("work", "work", "work", "keep the small patch for the review queue")):
+            row = {"id": ident, "kind": kind, "timestamp": "2026-09-01T00:00:00Z",
+                   "project": project, "compartment": compartment, "text": text, "context": "", "split": split}
+            if kind == "question":
+                row.update(header="Scope", question=text, multiSelect=False,
+                           options=[{"label": "Keep it", "description": "Keep the small patch"}],
+                           recommended=0, ada_pick="Keep it", picks=[0], own_words="", notes="", outcome="took_rec")
+            rows.append(row)
+        return rows
+
+    def store_reader_rows(self, path, rows):
+        (self.h.root / path).write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def add_later_reader_fence(self):
+        self.config["fenced"].append("~/projects/secret-lab")
+        self.save_config()
+
+    def test_chunk_drops_a_stored_record_a_later_fence_covers(self):
+        rows = self.stored_reader_rows()
+        held = [{**r, "id": r["id"] + "-held"} for r in self.stored_reader_rows("question", "heldout")]
+        self.store_reader_rows("d.jsonl", rows + held)
+        self.add_later_reader_fence()
+        proc = self.h.crew(self.member, "chunk", "--corpus", "d.jsonl", "--out-dir", "chunks")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([r["id"] for r in self.c.read_jsonl(self.h.root / "chunks/train-01.jsonl")], ["work"])
+        self.assertEqual([r["id"] for r in self.c.read_jsonl(self.h.root / "chunks/heldout-01.jsonl")], ["work-held"])
+        for path in (self.h.root / "chunks").rglob("*"):
+            if path.is_file():
+                self.assertNotIn(rows[0]["text"], path.read_text())
+        self.assertEqual(proc.stderr, "chunk: left out 2 records from a fenced folder\n")
+        # Pin the singular sentence too.
+        self.store_reader_rows("d.jsonl", rows)
+        proc = self.h.crew(self.member, "chunk", "--corpus", "d.jsonl", "--out-dir", "single-chunks")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr, "chunk: left out 1 record from a fenced folder\n")
+
+    def test_split_drops_a_stored_record_a_later_fence_covers(self):
+        self.store_reader_rows("d.jsonl", self.stored_reader_rows("question", "heldout"))
+        self.add_later_reader_fence()
+        proc = self.h.crew(self.member, "split", "--corpus", "d.jsonl", "--questions", "q.jsonl",
+                           "--answers", "a.jsonl")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for path in ("q.jsonl", "a.jsonl"):
+            self.assertEqual([r["id"] for r in self.c.read_jsonl(self.h.root / path)], ["work"])
+        self.assertEqual(proc.stdout, "split 1 held-out questions\n")
+        self.assertEqual(proc.stderr, "split: left out 1 record from a fenced folder\n")
+
+    def test_merge_drops_a_stored_record_a_later_fence_covers(self):
+        for path in ("history.jsonl", "train.jsonl", "round.jsonl"):
+            self.store_reader_rows(path, self.stored_reader_rows())
+        self.add_later_reader_fence()
+        proc = self.h.crew(self.member, "merge", "--in", "history.jsonl", "--train", "train.jsonl",
+                           "--rounds", "round.jsonl", "--out", "merged.jsonl")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([r["id"] for r in self.c.read_jsonl(self.h.root / "merged.jsonl")], ["work"])
+        self.assertEqual(proc.stderr, "merge: left out 3 records from a fenced folder\n")
+        self.assertEqual(proc.stdout, "merged 0 questions (0 held out) and 1 messages from 3 files; "
+                         "2 duplicates dropped; held out from nothing\n"
+                         "dropped 0 personal records, 0 secret records\n")
+
+    def test_tally_drops_a_stored_record_a_later_fence_covers(self):
+        self.store_reader_rows("d.jsonl", self.stored_reader_rows())
+        labels = {"secret": {"category": "lanterns"}, "work": {"category": "scope"}}
+        self.h.write("labels.json", labels)
+        self.add_later_reader_fence()
+        proc = self.h.crew(self.member, "tally", "--corpus", "d.jsonl", "--labels", "labels.json", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual(set(result), {"scope"})
+        self.assertEqual(result["scope"]["messages"], 1)
+        self.assertEqual(proc.stderr, "tally: left out 1 record from a fenced folder\n")
+        self.h.write("labels.json", {**labels, "never-mined": {"category": "scope"}})
+        proc = self.h.crew(self.member, "tally", "--corpus", "d.jsonl", "--labels", "labels.json", "--json")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("unknown", proc.stderr)
+        self.assertIn("never-mined", proc.stderr)
+
+    def test_shingle_still_counts_a_fenced_records_text(self):
+        rows = self.stored_reader_rows()
+        self.store_reader_rows("d.jsonl", rows)
+        (self.h.root / "doc.md").write_text(rows[0]["text"])
+        self.add_later_reader_fence()
+        proc = self.h.crew(self.member, "shingle", "--corpus", "d.jsonl", "--doc", "doc.md")
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("3 overlaps", proc.stdout)
+        self.assertIn("the violet lantern follows seven quiet", proc.stdout)
+
+    def test_readers_keep_every_record_without_a_map(self):
+        member = self.h.member(ADA)
+        self.store_reader_rows("d.jsonl", self.stored_reader_rows())
+        proc = self.h.crew(member, "chunk", "--corpus", "d.jsonl", "--out-dir", "chunks")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([r["id"] for r in self.c.read_jsonl(self.h.root / "chunks/train-01.jsonl")],
+                         ["secret", "work"])
+        self.assertEqual(proc.stderr, "")
 
     def test_record_case_variant_fence_fences_the_project(self):
         with patch.dict(os.environ, {"HOME": "/Users/sam"}):
