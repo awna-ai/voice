@@ -95,6 +95,101 @@ impl System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keyring_core::api::CredentialStoreApi;
+    use std::{any::Any, sync::Mutex};
+
+    type RecordedCall = (String, String, Vec<(String, String)>);
+
+    struct RecordingStore {
+        calls: Mutex<Vec<RecordedCall>>,
+        inner: Arc<keyring_core::mock::Store>,
+    }
+
+    impl RecordingStore {
+        fn new() -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                inner: keyring_core::mock::Store::new().unwrap(),
+            }
+        }
+    }
+
+    impl CredentialStoreApi for RecordingStore {
+        fn vendor(&self) -> String {
+            "recording test store".into()
+        }
+
+        fn id(&self) -> String {
+            "recording".into()
+        }
+
+        fn build(
+            &self,
+            service: &str,
+            user: &str,
+            modifiers: Option<&HashMap<&str, &str>>,
+        ) -> Result<Entry> {
+            let mut modifiers: Vec<_> = modifiers
+                .into_iter()
+                .flat_map(|modifiers| modifiers.iter())
+                .map(|(&key, &value)| (key.to_owned(), value.to_owned()))
+                .collect();
+            modifiers.sort_by(|left, right| left.0.cmp(&right.0));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((service.to_owned(), user.to_owned(), modifiers));
+            self.inner.build(service, user, None)
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    #[test]
+    fn entry_passes_each_services_label_to_the_store() {
+        let recorder = Arc::new(RecordingStore::new());
+        let store: Arc<CredentialStore> = recorder.clone();
+        let system = System {
+            store,
+            modifiers: &[],
+            labelled: true,
+        };
+        system.entry("voice.github", "invented-user").unwrap();
+        system
+            .entry("voice.claude-console", "invented-user")
+            .unwrap();
+        assert_eq!(
+            *recorder.calls.lock().unwrap(),
+            vec![
+                (
+                    "voice.github".to_owned(),
+                    "invented-user".to_owned(),
+                    vec![("label".to_owned(), "Voice: GitHub sign-in".to_owned())],
+                ),
+                (
+                    "voice.claude-console".to_owned(),
+                    "invented-user".to_owned(),
+                    vec![("label".to_owned(), "Voice: Claude Console key".to_owned())],
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn over_passes_no_modifiers_to_the_store() {
+        let recorder = Arc::new(RecordingStore::new());
+        let store: Arc<CredentialStore> = recorder.clone();
+        let system = System::over(store);
+        system.entry("voice.github", "invented-user").unwrap();
+        system
+            .entry("voice.claude-console", "invented-user")
+            .unwrap();
+        let calls = recorder.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|(_, _, modifiers)| modifiers.is_empty()));
+    }
 
     #[test]
     fn labels_match_each_service() {
