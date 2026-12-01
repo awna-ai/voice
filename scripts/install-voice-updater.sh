@@ -31,12 +31,15 @@ if [ -n "$gate" ] && { [[ "$gate" != /* ]] || [ ! -f "$gate" ] || [ ! -x "$gate"
   echo "install-voice-updater: the gate must be an absolute path to an executable file: $gate" >&2
   exit 2
 fi
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=${VOICE_UPDATE_REPO:-$(cd "$here" && cd "$(git rev-parse --git-common-dir)/.." && pwd)}
-updater="$repo/scripts/voice-update.sh"
-if [ ! -f "$updater" ]; then
-  echo "install-voice-updater: $updater is missing; update the main checkout first" >&2
-  exit 1
+if [ -n "$gate" ]; then
+  uid=$(id -u)
+  for path in "$gate" "$(dirname "$gate")"; do
+    if ! owner=$(stat -f %u "$path") || ! mode=$(stat -f %Lp "$path") ||
+       { [ "$owner" != "$uid" ] && [ "$owner" != 0 ]; } || [ "$((8#$mode & 8#022))" != 0 ]; then
+      echo "install-voice-updater: the gate and its folder must belong to you or root and be writable only by their owner: $gate" >&2
+      exit 2
+    fi
+  done
 fi
 label=ai.awna.voice.updater
 dest="$HOME/Library/LaunchAgents/$label.plist"
@@ -48,6 +51,13 @@ if [ "$uninstall" = 1 ]; then
   rm -f "$dest"
   echo "Removed ai.awna.voice.updater. Kept ~/Applications/Voice.app and $state."
   exit 0
+fi
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=${VOICE_UPDATE_REPO:-$(cd "$here" && cd "$(git rev-parse --git-common-dir)/.." && pwd)}
+updater="$repo/scripts/voice-update.sh"
+if [ ! -f "$updater" ]; then
+  echo "install-voice-updater: $updater is missing; update the main checkout first" >&2
+  exit 1
 fi
 mkdir -p "$HOME/Library/LaunchAgents" "$state"
 chmod 700 "$state"
@@ -83,8 +93,11 @@ chmod 644 "$stage"
 mv -f "$stage" "$dest"
 "$launchctl" bootout "$domain/$label" >/dev/null 2>&1 || true
 if ! "$launchctl" bootstrap "$domain" "$dest"; then
-  echo "install-voice-updater: launchctl could not load $dest" >&2
-  exit 1
+  sleep 1
+  if ! "$launchctl" bootstrap "$domain" "$dest"; then
+    echo "install-voice-updater: launchctl could not load $dest; run this again to load it" >&2
+    exit 1
+  fi
 fi
 echo 'Installed ai.awna.voice.updater: checks refs/green/main every 15 minutes and at login.'
 echo "Gate:      ${gate:-none}"

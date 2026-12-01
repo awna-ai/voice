@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build and install Voice from origin's refs/green/main, without changing the checkout
 # itself. Relaunch a running Voice older than the install, only between 04:00 and 04:59
-# local time. Usage: scripts/voice-update.sh [--force | --dry-run]
+# local time. A pending reopen is retried at any hour.
+# Usage: scripts/voice-update.sh [--force | --dry-run]
 # --force rebuilds and retries a failed commit; --dry-run only reports what would build.
 # VOICE_UPDATE_REPO overrides the main checkout found from this script's clone.
 # VOICE_UPDATE_REEXEC prevents a second handoff to the green copy of this updater.
@@ -10,13 +11,13 @@
 # scratch worktree, VOICE_UPDATE_INSTALL_CMD takes the unpacked Voice folder, and
 # VOICE_UPDATE_NOTIFY takes the notification title and text. Each is one executable path.
 # Relaunch stand-ins: VOICE_UPDATE_DATE is the clock (+%H or +%s), VOICE_UPDATE_PS
-# lists processes (-axww -o pid=,etime=,command=), VOICE_UPDATE_KILL sends -TERM <pid>,
+# lists our processes (-xww -U <uid> -o pid=,etime=,command=), VOICE_UPDATE_KILL sends -TERM <pid>,
 # and VOICE_UPDATE_OPEN takes the app path. Each is one executable path.
 # VOICE_UPDATE_QUIT_WAIT sets the quit timeout in seconds (default 30).
 # State in ~/.local/state/voice/update/: update.log records runs; last-build.log keeps
 # build and install output; installed-commit and installed-at record the last install;
-# failed-commit suppresses retries; lock/ excludes other runs; worktree/ is the scratch
-# checkout; updater.sh is the green updater used for a handoff.
+# reopen-pending retries a reopen; failed-commit suppresses build retries; lock/ excludes
+# other runs; worktree/ is the scratch checkout; updater.sh is the green updater used for a handoff.
 set -euo pipefail
 if [ "$(uname -s)" != Darwin ]; then
   echo 'voice-update: macOS only' >&2
@@ -50,29 +51,62 @@ notify() {
       -e 'end run' Voice "$message" >/dev/null 2>&1 || true
   fi
 }
+voice_executable() {
+  local executable
+  executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist" 2>/dev/null) || return 1
+  [ -n "$executable" ] && [[ "$executable" != */* ]] || return 1
+  # The bundle also carries the voice CLI and radio, and a dev build may share the
+  # executable's name, so only this exact path is ever matched.
+  printf '%s/Contents/MacOS/%s\n' "$1" "$executable"
+}
+voice_processes() {
+  local ps=${VOICE_UPDATE_PS:-/bin/ps} exe=$1 uid=$2
+  local processes pid etime command
+  # Another user's process can carry the same path; our TERM would fail and stall the relaunch.
+  processes=$("$ps" -xww -U "$uid" -o pid=,etime=,command= 2>/dev/null) || return 1
+  while read -r pid etime command; do
+    [[ "$command" == "$exe" || "$command" == "$exe "* ]] || continue
+    printf '%s %s %s\n' "$pid" "$etime" "$command"
+  done <<<"$processes"
+}
+reopen_if_pending() {
+  local app="$HOME/Applications/Voice.app" open=${VOICE_UPDATE_OPEN:-/usr/bin/open}
+  local exe processes uid
+  [ -f "$state/reopen-pending" ] || return 0
+  exe=$(voice_executable "$app") || return 0
+  uid=$(id -u) || return 0
+  processes=$(voice_processes "$exe" "$uid") || return 0
+  if [ -n "$processes" ]; then
+    rm -f "$state/reopen-pending"
+    return 0
+  fi
+  if "$open" "$app"; then
+    rm -f "$state/reopen-pending"
+    log 'reopened Voice after the 04:00 relaunch' || true
+  else
+    log 'could not reopen Voice after quitting it' || true
+  fi
+  return 0
+}
 relaunch_if_due() {
-  local clock=${VOICE_UPDATE_DATE:-/bin/date} ps=${VOICE_UPDATE_PS:-/bin/ps}
+  local clock=${VOICE_UPDATE_DATE:-/bin/date}
   local kill=${VOICE_UPDATE_KILL:-/bin/kill} open=${VOICE_UPDATE_OPEN:-/usr/bin/open}
   local wait=${VOICE_UPDATE_QUIT_WAIT:-30} app="$HOME/Applications/Voice.app"
-  local executable exe installed_epoch now processes pid etime command age old_pids=
-  local days hours minutes seconds elapsed remaining attempts installed
+  local exe installed_epoch now processes pid etime command age old_pids=
+  local days hours minutes seconds elapsed remaining attempts installed uid
   [ "$("$clock" +%H 2>/dev/null)" = 04 ] || return 0
   [ -f "$state/installed-at" ] && [ -f "$app/Contents/Info.plist" ] || return 0
-  executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null) || executable=
-  if [ -z "$executable" ] || [[ "$executable" == */* ]]; then
+  if ! exe=$(voice_executable "$app"); then
     log "could not read Voice's executable name; not relaunching" || true
     return 0
   fi
-  # The bundle also carries the voice CLI and radio, and a dev build may share the
-  # executable's name, so only this exact path is ever matched.
-  exe="$app/Contents/MacOS/$executable"
+  uid=$(id -u) || return 0
   installed_epoch=$(stat -f %m "$state/installed-at" 2>/dev/null) || return 0
   now=$("$clock" +%s 2>/dev/null) || return 0
   case "$installed_epoch" in ''|*[!0-9]*) return 0 ;; esac
   case "$now" in ''|*[!0-9]*) return 0 ;; esac
-  processes=$("$ps" -axww -o pid=,etime=,command= 2>/dev/null) || return 0
+  processes=$(voice_processes "$exe" "$uid") || return 0
   while read -r pid etime command; do
-    [[ "$command" == "$exe" || "$command" == "$exe "* ]] || continue
     case "$pid" in ''|*[!0-9]*) continue ;; esac
     # ps emits mm:ss, hh:mm:ss, or dd-hh:mm:ss; validate before arithmetic.
     [[ "$etime" =~ ^([0-9]+-)?[0-9]+:[0-9]+:[0-9]+$ || "$etime" =~ ^[0-9]+:[0-9]+$ ]] || continue
@@ -94,19 +128,20 @@ relaunch_if_due() {
   # Voice handles no quit request of its own, so TERM ends it as Quit does. An
   # Apple Event quit could need Automation consent nobody is awake to give at 04:00.
   for pid in $old_pids; do "$kill" -TERM "$pid" 2>/dev/null || true; done
+  : >"$state/reopen-pending" || true
   case "$wait" in ''|*[!0-9]*) wait=30 ;; esac
   wait=$((10#$wait))
   attempts=0
   while :; do
-    processes=$("$ps" -axww -o pid=,etime=,command= 2>/dev/null) || return 0
+    processes=$(voice_processes "$exe" "$uid") || return 0
     remaining=
     while read -r pid etime command; do
-      [[ "$command" == "$exe" || "$command" == "$exe "* ]] || continue
+      [ -n "$pid" ] || continue
       case " $old_pids " in *" $pid "*) remaining=1 ;; esac
     done <<<"$processes"
     [ -n "$remaining" ] || break
     if [ "$attempts" -ge "$wait" ]; then
-      log "Voice did not quit within $wait s; trying again on the next run" || true
+      log "Voice did not quit within $wait s; it reopens once it has quit" || true
       return 0
     fi
     sleep 1 || return 0
@@ -116,6 +151,7 @@ relaunch_if_due() {
     log 'could not reopen Voice after quitting it' || true
     return 0
   fi
+  rm -f "$state/reopen-pending"
   installed=$(cat "$state/installed-commit" 2>/dev/null) || return 0
   log "relaunched Voice: it started before the install of ${installed:0:12}" || true
   return 0
@@ -188,7 +224,10 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-if [ "$dry_run" = 0 ]; then relaunch_if_due || true; fi
+if [ "$dry_run" = 0 ]; then
+  reopen_if_pending || true
+  relaunch_if_due || true
+fi
 if [ "$force" = 0 ]; then
   if { [ "$(cat "$state/installed-commit" 2>/dev/null || true)" = "$commit" ] &&
        [ -e "$HOME/Applications/Voice.app" ]; } ||
