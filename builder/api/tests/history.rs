@@ -22,6 +22,7 @@ const EXPORT_BAD: &str = "Voice couldn't read this download. Check it's the file
 const EXPORT_GONE: &str = "Voice can't find your claude.ai download any more. Choose it again.";
 const NO_CHATS: &str = "Choose at least one chat first.";
 const NOTHING: &str = "There's nothing to put together yet. Read your Claude Code history or your claude.ai chats first.";
+const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't read yet. Read it with crew_decisions.py from your copy of Voice instead.";
 struct Home(PathBuf);
 impl Home {
     fn new(agree: bool) -> Self {
@@ -185,6 +186,84 @@ fn code_history(h: &Home, folders: usize) {
         )
         .unwrap();
     }
+}
+fn map_in_private(h: &Home, value: serde_json::Value) {
+    fs::write(
+        h.path().join(".claude/crew/ari/private.json"),
+        serde_json::to_vec(&json!({
+            "filters": {"excluded_folders": "excluded"},
+            "compartments": value
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+#[test]
+fn history_readers_refuse_a_compartment_map_without_writing() {
+    let h = Home::new(true);
+    code_history(&h, 1);
+    map_in_private(&h, json!("compartments.json"));
+    let before = h.files();
+    safe(
+        &h,
+        claude_code_folders_in(h.path(), slug("ari")),
+        COMPARTMENTS,
+    );
+    for dry_run in [true, false] {
+        safe(
+            &h,
+            read_claude_code_in(h.path(), read(dry_run), &mut |_| {
+                panic!("gate sent progress")
+            }),
+            COMPARTMENTS,
+        );
+    }
+    safe(&h, merge_histories_in(h.path(), slug("ari")), COMPARTMENTS);
+    assert_eq!(h.files(), before);
+}
+#[test]
+fn history_readers_refuse_a_compartment_map_whatever_its_value() {
+    for value in [json!(null), json!({}), json!(1)] {
+        let h = Home::new(true);
+        map_in_private(&h, value);
+        safe(
+            &h,
+            claude_code_folders_in(h.path(), slug("ari")),
+            COMPARTMENTS,
+        );
+        safe(
+            &h,
+            read_claude_code_in(h.path(), read(false), &mut |_| panic!("gate sent progress")),
+            COMPARTMENTS,
+        );
+        safe(&h, merge_histories_in(h.path(), slug("ari")), COMPARTMENTS);
+    }
+}
+#[test]
+fn history_readers_refuse_a_compartment_map_in_member_json() {
+    let h = Home::new(true);
+    let path = h.path().join(".claude/crew/ari/member.json");
+    let mut member: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    member["compartments"] = json!("compartments.json");
+    fs::write(path, serde_json::to_vec(&member).unwrap()).unwrap();
+    safe(
+        &h,
+        claude_code_folders_in(h.path(), slug("ari")),
+        COMPARTMENTS,
+    );
+    safe(
+        &h,
+        read_claude_code_in(h.path(), read(false), &mut |_| panic!("gate sent progress")),
+        COMPARTMENTS,
+    );
+    safe(&h, merge_histories_in(h.path(), slug("ari")), COMPARTMENTS);
+}
+#[test]
+fn other_app_steps_still_work_with_a_compartment_map() {
+    let h = Home::new(true);
+    map_in_private(&h, json!("compartments.json"));
+    assert!(can_read_in(h.path(), slug("ari")).is_ok());
+    assert!(claudeai_export_status_in(h.path(), slug("ari")).is_ok());
 }
 fn member(h: &Home) -> voice_core::member::Member {
     voice_core::member::read_member(&h.path().join(".claude/crew/ari/member.json")).unwrap()
