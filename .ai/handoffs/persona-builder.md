@@ -2,6 +2,52 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## FC2.2: Voice's updater agent and its 04:00 relaunch (2026-12-01, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **What it is:** `scripts/install-voice-updater.sh [--gate <path> [--hold-on-battery] | --uninstall]` writes
+  and loads the per-user LaunchAgent `ai.awna.voice.updater`. The agent runs the main checkout's
+  `scripts/voice-update.sh` every 15 minutes and at load, with `Nice` 10, low-priority IO and the background
+  process type, and logs to `agent.log` in the private state folder. The plist is a fixed heredoc, and every path
+  goes in through `plutil`. `--gate` sets `VOICE_UPDATE_GATE`. The gate must be an absolute executable that only
+  its owner (the user or root) can change, checked at its folder, its resolved target and the target's folder,
+  so a symlinked gate is allowed. `--hold-on-battery` adds `RESOURCE_GATE_HOLD_ON_BATTERY=1`. A failed load
+  retries once. `--uninstall` needs no checkout. `voice-update.sh` now relaunches Voice, only in the 04:00 hour and
+  only under the lock: a Voice running at the exact installed-bundle executable path, among the user's own
+  processes, and started before `installed-at`, gets TERM, then is reopened with `open`. A `reopen-pending`
+  marker makes any later run, at any hour, reopen a Voice the relaunch quit but could not reopen. Voice is never
+  opened when it was not running.
+- **Decisions made at pickup:** TERM rather than an Apple Event quit, because Voice handles neither and an
+  Apple Event could need Automation consent at 04:00. The quit is never escalated to KILL. Processes are matched
+  by a literal path and `ps` (one call gives the pid, the age and the full command) rather than `pgrep`'s regex.
+  The plist is a heredoc in the installer, not a new `templates/` folder.
+- **Commits (Codex; committed by Claude):** brief `ca2f9dd`, tests `3890718`, code `c475b80`; fix-up 1 brief
+  `2497fd9`, tests `e2e8eb6`, code `cb9e602`; fix-up 2 brief `f7996ee`, tests `140b8fa`, code `c8a97db` (30 lines
+  in files the repeat Verifier read, so her pass holds).
+- **Verified (measured):** under `/bin/bash` 3.2, `install_voice_updater_test` passed 9 groups and 7 cases,
+  `voice_update_test` passed 12, 14 and 17 cases, and `ci_local_test` and shellcheck passed. Codex reported her
+  mutations red: 8, then 6 plus 6, then the fix-up 2 regression (provider-reported). My own mutations: "every
+  Voice is old" went red; the original gate loop put back went red; "plist mode 666" went red. Two of mine were
+  out of reach, so I proved those claims live instead. The `ps` columns can't be seen through a stand-in: real
+  `ps -axww -o pid=,etime=,command=` and `-xww -U <uid>` give the full path and `dd-hh:mm:ss`. A link-vs-target
+  swap is equivalent under `stat -L`. **Live proof:** real `ps` and `kill` against compiled processes at a
+  bundle path, with only the clock and `open` stood in. TERM ended the app's process, the bundled `voice` CLI
+  process was untouched, and `open` got the app path. A render with this Mac's real gate (a symlink) and
+  `--hold-on-battery` wrote both variables, with launchctl called `bootout` then `bootstrap`.
+- **Reviews:** **Verifier (Fable) on `c475b80`: PASS**, three should-fixes (uninstall needed the checkout; Voice
+  could be left closed after TERM; a failed load left no agent), all in fix-up 1. Security review on `c475b80`:
+  three should-fixes. Two are in fix-up 1: `ps` listed every user's processes, and the gate's owner and mode
+  were not checked. The third is accepted, as the plan's design and as in Flightdeck's updater: the agent runs
+  the main checkout's working copy, whose lines before the hand-off to green's copy run unreviewed. **Repeat
+  Verifier (Opus) on `cb9e602`: PASS**, two should-fixes. One is in fix-up 2: a symlinked gate was read as the
+  link. One is left open: "green is not on main" exits before the pending reopen. That needs green to move off
+  main while a reopen is pending, and green-off-main already notifies; this is a candidate follow-up.
+- **Not verified:** a real `launchctl bootstrap` of the agent, a real 04:00 run against a running Voice, and
+  whether `open` from a background agent raises any prompt. These belong to FC2.5's walk. Mimi's main checkout is
+  behind `origin/main` (it has no `voice-update.sh` yet), so FC2.5 updates it before installing. Nits left: the pid
+  is not re-checked between the scan and the TERM, a run that also installs can relaunch twice, and the
+  owner-is-root branch of the gate check is untested (it needs root).
+
 ## FC2.1: Voice's updater builds and installs from green (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
