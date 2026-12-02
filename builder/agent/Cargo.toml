@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+awna-agents = { git = "https://github.com/awna-ai/kit", tag = "awna-agents-v0.1.0" }
 serde = { version = "1", features = ["derive"] }
 voice-save = { path = "../save" }
 voice-core = { path = "../core" }

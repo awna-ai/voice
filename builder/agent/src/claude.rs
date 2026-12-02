@@ -28,6 +28,7 @@ use crate::{
     sandbox::{Launch, Link, RunFolder},
     text,
 };
+use awna_agents::print::{Flags, Output};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -231,23 +232,6 @@ fn signed_out(result: &str) -> bool {
         || result.starts_with("Failed to authenticate")
 }
 
-fn count(usage: Option<&Value>, key: &str) -> u64 {
-    usage
-        .and_then(|usage| usage.get(key))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-}
-
-fn usage_of(reply: &Value) -> Usage {
-    let usage = reply.get("usage");
-    Usage {
-        input_tokens: count(usage, "input_tokens"),
-        output_tokens: count(usage, "output_tokens"),
-        cache_creation_input_tokens: count(usage, "cache_creation_input_tokens"),
-        cache_read_input_tokens: count(usage, "cache_read_input_tokens"),
-    }
-}
-
 fn invalid(message: &str) -> Error {
     Error::Invalid(message.to_owned())
 }
@@ -286,43 +270,26 @@ fn judge(ran: Ran, timeout: Duration) -> Option<Judged> {
         }
         Ran::Finished { status, stdout } => (status, stdout),
     };
-    let mut plan = None;
-    let mut reply = None;
-    let mut readable = true;
-    for raw in stdout.split(|&byte| byte == b'\n') {
-        if raw.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let line = match serde_json::from_slice::<Value>(raw) {
-            Ok(line) if line.is_object() => line,
-            _ => {
-                readable = false;
-                continue;
-            }
-        };
-        match line.get("type").and_then(Value::as_str) {
-            Some("rate_limit_event") => {
-                match line
-                    .get("rate_limit_info")
-                    .and_then(|info| info.get("status"))
-                    .and_then(Value::as_str)
-                {
-                    Some("rejected") => plan = Some("rejected"),
-                    Some("allowed_warning") if plan.is_none() => plan = Some("allowed_warning"),
-                    _ => {}
-                }
-            }
-            Some("result") => reply = Some(line),
-            _ => {}
-        }
-    }
-    let reply = reply.filter(|_| readable);
-    let usage = reply.as_ref().map(usage_of).unwrap_or_default();
-    let cost = reply
-        .as_ref()
-        .and_then(|reply| reply.get("total_cost_usd"))
-        .and_then(Value::as_f64)
-        .filter(|cost| cost.is_finite() && *cost >= 0.0);
+    let summary = awna_agents::print::stream::summarize(&stdout);
+    let plan = if summary.rate_limit.rejected {
+        Some("rejected")
+    } else if summary.rate_limit.warned {
+        Some("allowed_warning")
+    } else {
+        None
+    };
+    let reply = summary.result.filter(|_| summary.non_json_lines == 0);
+    let spend = reply.as_ref().and_then(|reply| reply.spend.as_ref());
+    let usage = spend
+        .and_then(|spend| spend.usage)
+        .map(|usage| Usage {
+            input_tokens: usage.input,
+            output_tokens: usage.output,
+            cache_creation_input_tokens: usage.cache_write,
+            cache_read_input_tokens: usage.cache_read,
+        })
+        .unwrap_or_default();
+    let cost = spend.and_then(|spend| spend.cost_usd);
     let failed = |outcome, message: &str| {
         let (outcome, message) = if plan == Some("rejected")
             && matches!(outcome, "error" | "no-output" | "unreadable")
@@ -342,23 +309,15 @@ fn judge(ran: Ran, timeout: Duration) -> Option<Judged> {
     let Some(reply) = reply else {
         return Some(failed("unreadable", text::FAILED));
     };
-    let is_error = reply.get("is_error").and_then(Value::as_bool);
+    let is_error = reply.is_error;
     if is_error == Some(true)
-        && reply
-            .get("result")
-            .and_then(Value::as_str)
-            .is_some_and(|result| {
-                result.contains("Invalid API key") && result.contains("Fix external API key")
-            })
+        && reply.text.as_deref().is_some_and(|result| {
+            result.contains("Invalid API key") && result.contains("Fix external API key")
+        })
     {
         return Some(failed("signed-out", text::KEY_INVALID));
     }
-    if is_error == Some(true)
-        && reply
-            .get("result")
-            .and_then(Value::as_str)
-            .is_some_and(signed_out)
-    {
+    if is_error == Some(true) && reply.text.as_deref().is_some_and(signed_out) {
         return Some(failed("signed-out", text::SIGNED_OUT));
     }
     if !status.success() || is_error != Some(false) {
@@ -366,7 +325,8 @@ fn judge(ran: Ran, timeout: Duration) -> Option<Judged> {
     }
     // The headless docs: a run that ends without valid structured output has no such field.
     let Some(output) = reply
-        .get("structured_output")
+        .structured_output
+        .as_ref()
         .filter(|output| output.is_object() || output.is_array())
     else {
         return Some(failed("no-output", text::FAILED));
@@ -783,38 +743,49 @@ impl Provider for Claude {
         {
             return Err(invalid(text::STOPPED));
         }
+        let mut flags = Flags {
+            system_prompt: Some(call.system.to_owned()),
+            model: Some(call.model.to_owned()),
+            safe_mode: true,
+            no_session_persistence: true,
+            tools: Some(String::new()),
+            output: Output::StreamJson,
+            json_schema: Some(call.schema.to_string()),
+            strict_mcp_config: true,
+            mcp_config: Some(r#"{"mcpServers":{}}"#.to_owned()),
+            permission_mode: Some("dontAsk".to_owned()),
+            max_budget_usd: None,
+            ..Flags::default()
+        };
+        flags.argv().map_err(|_| invalid(text::FAILED))?;
         let (egress, launch) = self.launch(session.home(), false)?;
         let started = session.start(AGENT_ID, call.step, call.model)?;
-        let schema = call.schema.to_string();
         let budget = started.budget();
-        let mut command = self.command(
-            session.home(),
-            &launch,
-            &[
-                "-p",
-                "--system-prompt",
-                call.system,
-                "--model",
-                call.model,
-                "--safe-mode",
-                "--no-session-persistence",
-                "--tools",
-                "",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--json-schema",
-                &schema,
-                "--strict-mcp-config",
-                "--mcp-config",
-                r#"{"mcpServers":{}}"#,
-                "--permission-mode",
-                "dontAsk",
-            ],
-        );
-        if let Some(budget) = budget {
-            command.args(["--max-budget-usd", &format!("{budget:.2}")]);
-        }
+        flags.max_budget_usd = budget;
+        let argv = match flags.argv() {
+            Ok(argv) => argv,
+            Err(_) => {
+                drop(launch);
+                egress.stop();
+                session.finish(
+                    started,
+                    &Line {
+                        agent: AGENT_ID,
+                        step: call.step,
+                        model: call.model,
+                        outcome: "error",
+                        plan: None,
+                        seconds: 0.0,
+                        usage: Usage::default(),
+                        cost_usd: 0.0,
+                        cost_from: "unknown",
+                    },
+                )?;
+                return Err(invalid(text::FAILED));
+            }
+        };
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let mut command = self.command(session.home(), &launch, &args);
         let begun = Instant::now();
         let ran = child::run(
             &mut command,

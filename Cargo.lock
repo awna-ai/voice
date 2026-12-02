@@ -275,6 +275,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "awna-agents"
+version = "0.1.0"
+source = "git+https://github.com/awna-ai/kit?tag=awna-agents-v0.1.0#e5aa120055892a0ba89fd5ea8497fbb018fe9fc6"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "awna-keystore"
 version = "0.1.0"
 source = "git+https://github.com/awna-ai/kit?tag=awna-keystore-v0.1.0#20afd4ca7d0fb627af60ec39b4620530d3283998"
@@ -4559,6 +4567,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "voice-agent"
 version = "0.1.2"
 dependencies = [
+ "awna-agents",
  "libc",
  "serde",
  "serde_json",

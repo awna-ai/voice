@@ -162,6 +162,80 @@ fn reply_with(fields: Value) -> String {
 }
 
 #[test]
+fn token_counts_past_the_kit_bound_count_as_zero() {
+    let home = Scratch::new("call-token-bound");
+    let stub = Stub::replying(
+        &reply_with(json!({"usage": {"input_tokens": 1_000_000_000_001_u64, "output_tokens": 7}})),
+        0,
+    );
+    let session = common::session(&home.0);
+    let schema = schema();
+    Guard::new(vec![&stub.claude()], Ceilings::defaults())
+        .call(&session, &call("records", &schema))
+        .unwrap();
+    let lines = ledger_lines(&home.0);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["input_tokens"], 0);
+    assert_eq!(lines[0]["output_tokens"], 7);
+}
+
+#[test]
+fn a_cost_past_the_kit_bound_counts_the_budget() {
+    let home = Scratch::new("call-cost-bound");
+    let stub = Stub::replying(&reply_with(json!({"total_cost_usd": 100000.01})), 0);
+    let session = common::session(&home.0);
+    let schema = schema();
+    Guard::new(vec![&stub.claude()], Ceilings::defaults())
+        .call(&session, &call("records", &schema))
+        .unwrap();
+    let lines = ledger_lines(&home.0);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["cost_from"], "budget");
+    assert_eq!(lines[0]["cost_usd"], 5.0);
+}
+
+#[test]
+fn a_system_prompt_that_starts_with_a_dash_is_one_argument() {
+    let home = Scratch::new("call-system-dash");
+    let stub = Stub::replying(&ok_reply(&json!({})), 0);
+    let session = common::session(&home.0);
+    let schema = schema();
+    Guard::new(vec![&stub.claude()], Ceilings::defaults())
+        .call(
+            &session,
+            &Brief {
+                system: "-invented rules",
+                ..call("records", &schema)
+            },
+        )
+        .unwrap();
+    let argv = stub.argv(0).unwrap();
+    assert!(
+        argv.iter()
+            .any(|arg| arg == "--system-prompt=-invented rules")
+    );
+    assert!(!argv.iter().any(|arg| arg == "-invented rules"));
+}
+
+#[test]
+fn a_nul_in_the_system_prompt_is_refused_before_anything_runs() {
+    let home = Scratch::new("call-system-nul");
+    let stub = Stub::replying(&ok_reply(&json!({})), 0);
+    let schema = schema();
+    assert_eq!(
+        refused(
+            &home,
+            &stub,
+            &Brief {
+                system: "invented\0rules",
+                ..call("records", &schema)
+            },
+        ),
+        text::FAILED
+    );
+}
+
+#[test]
 fn an_error_reply_fails_and_keeps_its_cost() {
     let (error, line) = failing(
         &reply_with(json!({"is_error": true, "result": "secret words"})),
