@@ -2,6 +2,36 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## KT3V.1: Voice runs its claude children under awna-run (2026-12-02, lane: V1)
+
+- **What landed:** `builder/agent/src/child.rs` is deleted. `claude.rs` runs its four children (sign-in, sign-out,
+  the version and status checks, and each model call) through `awna_run::run` (tag `awna-run-v0.1.0`, commit
+  `13e7944` in `Cargo.lock`; `libc` 0.2.191 and `zeroize` 1.9.1 unchanged, `awna-agents` and `awna-keystore` where
+  they were) with Voice's settings: the prompt on stdin, stdout captured up to its cap, stderr dropped, an immediate
+  SIGKILL to the whole group on every way out. `sandbox::Launch::command` still builds each command, and a small
+  `launch_of` turns it into the kit's `Launch`; `spawn.rs` and `sandbox.rs` are unchanged (`c4f36ee`). Brief:
+  `plans/briefs/KT3V.1-awna-run.md`; Codex built it.
+- **On purpose:** the Console key reaches the child through the kit's `secret_env` (a `Zeroizing` copy, shown as
+  `<redacted>` by `Debug`) instead of as a plain variable on a `Command` held for the whole call.
+- **Edge differences (the Verifier's should-fix, reasoned from source, none hit by a normal run):** (1) once the
+  leader exits, output gets a fixed 1 s to arrive, where `child.rs` allowed the rest of the time limit, so a
+  descendant that left the group and holds stdout gives "cut-off" sooner; (2) on a stop or a timeout the kit waits
+  at most 1 s for the killed leader to be reaped, then returns `Unfinished`, which Voice treats as cut-off (a stop
+  that slow reads as "cut-off", and sign-in says it timed out); (3) a stop flag already set starts nothing and reads
+  `Stopped`, where a spawn failure under a set flag used to read as never started (a model call checks the flag
+  first, so only a race reaches it).
+- **Verified:** red: `the_console_key_reaches_the_child_as_a_secret` failed on the old `Command` (Codex's run; the
+  `secret_env` → plain `env` mutation turns it red again on Mimi). Green on Mimi: `voice-agent` 264 passed, with
+  `claude-subscription` 272 passed (before fix-up 1), `call` 26 passed after it; `cargo fmt --check` and workspace
+  clippy clean. Mutations, each restored with `cmp`: the stop flag dropped (`stop.rs` red), stderr into stdout and
+  the cap removed (both survived the old suite, as they would have against `child.rs`; fix-up 1's two tests in
+  `tests/call.rs` turn each red, `9d79235`).
+- **Reviews:** security review: no high or medium; low: the stdin writer is a detached thread that keeps a copy of
+  the prompt if a descendant holds stdin unread, a leader not reaped within 1 s stays a zombie, the git tag can move
+  (the lock pins the commit; the plan pins kits by tag), and `stdout_truncated` is not used (as before). Verifier
+  (Fable) PASS-WITH-SHOULD-FIX: the edge differences above recorded.
+- **Not verified:** the three edge differences under real conditions; behaviour off macOS; the real `claude`.
+
 ## KT3V.2: Voice builds the print-mode argv and reads the reply stream with awna-agents (2026-12-02, lane: V1)
 
 - **What landed:** `builder/agent/src/claude.rs` builds the `claude -p` arguments with `awna_agents::print::Flags`
