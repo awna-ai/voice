@@ -466,6 +466,28 @@ fn open_private_read(
     folder: Option<&str>,
     name: &str,
 ) -> Result<(File, PathBuf)> {
+    let (file, path) = open_private_read_raw(home, slug, folder, name).map_err(|error| match error {
+        Error::Io { path, source } if source.raw_os_error() == Some(libc::ELOOP) => {
+            Error::Invalid(format!(
+                "{} is a link: Voice reads only real files, never links. Move it away and try again",
+                path.display()
+            ))
+        }
+        Error::Io { path, source } => directory_error(&path, source),
+        other => other,
+    })?;
+    if !file.metadata().map_err(|e| io(&path, e))?.is_file() {
+        return Err(Error::Invalid(format!("{} is not a file", path.display())));
+    }
+    Ok((file, path))
+}
+
+fn open_private_read_raw(
+    home: &Path,
+    slug: &str,
+    folder: Option<&str>,
+    name: &str,
+) -> Result<(File, PathBuf)> {
     validate_private_name(name)?;
     let (directory, path) = place_directory(home, slug, folder, false)?;
     let path = path.join(name);
@@ -480,21 +502,11 @@ fn open_private_read(
     };
     if fd < 0 {
         let source = std::io::Error::last_os_error();
-        if source.raw_os_error() == Some(libc::ELOOP) {
-            return Err(Error::Invalid(format!(
-                "{} is a link: Voice reads only real files, never links. Move it away and try again",
-                path.display()
-            )));
-        }
-        return Err(directory_error(&path, source));
+        return Err(io(&path, source));
     }
     // SAFETY: openat returned a fresh valid descriptor, owned exactly once from here.
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
     let file = File::from(owned);
-    let metadata = file.metadata().map_err(|e| io(&path, e))?;
-    if !metadata.is_file() {
-        return Err(Error::Invalid(format!("{} is not a file", path.display())));
-    }
     Ok((file, path))
 }
 
@@ -893,6 +905,71 @@ fn directory_errno() -> *mut libc::c_int {
 fn directory_errno() -> *mut libc::c_int {
     // SAFETY: __errno_location returns this thread's errno pointer.
     unsafe { libc::__errno_location() }
+}
+
+/// The checks on an opened private file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Strict {
+    Missing,
+    Link,
+    NotRegular,
+    Mode(u32),
+    Owner,
+    TooBig,
+    Bytes(Vec<u8>),
+}
+/// Classify metadata from the opened descriptor; `None` means it passes.
+pub fn classify(
+    regular: bool,
+    mode: u32,
+    uid: u32,
+    me: u32,
+    size: u64,
+    max: u64,
+) -> Option<Strict> {
+    if !regular {
+        Some(Strict::NotRegular)
+    } else if mode & 0o7777 != 0o600 {
+        Some(Strict::Mode(mode & 0o7777))
+    } else if uid != me {
+        Some(Strict::Owner)
+    } else if size > max {
+        Some(Strict::TooBig)
+    } else {
+        None
+    }
+}
+
+/// Read a bounded, regular 0600 file owned by this user, without following links.
+pub fn read_private_strict_at_max(
+    home: &Path,
+    slug: &str,
+    folder: Option<&str>,
+    name: &str,
+    max: u64,
+) -> Result<Strict> {
+    let (mut file, path) = match open_private_read_raw(home, slug, folder, name) {
+        Ok(opened) => opened,
+        Err(Error::Io { source, .. }) if source.raw_os_error() == Some(libc::ELOOP) => {
+            return Ok(Strict::Link);
+        }
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Strict::Missing);
+        }
+        Err(error) => return Err(error),
+    };
+    let meta = file.metadata().map_err(|e| io(&path, e))?;
+    // SAFETY: geteuid takes no arguments and only reads this process's effective uid.
+    let me = unsafe { libc::geteuid() };
+    if let Some(refused) = classify(meta.is_file(), meta.mode(), meta.uid(), me, meta.len(), max) {
+        return Ok(refused);
+    }
+    match read_private_bytes(&mut file, &path, name, Some(max)) {
+        Ok(bytes) => Ok(Strict::Bytes(bytes)),
+        // The bounded reader also catches a file growing after fstat.
+        Err(Error::Invalid(_)) => Ok(Strict::TooBig),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

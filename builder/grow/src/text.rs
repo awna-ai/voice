@@ -382,3 +382,53 @@ pub fn backtest_area(id: &str) -> String {
 }
 pub const BACKTEST_LONG: &str = "A line of the new Calibration section would be too long for a change (over 512 characters) or hold a hidden character, most likely from the list of kinds of question, so nothing was backtested and nothing was sent to Claude.";
 pub const BACKTEST_DECLINED: &str = "The backtest drafted the same Calibration change you said no to, or that was tested and undone, so nothing was saved. Keep more answers and run it again.";
+
+// A private change waiting for the person's answer.
+pub const WAITING_LINK: &str = "The waiting change file is a link";
+pub const WAITING_REGULAR: &str = "The waiting change file is not a regular file";
+pub const WAITING_MODE: &str =
+    "The waiting change file is not private; only you may read or change it: mode 0600";
+pub const WAITING_OWNER: &str = "The waiting change file belongs to another user";
+pub const WAITING_BIG: &str = "The waiting change file is larger than 64 KiB";
+pub const WAITING_UNREADABLE: &str = "The waiting change file cannot be read in the expected shape";
+pub const WAITING_MEMBER: &str = "The waiting change file belongs to another assistant";
+pub const WAITING_MANY: &str = "The waiting change file holds more than one answer";
+pub const WAITING_NOTE: &str = "The note must have 1 to 2,000 characters after trimming, with no control characters except line breaks and tabs";
+pub const WAITING_UNKNOWN: &str = "The waiting change file names a change Voice does not have";
+pub const WAITING_MATCH: &str = "The waiting change file does not match the saved change";
+pub const WAITING_RECORD: &str = "Voice could not record the answer to the waiting change";
+pub const WAITING_MISSING: &str = "There is no waiting change file";
+pub const WAITING_ANSWERED: &str = "The waiting change file already has an answer";
+pub fn waiting_refused(check: &str) -> String {
+    format!("{check}, so Voice left the change waiting and changed nothing.")
+}
+pub fn waiting_other(change: &str, waiting: Option<&str>) -> String {
+    waiting_refused(&format!(
+        "The file names change {change}, but {} is waiting",
+        waiting.unwrap_or("no change")
+    ))
+}
+pub fn waiting_answered_other(answered: &str, waiting: &str) -> String {
+    format!("You answered change {answered}, but the waiting change file is for {waiting}")
+}
+pub fn waiting_closed(closed: crate::waiting::ClosedAs) -> String {
+    use crate::waiting::ClosedAs;
+    let how = match closed {
+        ClosedAs::Approved => "approved",
+        ClosedAs::Declined => "declined",
+        ClosedAs::Superseded => "superseded",
+    };
+    format!("The waiting change file is already closed as {how}")
+}
+pub fn waiting_outcome(outcome: &crate::waiting::Outcome, member: &std::path::Path) -> String {
+    use crate::{record::Decision, waiting::Outcome};
+    match outcome {
+        Outcome::NoFile => "No change is waiting for your answer.".into(),
+        Outcome::Open { .. } => "This change is waiting for your answer; nothing has changed yet.".into(),
+        Outcome::Waits { reason } => reason.clone(),
+        Outcome::Settled { change, decision: Decision::Approved } => format!("Approved. The change still has to be tested with `voice refresh apply {} {change}`.", member.display()),
+        Outcome::Settled { decision: Decision::Rejected, .. } => "Declined. Nothing changed; your kept answers stay for the next change.".into(),
+        Outcome::Superseded { .. } => "Your decisions changed since this change was drafted, so it no longer applies; your kept answers stay for the next change.".into(),
+        Outcome::AlreadyClosed { closed, .. } => format!("{}; nothing changed.", waiting_closed(*closed)),
+    }
+}

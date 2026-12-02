@@ -26,6 +26,7 @@ use voice_steps::input::RecordList as Records;
 mod ask;
 mod assistants;
 mod calendar;
+mod growth;
 mod panel;
 mod radio;
 mod record;
@@ -430,6 +431,11 @@ enum Command {
     Interview {
         #[command(subcommand)]
         command: InterviewCommand,
+    },
+    /// Show a waiting change or answer it from this computer.
+    Growth {
+        #[command(subcommand)]
+        command: growth::GrowthCommand,
     },
     /// Draft a change from your answers, then approve or reject it.
     Refresh {
@@ -2523,6 +2529,38 @@ fn refresh_show(member_dir: PathBuf, proposal: Option<String>) -> Result<()> {
     }
     Ok(())
 }
+fn read_answer_note(home: &Path, slug: &str, argument: &str) -> Result<(StateLock, String)> {
+    use voice_grow::text;
+    use voice_ingest::private::{place, read_private_at_max, validate_json_name};
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Note {
+        note: String,
+    }
+    let (folder, name) = place(argument)?;
+    validate_json_name(name)?;
+    let lock = history_lock_existing(home, slug, || nothing_yet(slug))?;
+    let input = read_private_at_max(home, slug, folder, name, 16 * 1024)?;
+    let shape = || Error::Invalid(text::NOTE_SHAPE.into());
+    let input = std::str::from_utf8(&input).map_err(|_| shape())?;
+    // Serde also accepts structs from arrays; this file must hold an object.
+    if !input.trim_start().starts_with('{') {
+        return Err(shape());
+    }
+    let input: Note = serde_json::from_str(input).map_err(|_| shape())?;
+    let note = input.note.trim();
+    if note.is_empty() {
+        return Err(Error::Invalid(text::NOTE_EMPTY.into()));
+    }
+    if note
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(Error::Invalid(text::NOTE_CONTROL.into()));
+    }
+    Ok((lock, note.to_owned()))
+}
+
 fn refresh_answer(
     member_dir: PathBuf,
     proposal: String,
@@ -2538,39 +2576,13 @@ fn refresh_answer(
     let (member, home) = member_and_home(&member_dir)?;
     let store = Store::open(&home, &member)?;
     if let Some(note) = note {
-        use voice_ingest::private::{place, read_private_at_max, validate_json_name};
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Note {
-            note: String,
-        }
-        let (folder, name) = place(&note)?;
-        validate_json_name(name)?;
-        let _lock = history_lock_existing(&home, &member.slug, || nothing_yet(&member.slug))?;
-        let input = read_private_at_max(&home, &member.slug, folder, name, 16 * 1024)?;
-        let shape = || Error::Invalid(text::NOTE_SHAPE.into());
-        let input = std::str::from_utf8(&input).map_err(|_| shape())?;
-        // Serde also accepts structs from arrays; this file must hold an object.
-        if !input.trim_start().starts_with('{') {
-            return Err(shape());
-        }
-        let input: Note = serde_json::from_str(input).map_err(|_| shape())?;
-        let note = input.note.trim();
-        if note.is_empty() {
-            return Err(Error::Invalid(text::NOTE_EMPTY.into()));
-        }
-        if note
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-        {
-            return Err(Error::Invalid(text::NOTE_CONTROL.into()));
-        }
+        let (_lock, note) = read_answer_note(&home, &member.slug, &note)?;
         refresh::answer_locked(
             &store,
             &member_dir,
             &proposal,
             decision,
-            Some(note),
+            Some(&note),
             &utc_now(),
         )?;
     } else {
@@ -3249,6 +3261,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode> {
                 replace,
             } => interview_answer(member_dir, corpus, answers, questions, replace),
         },
+        Some(Command::Growth { command }) => return growth::run(command),
         Some(Command::Refresh { command }) => match command {
             RefreshCommand::Propose {
                 member_dir,

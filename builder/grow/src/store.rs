@@ -56,6 +56,20 @@ impl Store {
             slug: member.slug.clone(),
         })
     }
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+    pub(crate) fn proposal_path(&self, id: &str) -> Result<PathBuf> {
+        let home = fs::canonicalize(&self.home).map_err(|source| Error::Io {
+            path: self.home.clone(),
+            source,
+        })?;
+        Ok(home
+            .join(".claude/state")
+            .join(&self.slug)
+            .join("growth")
+            .join(format!("{id}.json")))
+    }
     pub fn slug(&self) -> &str {
         &self.slug
     }

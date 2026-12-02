@@ -424,6 +424,7 @@ pub(crate) fn save_draft(
     };
     check_stored(&proposal).map_err(|_| Error::Invalid(text::DECISIONS_HIDDEN.into()))?;
     store.save_proposal_unlocked(&proposal)?;
+    crate::waiting::draft_locked(store, &proposal)?;
     Ok(proposal)
 }
 
@@ -525,4 +526,51 @@ pub fn answer_locked(
     };
     store.save_approval_unlocked(&approval)?;
     Ok(approval)
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn saving_a_draft_also_writes_the_waiting_question() {
+        let home = std::env::temp_dir().join(format!("voice-save-waiting-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let template =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crew/_template/member.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(template).unwrap()).unwrap();
+        value["slug"] = "wren".into();
+        let member: Member = serde_json::from_value(value).unwrap();
+        let store = Store::open(&home, &member).unwrap();
+        let dir = home.join("member");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("decisions.md"), "# Decisions\n").unwrap();
+        let lock = store.lock().unwrap();
+        let p = save_draft(
+            &store,
+            &member,
+            &dir,
+            version(b"# Decisions\n"),
+            "2026-03-04T15:20:00Z",
+            "Start small.".into(),
+            vec![Change {
+                file: "decisions.md".into(),
+                diff: "a change".into(),
+                why: "Leave room to adjust.".into(),
+            }],
+            vec!["case-2026-03-04-001".into()],
+        )
+        .unwrap();
+        let path = home.join(".claude/state/wren/growth/waiting-change.json");
+        let bytes = fs::read(&path).ok();
+        drop(lock);
+        fs::remove_dir_all(&home).unwrap();
+        assert!(
+            bytes.is_some(),
+            "saving a draft must write the waiting question"
+        );
+        let saved: Value = serde_json::from_slice(&bytes.unwrap()).unwrap();
+        assert_eq!(saved["change"], p.id);
+    }
 }

@@ -289,3 +289,69 @@ Example (`growth-loop/examples/measurement.json`):
 The schemas allow no field they do not list, so every change to a record's shape, even one new
 optional field, is a new version: `v2` in the `schema` field and a new schema file beside the old one.
 Implementations read every version they have written, and write only the newest.
+
+## A change waiting for an answer
+
+When Voice saves a drafted change, it also writes
+`~/.claude/state/<slug>/growth/waiting-change.json`. This private file is mode 0600 in
+private folders. A new draft replaces the earlier waiting file.
+
+```json
+{
+  "schema": "voice.waiting-change/v1",
+  "change": "prop-2026-03-04-001",
+  "member": "wren",
+  "drafted": "2026-03-04T15:20:00Z",
+  "summary": "Start with a small exercise.",
+  "proposal": "<absolute state folder>/growth/prop-2026-03-04-001.json",
+  "base": "<version of the decisions used to draft this change>",
+  "answers": [],
+  "closed": null
+}
+```
+
+`schema` names the file format. `change` names the saved proposal, `member` names the
+assistant, and `drafted` and `summary` copy the proposal's time and summary. `proposal`
+is the absolute path Voice writes for that proposal; Voice never opens a path supplied
+by this file. `base` identifies the decisions the proposal was drafted from.
+
+`answers` is empty while the question waits. One answer has this shape:
+
+```json
+{"answer": "approve", "via": "command", "at": "2026-03-04T15:21:00Z", "note": "Start here."}
+```
+
+`answer` is `approve` or `decline`. `via` is `voice` for the app or `command` for the
+command below; the assistant never answers her own change. `at` is the UTC answer time.
+`note` is optional; when present, it must be nonempty after trimming, at most 2,000
+characters, and have no control characters except line breaks and tabs. Two answers
+are representable so Voice can refuse the file, but Voice never writes a second answer.
+
+Once settled, `closed` is `{"as": "approved", "at": "2026-03-04T15:21:00Z"}`.
+`as` may instead be `declined` or `superseded`. Voice never acts on a closed file again.
+Unknown fields and other answer, source or closing values are refused.
+
+Run `voice growth show <MEMBER_DIR>` to show the waiting question and its two answer
+commands. It settles any answer already in the file and restores a missing file for
+an unanswered draft. It leaves a refused file untouched and exits 0.
+
+Another app may show this question and write the answer through
+`voice growth answer <MEMBER_DIR> <CHANGE> <approve|decline> [--note-file <FILE>]`;
+it must never write the file itself. `--note-file` accepts `NAME` or `FOLDER/NAME` in
+the assistant's private folder, holding only `{"note": "..."}`. The command exits 0
+when settled, 3 when superseded, and 1 when refused or still waiting. A failure or
+superseded sentence goes to standard error.
+
+Before acting, Voice takes the assistant's state lock. It opens the file without
+following links and checks the opened file itself: it must be regular, owned by the
+current user, exactly mode 0600, and at most 64 KiB. Voice checks UTF-8, the JSON object
+and schema, the assistant, whether it is already closed, the answer count and note.
+It then checks the saved proposal, base and expected proposal path. If the proposal
+was answered another way, Voice closes the file without recording another approval.
+If the decisions moved, Voice closes it as superseded without using the kept answers;
+those answers stay for the next change. Otherwise the proposal must still be the one
+waiting before Voice records the subject's answer and closes the file. A refused
+check leaves the file and approvals unchanged.
+
+An approval still has to be tested with `voice refresh apply <MEMBER_DIR> <CHANGE>`
+before the assistant learns it. Scheduling and app buttons are separate work.
