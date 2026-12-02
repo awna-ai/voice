@@ -79,3 +79,26 @@ Nothing else changes: not `send_with`, not `history_status`, not `take_one`, not
   `scripts/ci-local.sh`. The machine is loaded: keep `--jobs 2`.
 - Commit nothing; leave the changes in the working tree. Summarise: files changed, the red result per test, the
   mutation results and the green runs.
+
+## Fix-up 1 (the Verifier's should-fix: pin "before the lock and the filters")
+
+Her mutation moved the check to just after `lock_state` and `Filters::compile` and the first test stayed green: the
+lock is a `flock` (non-blocking, `LOCK_EX | LOCK_NB`, `builder/ingest/src/private.rs`), which the file snapshot can't
+see, and the fixture's filters compile. Also, no file sits in `deliveries/`, so the "no `decisions-from-*`" assertion
+could never fail. Tests only, in `builder/api/src/sending/tests.rs`; `sending.rs` does not change.
+
+1. In `take_refuses_a_compartment_map_before_locking_or_radio`, put a real delivered file where the fold would read
+   delivery 8 (`deliveries/history-8-1.jsonl` in the state folder, the way the existing take tests place one, with one
+   invented record line, mode 0600) before the snapshot, so the fold assertion and the snapshot both cover it.
+2. Add `take_refuses_a_compartment_map_while_the_state_is_locked`: `assistant(&h.0, false)`, a map in `private.json`,
+   hold `private::lock_state(&h.0, "wren")` for the whole call (as `calendar/tests.rs` does with `let _lock = …`),
+   `FakeRadio::answering(&[])`: the error message is the compartments sentence (not `TAKE_FAILED`), and no Radio request.
+3. Add `take_refuses_a_compartment_map_whose_filters_do_not_compile`: `assistant(&h.0, false)`, a map in
+   `private.json`, and the member's filters set to a pattern that `Filters::compile` rejects (find the field the
+   fixture writes and how an invalid pattern fails compile; an unclosed group such as `(` is typical): the
+   compartments sentence (not `TAKE_FAILED`), and no Radio request.
+4. Use one test constant for the sentence across the take-refusal tests if that removes repetition; keep it minimal.
+5. Run `cargo test --locked --jobs 2 -p voice-api --lib sending -- --test-threads=2` if your sandbox allows sockets;
+   if not, say so. Then `cargo fmt --check` and `cargo clippy --all-targets --locked --jobs 2 -- -D warnings`.
+
+Commit nothing. Claude runs the mutation (the check moved after `Filters::compile`): both new tests must go red.
