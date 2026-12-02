@@ -193,6 +193,13 @@ def utf16_units(char):
 
 
 MAX_CLUSTER_MARKS = 12
+MAX_PRODUCER_SPAN = 3  # No producer's key spans more clusters.
+
+
+def too_many_marks(clusters):
+    """True when a producer could merge more marks than the matcher can check quickly."""
+    return any(sum(len(marks) for _, marks in clusters[i:i + MAX_PRODUCER_SPAN]) > MAX_CLUSTER_MARKS
+               for i in range(len(clusters)))
 
 
 @functools.cache
@@ -226,7 +233,7 @@ def key_in(key, name, *, anchored=False):
     A final dash covering ASCII letters must end the name or precede another dash.
     """
     clusters = key_clusters(key)
-    if not clusters or any(len(set(marks)) > MAX_CLUSTER_MARKS for _, marks in clusters):
+    if not clusters or too_many_marks(clusters):
         return True
     producers = key_producers()
 
@@ -441,9 +448,10 @@ def check_compartments(c):
         fail("fenced")
     for value in c["fenced"]:
         path(value, "fenced")
-        if any(len(set(marks)) > MAX_CLUSTER_MARKS for _, marks in key_clusters(fence_key(value))):
+        if too_many_marks(key_clusters(fence_key(value))):
             raise CompartmentConfigError(
-                f"compartments: the fenced folder {value} has a letter with more than {MAX_CLUSTER_MARKS} accents; "
+                f"compartments: the fenced folder {shown(value)} has more than {MAX_CLUSTER_MARKS} accents "
+                "on one letter or on letters next to each other; "
                 "Voice can't check it quickly. Rename the folder or fence the folder around it.")
     if "follow" in c:
         if not isinstance(c["follow"], list):
