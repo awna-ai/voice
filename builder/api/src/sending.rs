@@ -22,7 +22,7 @@ const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 /// skip only that record, never the whole send.
 const DELIVERED_RECORD_BYTES: usize = 16 * 1024;
 const HISTORY_FAILED: &str = "Voice couldn't open this computer's history. Try reading it again.";
-const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer.";
+const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing was sent this time.";
 const TAKE_FAILED: &str = "Voice couldn't take the history your other computers sent. Try again.";
 const STATUS_FAILED: &str = "Voice couldn't read the history status. Try again.";
 const SEND_FAILED: &str = "Voice couldn't save this computer's history status. Try again.";
