@@ -38,6 +38,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   files are older than this slice and need the same rule in both languages, so they are their own card (VF56).
   `python3 -m unittest tests.crew_decisions_test` 311 OK; `cargo test -p voice-cli --test steps_parity --test
   compartment_refusal` 1 and 16 passed (measured).
+- **Delta Verifier (Opus) on `99f41af`: PASS**, no findings: the back-out is exact and both suites green.
 - **Left:** VF55b (the Rust readers that can't refuse) still waits on V-Q34. A record with a `compartment` key and no
   `project` is trusted as stored (older `record_compartment` behaviour, shared with `similar`).
 
