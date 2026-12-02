@@ -2,6 +2,36 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF58: the build computer's take step refuses deliveries while it has a compartment map (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** on the build computer, `take_with` (`builder/api/src/sending.rs`; the app's `radio_take_deliveries`
+  and `voice radio take`) folded every delivery into `decisions-from-<key>.jsonl`, filtered by the member's filters
+  but never by compartment fences. The owner's ruling (V-Q36, A): both sides as two slices, the build side first.
+- **The change:** `take_with` checks `history::has_compartment_map` first, before the member check, the state lock,
+  the filter compile, the cursor read, the Radio and any fold, and refuses with "This assistant keeps its history in
+  compartments, which Voice can't take from your other computers yet, so what they sent is still waiting." The
+  cursor in `deliveries-taken.json` doesn't move and nothing is written.
+- **Commits (Codex; committed by Claude):** brief `8c9f50b`, tests `1629157`, code `f31a53e`; fix-up 1 brief
+  `47381c0`, tests `678c7fc`.
+- **Verified (measured, by me; Codex's sandbox can't bind sockets):** `voice-api` lib `sending` 62 passed. Red: with
+  the check removed, the three refusal tests failed (57 passed); with it moved after the Radio registration, the same
+  three failed, the first on `requests.is_empty()`; with it moved after the lock and the filter compile, the lock and
+  filter tests (fix-up 1) and the member-order test failed on the message. Each restored by `cmp`.
+- **Security review (sub-agent, Opus):** no high or medium. Lows: a map added while a take is already running doesn't
+  stop that take (the merges refuse or re-check fences, the same pattern as `send_with`); the build reads a
+  `decisions.jsonl` merged before a map was added (existing, below).
+- **Verifier (Fable) on `f31a53e`: PASS-WITH-SHOULD-FIX.** She found every take path goes through `take_with`, and
+  that "still waiting" holds against the pinned Radio (v0.3.0: delivered files stay; the arrival list keeps the newest
+  10,000). Should-fix in scope: the tests didn't pin "before the lock and the filters" and the fold assertion couldn't
+  fail; closed by fix-up 1 (a held lock, filters that don't compile, a real delivered file). Out of scope: while take
+  refuses, the deliveries folder only fills (Radio caps it at 64 files or 1 GiB) and holds unfenced history at rest
+  (0600); noted on VF58b, which stops the senders. The build reads a corpus merged before a map was added: that is the
+  re-merge caveat V-Q34's ruling accepted (a build must still run for an assistant with a map; the Python merge is the
+  fenced path, and VF54's CLI refusal says to merge again), so no new card.
+- **Not verified:** a live take between two computers; the app's display of the sentence; `fmt` and clippy by me
+  (Codex: both passed; the full gate runs them).
+
 ## VF56: chunk removes its earlier chunk files, in Python and Rust (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
