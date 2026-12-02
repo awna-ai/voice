@@ -2,6 +2,61 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF51: a mined message's cwd is resolved through its links, so a link into a fence can't hide it (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap (from VF48's security review):** `mine` checked a message's cwd only by its written spelling, and stored
+  only that spelling. With the link `~/work4 -> ~/projects/acme4` and the fence `~/projects/acme4/secret`, a
+  message whose cwd was `<home>/work4/secret` was mined while the fence existed, and served by `similar` when the
+  fence was added after mining.
+- **The change (`scripts/crew_decisions.py`):** under a compartment map, `mine` resolves each cwd's links with the
+  same walk `record` uses for `work` (`safe_resolve`: each part is checked against the fences before it is looked
+  at). A new `cwd_resolution` caches the walk per cwd for the run. A message whose resolved cwd is fenced is dropped
+  as a fenced record; one whose cwd can't be walked (a part that is a file, a folder it may not read) is dropped
+  too (fails closed). The record keeps the resolved spelling as `fence_folder_resolved`, right after
+  `fence_folder`, when they differ, which `record_compartment` already re-checks, so a later fence hides it
+  whichever spelling the fence uses. Without a map nothing is resolved and nothing new is written (Rust `mine`
+  parity; Rust refuses a member with a map). `follow` is not applied to a cwd, as with `record`. `.ai/DECISIONS.md`
+  has the entry, including the limit that records mined before the member had a map keep only the written spelling
+  until mined again under the map.
+- **Commits:** brief `53fb187`; tests `c30553c` (Codex, red); code and DECISIONS `be9ce4d` (Codex; committed by
+  Claude, Codex's sandbox can't write `.git`); fix-up 1 brief and test `4c8e4d8` (Claude-direct: the Codex run for it
+  hung 20 minutes with no output and was stopped). Fix-up 1 is a test expectation only: on a Mac the test home sits
+  under `/var`, which is a link to `/private/var`, so `test_mine_prefers_record_cwd_folder_for_duplicate_ids` now
+  expects `fence_folder_resolved` exactly where the home has a link on its path. Fix-up 2 brief, tests and code
+  `e46c7b7` (Claude-direct: the Codex run for it hung too, with no session opened, so Codex counted as unavailable
+  for the rest of the run): the walk gets the cwd as written (`absolute_path`, `..` kept) instead of the
+  `abspath`-collapsed spelling, so a `..` after a link goes up from where the link leads; and under a map a cwd that
+  stays relative (`work/x`, `~other/x`) is dropped. Red first: both new tests failed on their assertions (a
+  non-empty mined file each).
+- **Security review (sub-agent, Opus):** no high. Medium: `..` after a link was collapsed by spelling before the
+  walk (fixed in fix-up 2). Low: a relative or `~user` cwd skipped the walk (fixed in fix-up 2); the walk now
+  `lstat`s a transcript cwd's parts outside the fences, so a cwd on a network folder that doesn't answer can slow
+  `mine` (written in DECISIONS); a race that swaps a checked folder for a link between two `lstat`s needs someone
+  writing to the disk at that moment, not transcript text (accepted, same as `record`).
+- **Verifier (Fable):** PASS-WITH-SHOULD-FIX. Should-fix: the same `..` case, and the DECISIONS sentence that said
+  "the way `record` follows them" while it wasn't true for `..`; both closed by fix-up 2. She measured about 30
+  cwd and fence variants, 606 in-process probes with 0 under a fence, 6 mutations killed, and old and new `mine`
+  byte-identical without a map. Fix-up 2 adds about 61 lines, so a repeat Verifier (Opus) ran on `e46c7b7`:
+  **PASS**, no should-fix (17 cwds traced with 0 calls under a fence, under both spellings of the home; the
+  later-fence cases hidden; relative cwds dropped under a map and kept without one; output without a map
+  byte-identical to `origin/main`; her 3 mutations killed). Her one cosmetic note, a long DECISIONS line, is
+  re-wrapped in the records commit.
+- **Not verified:** Rust `mine` parity is unchanged by construction (nothing new without a map) but was not run
+  here beyond the land's gate; Linux and a case-sensitive volume; a cwd on a network folder that doesn't answer.
+- **Skills Review:** ✅ runner contract · ✅ tdd-skill (red seen for every new test, 6 mutations killed by me, more by
+  the Verifiers) · ✅ security-and-hardening (fails closed; no look inside a fence, traced) · ✅ source-driven-development
+  (`os.path.abspath` collapsing `..` by spelling, and `walk_resolve`'s `..` branch, read in the code) · ⚠️ Codex hung
+  twice with no session opened, so both fix-ups are Claude-direct.
+- **Verified (measured):** red at `c30553c` against the old script, by me: 4 of the 5 new tests fail on their
+  assertions (`3 != 1` records; resolved spelling `None`; two non-empty mined files); the no-map test passes, as a
+  guard should. Green at `4c8e4d8`: `crew_decisions_test` 321 ran OK (1 skipped); `crew_documents`,
+  `crew_extra_sources`, `crew_hardening`, `crew_labels`, `crew_personas` (21), `crew_rounds` and `crew_sources` OK.
+  Mutations, in a scratch copy: no drop (3 tests fail), no stored spelling (2 fail), fail-open on a walk error
+  (1 fails); all KILLED. The in-process test patches `lstat`, `stat`, `open`, `readlink` and `scandir` and fails on
+  any path under the fence: it held. At `e46c7b7`: `crew_decisions_test` 323 ran OK (1 skipped); fix-up 2's
+  mutations (the collapsed path in the drop, in the stored spelling, and a relative cwd kept) each fail a new
+  test: KILLED.
 ## VF58b: a compartment map's presence travels with the save, so every member computer refuses to send (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).

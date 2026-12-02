@@ -766,6 +766,6 @@ message whose resolved cwd is fenced is dropped as a fenced record, and the reco
 as `fence_folder_resolved` beside `fence_folder` when the two differ, so a fence added later still hides it,
 whichever spelling the fence uses. A cwd whose links can't be followed (a part that is a file, a folder it may
 not read), or that is not an absolute or `~/` path, is dropped too. Each cwd's parts outside the fences are
-looked at once per run, so a cwd on a network folder that doesn't answer can slow `mine`. Without a map nothing is resolved and no new field is written, as in Rust's `mine`;
-records mined before the member had a map keep only the written spelling until they are mined again under
-the map. `follow` limits the links a fence's own path may use when the map loads; it does not limit a cwd's.
+looked at once per run, so a cwd on a network folder that doesn't answer can slow `mine`. Without a map
+nothing is resolved and no new field is written, as in Rust's `mine`; records mined before the member had a
+map keep only the written spelling until they are mined again under the map. `follow` limits the links a fence's own path may use when the map loads; it does not limit a cwd's.
