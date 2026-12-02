@@ -87,6 +87,8 @@ fn refused_file(problem: &str) {
         "extra" => value["answers"][0]["extra"] = true.into(),
         "path" => value["proposal"] = f.home.join("elsewhere.json").to_str().unwrap().into(),
         "base" => value["base"] = "another-base".into(),
+        "summary" => value["summary"] = "A different summary.".into(),
+        "drafted" => value["drafted"] = "2026-03-05T09:00:00Z".into(),
         _ => {}
     }
     f.write(&value);
@@ -132,7 +134,8 @@ refusal_tests! {
     refuses_control_note => "control", refuses_empty_note => "empty", refuses_long_note => "long",
     refuses_schema => "schema", refuses_array => "array", refuses_assistant_via => "via",
     refuses_unknown_field => "extra", refuses_directory => "directory", refuses_oversize => "big",
-    refuses_proposal_path => "path", refuses_base => "base",
+    refuses_proposal_path => "path", refuses_base => "base", refuses_summary => "summary",
+    refuses_drafted => "drafted",
 }
 
 #[test]

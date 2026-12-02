@@ -188,7 +188,11 @@ pub fn settle_locked(store: &Store, member_dir: &Path, now: &str) -> Result<Outc
         Ok(None) => return Ok(waits(text::WAITING_UNKNOWN)),
         Err(_) => return Ok(waits(text::WAITING_UNKNOWN)),
     };
-    if proposal.base != file.base || store.proposal_path(&proposal.id)? != file.proposal {
+    if proposal.base != file.base
+        || proposal.summary != file.summary
+        || proposal.created != file.drafted
+        || store.proposal_path(&proposal.id)? != file.proposal
+    {
         return Ok(waits(text::WAITING_MATCH));
     }
     if let Some(approval) = store
@@ -313,10 +317,13 @@ pub fn answer(
         note: note.map(str::to_owned),
     });
     write(store, &file)?;
-    let outcome = settle_locked(store, member_dir, now)?;
-    // A refused answer is taken back, so a refusal still changes nothing and the person can answer again.
-    if matches!(outcome, Outcome::Waits { .. }) {
+    let outcome = settle_locked(store, member_dir, now);
+    // An answer settle refuses or fails on is taken back, so nothing changes and the person can answer again.
+    if !matches!(
+        outcome,
+        Ok(Outcome::Settled { .. } | Outcome::Superseded { .. })
+    ) {
         write(store, &before)?;
     }
-    Ok(outcome)
+    outcome
 }
