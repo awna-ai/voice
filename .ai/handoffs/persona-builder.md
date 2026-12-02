@@ -2,6 +2,45 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF50: a "-" in a folder name may stand for a multi-character fold the fence holds (2026-12-02, lane: V1)
+
+- **Status: built and verified; not landed** (the run ran out before a land could start: V-Q26's 30-minute rule).
+  Branch `lane-v1/VF50` on `origin`. The next V1 run lands it with the full `ci-local.sh`.
+- **The gap (from VF48's Verifier):** with the fence `~/projects/work/i̇x` (i plus U+0307), a cwd `…/İx` (U+0130)
+  opens the same folder on APFS (measured on Mimi, ten such pairs), but Claude Code spells it with one `-` where the
+  fence's spelling has `i-`. `mine` dropped such a message by its folded path, while `similar` still served its
+  stored record and `folder_compartment` didn't fence the transcript folder.
+- **The change (`scripts/crew_decisions.py`):** `MULTI_FOLDS` maps the 66 folds of the 93 characters whose fold is
+  two characters or more, not all letters, to their spelling (`i-`, `-n`, `j-`, `h-`, `t-`, `w-`, `y-`, `a-`, `--`,
+  `---`). `fold_runs` turns a spelling on for a map only when one of its fence texts holds that fold (compared in NFD
+  without marks the fold lacks), so `~/.config` alone never fences `app-config`. `dashed_in` takes the runs.
+  `folder_fenced` and `project_fenced` use the fences as written and absolute; `stored_folder_fenced` also uses
+  each `fenced_forms` root. `project_fenced` also compares a project starting with such a fold from its first
+  character, pinned with `/` so `~/projects/.ssh` never fences `.code-ssh`. `fence_encodings` spells each fence both
+  ways after folding, with NFC (the old `fence_encode`, unchanged) and without, so `~/ǰx` also fences a cwd typed
+  `~/J̌x`. DECISIONS has the entry, and names the gap left for VF50b.
+- **Commits:** brief and tests `1eca7e6` (red), code `6dd54b1` (Codex); fix-up 1 `bb2931f` (Codex); fix-up 2
+  `6f7491d` (Codex, plus a Claude-direct narrowing of one test's stored pairs and the DECISIONS sentence); fix-up 3
+  `8658dc6` (Claude-direct, wording only).
+- **Verified (measured unless marked):** the new tests red on the unfixed code (16 assertion failures on `cd50077`;
+  12 on fix-up 1 for fix-up 2's test), green after; the Compartments class 173 OK; whole `crew_decisions_test.py`
+  333 OK, 1 skipped (Verifier-reported); the six importing suites 132 passed, 1 skipped (Codex-reported). A scan of
+  every cased BMP letter alone and with one mark U+0300 to U+036F: no APFS-equal pair shares neither fence spelling
+  (183,668 pairs: the NFC spelling alone misses 13, both miss 0). Mutations killed (provider-reported): 4 (Codex,
+  first build), 6 (fix-up 1), 3 (fix-up 2); 9 of 13 by the first Verifier, 13 of 15 by the second and 7 of 8 by the
+  third (the survivors equivalent, closed by fix-up 1's tests, or noted below).
+- **Security review (sub-agents, Opus):** on `6dd54b1`, one medium (a fold at a project's start), fixed in fix-up 1;
+  on `bb2931f`, one medium, a regression (dropping NFC after folding un-fenced ΐ against Ϊ́ and others), fixed in
+  fix-up 2; on `6f7491d`, no high or medium (0 lost against `cd50077` over about 2.1 million pairs).
+- **Verifier:** Fable on `6dd54b1` FAIL (fence_encode's NFC recomposed ǰ; marks between a fold's letters; the
+  project start; two untested halves; DECISIONS wording), all in fix-up 1. Opus on `bb2931f` FAIL (the same
+  regression as the security review's; the 3-character Greek folds against a capital, older than VF50 and split to
+  VF50b `bm3EesJG`). Opus on `6f7491d` FAIL on wording only (code a superset of `cd50077`, 0 lost over 9,300
+  pairs): VF50b's gap described too narrowly, fixed in fix-up 3. Opus on `8658dc6` (wording only): **PASS**, no should-fix.
+- **Not verified:** the full `ci-local.sh` (the land runs it); one surviving mutation (`fence_name_spellings`
+  dropping the unnormalized full spelling alone) has no pinning test.
+- **Filed:** VF50b `bm3EesJG` (Backlog, blocked by VF50).
+
 ## VF51: a mined message's cwd is resolved through its links, so a link into a fence can't hide it (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
