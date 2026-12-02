@@ -8,6 +8,7 @@ use ts_rs::TS;
 pub struct AppInfo {
     pub version: String,
     pub agents: Vec<AgentInfo>,
+    pub keeps_running_in_background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -10,7 +10,15 @@ const assistants = ref<Assistant[]>([])
 const loading = ref(true)
 const error = ref('')
 const folderErrors = ref<Record<string, string>>({})
+const keepsRunningInBackground = ref(false)
 
+onMounted(async () => {
+  try {
+    keepsRunningInBackground.value = (await backend.appInfo()).keepsRunningInBackground
+  } catch {
+    // The standing hint stays hidden when app info is unavailable.
+  }
+})
 onMounted(async () => {
   try {
     assistants.value = await backend.listAssistants()
@@ -34,6 +42,7 @@ async function showFolder(assistant: Assistant) {
   <section class="card mt-4">
     <div class="card-body p-5">
       <h2 class="mb-4">Your assistants</h2>
+      <div v-if="keepsRunningInBackground" class="alert alert-info" role="note">Voice keeps your assistants available after you close its window. To stop it, right-click Voice in the Dock and choose <strong>Stop Running in Background</strong>.</div>
       <div v-if="loading" class="spinner-border" role="status">
         <span class="visually-hidden">Looking for your assistants…</span>
       </div>

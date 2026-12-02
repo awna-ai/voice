@@ -8,6 +8,9 @@ pub mod json_object;
 pub mod parity;
 pub mod reader;
 
+/// macOS's Dock reopens the window; elsewhere nothing would.
+pub const KEEPS_RUNNING_IN_BACKGROUND: bool = cfg!(target_os = "macos");
+
 pub fn app_info() -> dto::AppInfo {
     dto::AppInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -18,6 +21,7 @@ pub fn app_info() -> dto::AppInfo {
                 name: agent.name.to_owned(),
             })
             .collect(),
+        keeps_running_in_background: KEEPS_RUNNING_IN_BACKGROUND,
     }
 }
 

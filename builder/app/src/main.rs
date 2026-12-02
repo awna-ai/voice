@@ -1,4 +1,5 @@
 mod commands;
+mod lifecycle;
 mod navigation;
 
 use std::time::Duration;
@@ -10,6 +11,19 @@ fn main() {
                 .on_navigation(|_, url| navigation::is_allowed_navigation(url, tauri::is_dev()))
                 .build(),
         )
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && lifecycle::on_close_requested(
+                    window.label(),
+                    voice_api::KEEPS_RUNNING_IN_BACKGROUND,
+                ) == lifecycle::CloseAction::Hide
+            {
+                api.prevent_close();
+                if let Err(error) = window.hide() {
+                    eprintln!("Voice couldn't hide its window: {error}");
+                }
+            }
+        })
         // Radio links this computer to your others; Voice works without it, so nothing waits on it.
         .setup(|_| {
             drop(voice_api::radio::install_on_start());
@@ -97,10 +111,29 @@ fn main() {
         ])
         .build(tauri::generate_context!());
     match app {
-        Ok(app) => app.run(|_, event| {
-            if let tauri::RunEvent::Exit = event {
+        // `_app` is read only on macOS, where the Dock can reopen the window.
+        Ok(app) => app.run(|_app, event| match event {
+            tauri::RunEvent::Exit => {
                 voice_api::claude_sign_in_shutdown(Duration::from_secs(1));
             }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                use tauri::Manager;
+
+                if lifecycle::show_main_on_reopen(has_visible_windows)
+                    && let Some(window) = _app.get_webview_window(lifecycle::MAIN_WINDOW)
+                    && let Err(error) = window
+                        .unminimize()
+                        .and_then(|()| window.show())
+                        .and_then(|()| window.set_focus())
+                {
+                    eprintln!("Voice couldn't show its window: {error}");
+                }
+            }
+            _ => {}
         }),
         Err(error) => {
             eprintln!("Voice couldn't start: {error}");
