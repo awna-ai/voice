@@ -3342,6 +3342,39 @@ class Compartments(unittest.TestCase):
             self.assertEqual(member.compartments, self.config)
         self.assertEqual(self.c.load_member(self.c.read_member(self.member)).compartments, self.config)
 
+    def test_marker_true_refuses_plainly(self):
+        member = self.h.member({**ADA, "compartments": True})
+        expected = ("compartments: this assistant's compartment map is on the computer that builds it, "
+                    "not this one, so nothing here reads its history. Run this command on that computer.")
+        with self.subTest(path="read_member"):
+            with self.assertRaises(self.c.CompartmentConfigError) as caught:
+                self.c.read_member(member)
+            self.assertEqual(str(caught.exception), expected)
+        with self.subTest(path="main"):
+            proc = self.h.crew(member, "where")
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertTrue(proc.stderr.rstrip().endswith(expected), proc.stderr)
+
+    def test_private_map_replaces_the_marker(self):
+        member = self.h.member({**ADA, "compartments": True})
+        self.h.write("private.json", {"compartments": str(self.h.root / "compartments.json")})
+        config = self.c.read_member(member)
+        self.assertEqual(config["compartments"], self.config)
+        self.assertEqual(self.c.load_member(config).compartments, self.config)
+
+    def test_load_member_marker_true_refuses_plainly(self):
+        expected = ("compartments: this assistant's compartment map is on the computer that builds it, "
+                    "not this one, so nothing here reads its history. Run this command on that computer.")
+        with self.assertRaises(self.c.CompartmentConfigError) as caught:
+            self.c.load_member({**ADA, "compartments": True})
+        self.assertEqual(str(caught.exception), expected)
+
+    def test_marker_other_values_keep_their_message(self):
+        member = self.h.member({**ADA, "compartments": 1})
+        with self.assertRaises(self.c.CompartmentConfigError) as caught:
+            self.c.read_member(member)
+        self.assertEqual(str(caught.exception), "compartments: expected a file path")
+
     def test_hub_routing_from_each_folder(self):
         self.config["compartments"]["client"]["folders"].append("~/.client-hub")
         self.config["hub"]["paths"].append("~/.client-hub/projects")

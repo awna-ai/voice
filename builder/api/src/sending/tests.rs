@@ -87,6 +87,7 @@ fn send_refuses_a_compartment_map_whatever_its_value_and_wherever_it_is() {
         ("private.json", json!({})),
         ("private.json", json!(1)),
         ("member.json", json!("compartments.json")),
+        ("member.json", json!(true)),
     ] {
         let h = Scratch::new();
         assistant(&h.0, true);
