@@ -2,6 +2,27 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## KT3V.2: Voice builds the print-mode argv and reads the reply stream with awna-agents (2026-12-02, lane: V1)
+
+- **What landed:** `builder/agent/src/claude.rs` builds the `claude -p` arguments with `awna_agents::print::Flags`
+  and reads the reply with `awna_agents::print::stream::summarize` (tag `awna-agents-v0.1.0`, commit `e5aa120` in
+  `Cargo.lock`; `awna-keystore` stays at `20afd4c`). Voice keeps its own policy: any non-blank line that is not a JSON
+  object voids the reply; every outcome, plan value, message and ledger field is as before (`10c4a14`). Brief:
+  `plans/briefs/KT3V.2-awna-agents.md`; Codex built it.
+- **On purpose:** token counts past 10^12 read as 0 and a cost past $100,000 reads as unreported (the ledger counts
+  the budget); a system prompt starting with `-` goes as one `--system-prompt=` argument; a NUL in an argument is
+  refused before anything starts or spends. **Accepted after the Verifier:** a JSON line wrapped in form feeds no
+  longer voids the reply (the kit trims them; no Claude Code output has them).
+- **Verified:** red first, run on Mimi with the new tests over the old `claude.rs` (4 failed, 19 passed; Codex's
+  sandbox can't open the stub's sockets); green: `voice-agent` 262 passed, with `claude-subscription` 270 passed;
+  `cargo fmt --check` and workspace clippy clean. The Verifier's test (`b54b577`) fails when `judge` reads the
+  whole stream's spend instead of the reply's (mutation, restored with `cmp`).
+- **Reviews:** security review no findings. Verifier (Fable) PASS-WITH-SHOULD-FIX: the missing test added, the
+  form-feed case accepted above; nits recorded: the unreachable second `argv()` failure writes an `error` line at 0
+  where a never-started call discards, and no test sits at exactly the kit's bounds (the kit tests those).
+- **Not verified:** how the real `claude` reads `--system-prompt=-…` (no call ran it; no Voice prompt starts with
+  `-` today).
+
 ## KT3V.3: Voice keeps its credentials with awna-keystore, on Rust 1.99.0 (2026-12-02, lane: V1)
 
 - **What landed:** `rust-toolchain.toml` pins Rust 1.99.0 (rustfmt, clippy, the Windows and Linux targets), which the
