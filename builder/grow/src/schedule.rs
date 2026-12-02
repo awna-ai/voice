@@ -87,12 +87,12 @@ pub fn week_start(now: SystemTime, wall: LocalWall) -> SystemTime {
 }
 
 /// A line counts for the current week when its week is up to three and a half days
-/// before the current slot (a clock change or a move east) or up to a week after it
-/// (a move west that takes local time back across Monday 09:30). The next week's
-/// slot is always at least 141 hours after it, so the next week is never blocked.
+/// before the current slot or up to two weeks after it (the time zone moved west
+/// or the clock was set back). The next week's slot is always at least 142 hours
+/// after it, so the next week is never blocked.
 pub fn same_week(week: SystemTime, slot: SystemTime) -> bool {
     match week.duration_since(slot) {
-        Ok(after) => after < Duration::from_secs(168 * 3600),
+        Ok(after) => after < Duration::from_secs(336 * 3600),
         Err(before) => before.duration() < Duration::from_secs(84 * 3600),
     }
 }
@@ -341,12 +341,27 @@ mod tests {
         ));
     }
     #[test]
+    fn clock_set_back_across_monday_slot_does_not_repeat_a_finished_week() {
+        let now = slot() - Duration::from_secs(60);
+        let shifted = week_start(now, wall(1, 9, 29, 0));
+        assert_eq!(shifted, slot() - Duration::from_secs(168 * 3600));
+        assert!(!due(
+            &[line_in_week(
+                slot(),
+                slot() + Duration::from_secs(5 * 60),
+                Outcome::Drafted
+            )],
+            shifted,
+            now
+        ));
+    }
+    #[test]
     fn recorded_week_matching_has_strict_asymmetric_boundaries() {
         for (week, matches) in [
             (slot() - Duration::from_secs(84 * 3600 - 1), true),
             (slot() - Duration::from_secs(84 * 3600), false),
-            (slot() + Duration::from_secs(168 * 3600 - 1), true),
-            (slot() + Duration::from_secs(168 * 3600), false),
+            (slot() + Duration::from_secs(336 * 3600 - 1), true),
+            (slot() + Duration::from_secs(336 * 3600), false),
         ] {
             assert_eq!(same_week(week, slot()), matches);
             assert_eq!(

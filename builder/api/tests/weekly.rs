@@ -643,4 +643,57 @@ fn unsaved_log_holds_drafting_for_the_rest_of_the_week() {
         lines[0].week,
         utc_stamp(slot() + Duration::from_secs(7 * 86400))
     );
+
+    let h = Home::new(20);
+    let slug = "unsaved-sunday-wren";
+    let dir = h.path.join(".claude/crew").join(slug);
+    fs::rename(h.dir(), &dir).unwrap();
+    let path = dir.join("member.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["slug"] = json!(slug);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::rename(
+        h.path.join(".claude/state/wren"),
+        h.path.join(".claude/state").join(slug),
+    )
+    .unwrap();
+    let log = h
+        .path
+        .join(".claude/state")
+        .join(slug)
+        .join("growth/schedule.jsonl");
+    let mut calls = 0;
+    for (hours, local_wall) in [(6 * 24 + 14, wall(0, 23, 30)), (7 * 24, wall(1, 9, 30))] {
+        if log.is_dir() {
+            fs::remove_dir(&log).unwrap();
+        }
+        write_private_at(&h.path, slug, Some("growth"), "schedule.jsonl", b"").unwrap();
+        run_due_in(
+            &h.path,
+            slot() + Duration::from_secs(hours * 3600),
+            local_wall,
+            Some("Studio"),
+            &mut |called| {
+                assert_eq!(called, slug);
+                calls += 1;
+                if hours < 7 * 24 {
+                    fs::remove_file(&log).unwrap();
+                    fs::create_dir(&log).unwrap();
+                }
+                Ok(None)
+            },
+        );
+        assert_eq!(calls, if hours < 7 * 24 { 1 } else { 2 });
+    }
+    let member = voice_core::member::read_member(&path).unwrap();
+    let lines = Store::open(&h.path, &member)
+        .unwrap()
+        .schedule_lines()
+        .unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].outcome, Outcome::NothingNew);
+    assert_eq!(
+        lines[0].week,
+        utc_stamp(slot() + Duration::from_secs(7 * 86400))
+    );
 }
