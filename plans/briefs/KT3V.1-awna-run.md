@@ -152,3 +152,29 @@ Do not run `scripts/ci-local.sh`, any installer, or the real `claude`.
 - Never put a prompt, a key or a reply's text in an error, a test name or a panic message.
 - Do not edit `.ai/handoffs/**` or any brief. Commit nothing; leave the changes in the working tree.
 - Summarise: files changed, the red result, the green runs, and the `Cargo.lock` diff one line per package.
+
+## Fix-up 1 (review): two settings no test pins
+
+The reviewer's mutation checks found two of Voice's settings that no test catches: `Stderr::Null` changed to
+`Stderr::SameAsStdout`, and `Stdout::Capture { cap }` changed to `Stdout::Capture { cap: u64::MAX }`, both leave
+every test green (`child.rs` had the same gap). Add two tests to `builder/agent/tests/call.rs`, next to
+`output_past_the_cap_is_unreadable`, using the file's existing helpers (`Scratch`, `Stub::new`, `common::session`,
+`schema`, `call`, `Guard`, `Ceilings`, `ledger_lines`, `common::ok_reply`). Change no code outside that file, and no
+existing test.
+
+- `stderr_never_reaches_the_reply`: a stub whose body first writes the invented line `invented noise` to stderr
+  (`echo 'invented noise' >&2`), then prints a successful reply on stdout: `common::ok_reply(&json!({"labels": []}))`,
+  written to a file beside the stub (`stub.program().with_file_name("reply")`) and printed with
+  `cat "$here/reply"` (the stub's prelude sets `here`). The call succeeds, and the ledger's one line has
+  `outcome` `"ok"` (read the outcome the successful-call tests expect and use the same). With
+  `Stderr::SameAsStdout` the noise line would join stdout and void the reply.
+- `a_whole_reply_past_the_cap_is_unreadable`: a stub that prints one complete, otherwise valid result line whose
+  `structured_output` holds a string of 17,000,000 `a` characters:
+  `printf '{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"a":"'`, then
+  `head -c 17000000 /dev/zero | tr '\0' a`, then `printf '"}}\n'` (escape it for a Rust string as the neighbouring
+  test does). The call fails with `text::FAILED` and the ledger line's `outcome` is `"unreadable"`. Without the cap
+  the whole line would parse as a successful reply.
+
+Checks: `cargo fmt --check`; `cargo test --locked -p voice-agent --test call -- --test-threads=2`;
+`cargo clippy --all-targets --locked -- -D warnings`. Socket failures in your sandbox: name them, the reviewer runs
+them. Commit nothing.
