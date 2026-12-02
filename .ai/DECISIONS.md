@@ -788,3 +788,15 @@ This closes VF42's capital-letter case, with one gap left (VF50b): a cwd typed w
 accent that NFC can't join, such as `Ϊ́` for `ΐ`, `ſ́` for `ś` or `ϵ́` for `έ`, is spelled with a number of
 dashes that no fence spelling has. So `mine` reads its transcript folder, and the stored-record and live-line
 checks miss its records; only the path check fences it. `FOLDS_TO_ASCII` stays on for every map.
+
+## 2026-12-02: on macOS Voice keeps running after its window closes; elsewhere closing it quits (RU2.1)
+
+Plan RU makes Voice the app that hosts the assistants, so it has to stay up when its window is closed. On macOS
+the close hides the main window and Voice keeps running; macOS 27 then lists it as running in the background, and
+its Dock menu offers Stop Running in Background. A Dock click shows the window again, and Quit Voice (Cmd-Q, from
+Tauri's default macOS menu) still ends it through the same exit path as before. On Windows and Linux nothing
+changes: Voice has no tray icon and no Dock, so a hidden window could not be brought back, and closing it quits.
+`voice_api::KEEPS_RUNNING_IN_BACKGROUND` is the one switch; `app_info` reports it as `keepsRunningInBackground`, and
+the Assistants page shows the mock's note only when it is true. The note uses `role="note"` rather than the
+mock's `role="alert"`, so screen readers don't announce a standing hint on every visit, and it has no icon, since
+the app loads no icon font.

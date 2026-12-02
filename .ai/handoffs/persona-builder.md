@@ -2,10 +2,40 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.1: on macOS Voice keeps running after its window closes (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached, gated on Teo).
+- **The change:** `builder/app/src/lifecycle.rs` decides, as pure functions, that closing the `main` window hides
+  it where `voice_api::KEEPS_RUNNING_IN_BACKGROUND` (macOS only) and that a Dock click shows it when no window is
+  visible. `main.rs` wires them: `on_window_event` calls `prevent_close` and `hide` on `CloseRequested`, and the
+  run loop handles `RunEvent::Reopen` (unminimize, show, focus). The `RunEvent::Exit` arm is unchanged, so Quit
+  still cancels a pending Claude sign-in. `AppInfo` gains `keepsRunningInBackground`; the Assistants page shows
+  plan RU's mock note under its heading only when it is true (`role="note"`, no icon; DECISIONS has why).
+  Windows and Linux are unchanged: closing the window quits.
+- **Commits:** brief `0ebd394`, tests `5181a08` (red), code `d2d4020` (Codex, plus a Claude-direct module doc and
+  a comment on `_app`), records (this one).
+- **Verified (measured unless marked):** reds seen by Codex on every new test (provider-reported: the five
+  lifecycle tests, the `app_info` field, the lockdown wiring test, the two note-present UI tests). Green here:
+  `cargo test -p voice-app` 18 passed; `cargo test -p voice-api` (with `VOICE_REQUIRE_PARITY=1
+  VOICE_REQUIRE_SANDBOX=1`) 596 passed; workspace `cargo clippy --all-targets -D warnings` and `cargo fmt --check`
+  clean; `pnpm typecheck` clean, `pnpm test` 701 passed; only `AppInfo.ts` regenerated. Six mutations, all killed
+  (the note's `v-if`, the `appInfo` read, `prevent_close`, the label check, the reopen rule, the constant).
+- **Security review** (sub-agent, read-only, on `d8e5398..HEAD`): no high or medium. One low, accepted: on macOS,
+  closing the window no longer ends work already running, so a pending Claude sign-in waits up to its 10-minute
+  timeout and a running build keeps calling Claude (still under the daily cap) until Quit or Stop Running in
+  Background; that is the point of the slice, and the note says so. It confirmed from the muda, tao and
+  tauri-runtime-wry sources that Cmd-Q reaches `RunEvent::Exit` without a `CloseRequested`. Verifier not run: the
+  slice touches no socket, model text, launchd or trigger path (plan RU's rule).
+- **Not verified:** the Dock itself. A walk is owed (lane-v.md `## Walks owed`): on macOS 27, close the window,
+  check the Dock menu offers Stop Running in Background, click the Dock icon, then Cmd-Q. Whether an unsigned
+  testers' build behaves the same on Teo is part of that walk (plan RU, *Not yet specified*).
+
 ## VF50: a "-" in a folder name may stand for a multi-character fold the fence holds (2026-12-02, lane: V1)
 
-- **Status: built and verified; not landed** (the run ran out before a land could start: V-Q26's 30-minute rule).
-  Branch `lane-v1/VF50` on `origin`. The next V1 run lands it with the full `ci-local.sh`.
+- **Status: landed** on `main` at `d8e5398` (2026-12-02, run `2026-12-02T100947-0500-r1`), full `ci-local.sh`
+  green on Teo; card Done, VF50b moved to To Do. The first two land tries never pushed to Teo (`could not push`:
+  Mimi's `ssh teo` needs `ConnectTimeout`, flightdeck-state learnings W47 and W49); the land ran with
+  `GIT_SSH_COMMAND='ssh -o ConnectTimeout=10'`.
 - **The gap (from VF48's Verifier):** with the fence `~/projects/work/i̇x` (i plus U+0307), a cwd `…/İx` (U+0130)
   opens the same folder on APFS (measured on Mimi, ten such pairs), but Claude Code spells it with one `-` where the
   fence's spelling has `i-`. `mine` dropped such a message by its folded path, while `similar` still served its
