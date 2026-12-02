@@ -3447,12 +3447,14 @@ def cmd_chunk(m, args):
     out = Path(args.out_dir)
     fd = private_directory(out)
     try:
-        for entry in os.scandir(fd):
-            if CHUNK_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
-                try:
-                    os.unlink(entry.name, dir_fd=fd)
-                except FileNotFoundError:
-                    pass
+        with os.scandir(fd) as entries:
+            names = [entry.name for entry in entries
+                     if CHUNK_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)]
+        for name in names:
+            try:
+                os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                pass
         counts = {}
         for name, records in (("train", train), ("heldout", held)):
             parts = [records[i:i + args.size] for i in range(0, len(records), args.size)]
