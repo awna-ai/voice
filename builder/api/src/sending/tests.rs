@@ -116,6 +116,110 @@ fn other_send_steps_still_work_with_a_compartment_map() {
     add_compartment_map(&h.0, "private.json", json!("compartments.json"));
     assert!(history_status(&h.0, "wren").is_ok());
 }
+// Unlike FakeRadio, this fake can stop with canned deliveries still waiting.
+struct WaitingRadio {
+    scratch: Scratch,
+    thread: std::thread::JoinHandle<Vec<Value>>,
+}
+impl WaitingRadio {
+    fn answering(answers: Vec<Value>) -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        let scratch = Scratch::new();
+        let listener = std::os::unix::net::UnixListener::bind(scratch.0.join("r.sock")).unwrap();
+        let thread = std::thread::spawn(move || {
+            let mut answers = answers.into_iter();
+            let mut seen = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                seen.push(serde_json::from_str(&line).unwrap());
+                writeln!(stream, "{}", answers.next().unwrap()).unwrap();
+            }
+            seen
+        });
+        Self { scratch, thread }
+    }
+    fn radio(&self) -> Radio {
+        Radio::at(self.scratch.0.join("r.sock"))
+    }
+    fn requests(self) -> Vec<Value> {
+        // An empty connection stops the listener without adding a Radio request.
+        drop(std::os::unix::net::UnixStream::connect(self.scratch.0.join("r.sock")).unwrap());
+        self.thread.join().unwrap()
+    }
+}
+#[test]
+fn take_refuses_a_compartment_map_before_locking_or_radio() {
+    let h = Scratch::new();
+    let state = assistant(&h.0, false);
+    let cursor = state.join("deliveries-taken.json");
+    fs::write(&cursor, br#"{"after":7,"computers":{}}"#).unwrap();
+    fs::set_permissions(&cursor, fs::Permissions::from_mode(0o600)).unwrap();
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    let mut answers = setup();
+    answers.extend([
+        json!({"ok":true,"deliveries":[delivery(8, 'a', "history-8-1.jsonl")]}),
+        json!({"ok":true,"deliveries":[]}),
+    ]);
+    let fake = WaitingRadio::answering(answers);
+    let before = snapshot(&h.0);
+    let result = take_with(&h.0, "wren", &fake.radio());
+    let requests = fake.requests();
+    assert_eq!(
+        result.unwrap_err().message,
+        "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting."
+    );
+    assert!(requests.is_empty());
+    assert!(!fs::read_dir(&state).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("decisions-from-")
+    }));
+    assert_eq!(snapshot(&h.0), before);
+}
+#[test]
+fn take_refuses_a_compartment_map_whatever_its_value_and_wherever_it_is() {
+    for (file, value) in [
+        ("private.json", json!(null)),
+        ("private.json", json!({})),
+        ("private.json", json!(1)),
+        ("member.json", json!("compartments.json")),
+    ] {
+        let h = Scratch::new();
+        assistant(&h.0, false);
+        add_compartment_map(&h.0, file, value);
+        let fake = FakeRadio::answering(&[]);
+        assert_eq!(
+            take_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+            "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting."
+        );
+        assert!(fake.requests().is_empty());
+    }
+}
+#[test]
+fn take_refusal_for_a_map_comes_before_the_member_check() {
+    let h = Scratch::new();
+    assistant(&h.0, true);
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    let fake = FakeRadio::answering(&[]);
+    assert_eq!(
+        take_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+        "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting."
+    );
+    assert!(fake.requests().is_empty());
+}
+#[test]
+fn other_steps_still_work_on_the_build_computer_with_a_map() {
+    let h = Scratch::new();
+    assistant(&h.0, false);
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    assert!(history_status(&h.0, "wren").is_ok());
+}
 fn message_id(label: &str) -> String {
     let hex: String = label.bytes().take(6).map(|b| format!("{b:02x}")).collect();
     format!("message:{hex:0<12}")
