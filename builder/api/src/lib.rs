@@ -59,3 +59,5 @@ pub use pairing::{
 
 pub mod sending;
 pub use sending::{radio_history_status, radio_send_history, radio_take_deliveries};
+
+pub mod weekly;

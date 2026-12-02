@@ -88,6 +88,15 @@ impl Store {
         let bytes = self.bytes(file)?.unwrap_or_default();
         parse_lines(&bytes, file)
     }
+    pub fn schedule_lines(&self) -> Result<Vec<crate::schedule::ScheduleLine>> {
+        let _lock = self.lock()?;
+        self.lines("schedule.jsonl")
+    }
+    pub fn append_schedule_line(&self, line: &crate::schedule::ScheduleLine) -> Result<()> {
+        let _lock = self.lock()?;
+        line.check()?;
+        self.append("schedule.jsonl", line, |_| Ok(()))
+    }
     pub fn signals(&self) -> Result<Vec<Signal>> {
         self.lines("signals.jsonl")
     }
@@ -424,9 +433,11 @@ fn parse_lines<T: Record>(bytes: &[u8], file: &str) -> Result<Vec<T>> {
         .collect()
 }
 pub fn utc_now() -> String {
+    utc_stamp(SystemTime::now())
+}
+pub fn utc_stamp(time: SystemTime) -> String {
     utc_from_seconds(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        time.duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs(),
     )

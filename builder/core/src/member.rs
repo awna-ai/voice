@@ -106,6 +106,14 @@ impl Member {
     }
 }
 
+pub fn weekly_learning_computer(member: &Member) -> Option<&str> {
+    member
+        .extra
+        .get("weekly_learning")?
+        .get("computer")?
+        .as_str()
+}
+
 /// Resolve only the member's exact private state folder, without touching the filesystem.
 pub fn private_state_dir(member: &Member, home: &Path) -> Option<PathBuf> {
     let path = match member.state_dir.strip_prefix("~/") {
@@ -136,6 +144,22 @@ fn validate_config(value: &Value, source: &str) -> Result<()> {
     let object = value
         .as_object()
         .ok_or_else(|| invalid(" must be a JSON object"))?;
+    if let Some(weekly) = object.get("weekly_learning")
+        && !weekly.as_object().is_some_and(|setting| {
+            setting.len() == 1
+                && setting
+                    .get("computer")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| {
+                        (1..=64).contains(&name.chars().count())
+                            && !name.chars().any(char::is_control)
+                    })
+        })
+    {
+        return Err(invalid(
+            ": weekly_learning must be {\"computer\": \"<the computer's name>\"}",
+        ));
+    }
     if let Some(ceilings) = object.get("ceilings") {
         crate::ceilings::validate(ceilings, source)?;
     }
@@ -204,6 +228,11 @@ pub fn read_member(path: &Path) -> Result<Member> {
     refuse_symlink(&private)?;
     if private.is_file() {
         let extra = read_json(&private)?;
+        if extra.get("weekly_learning").is_some() {
+            return Err(Error::Invalid(
+                "member config: private.json: weekly_learning goes in member.json, not private.json".into(),
+            ));
+        }
         if extra.get("ceilings").is_some() {
             return Err(Error::Invalid(
                 "member config: private.json: ceilings go in member.json, not private.json".into(),
@@ -283,6 +312,99 @@ mod tests {
     };
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn weekly_learning_computer_reads_extra_or_is_absent() {
+        let mut member = Member::from_value(config(), "fixture").unwrap();
+        assert_eq!(weekly_learning_computer(&member), None);
+        member
+            .extra
+            .insert("weekly_learning".into(), json!({"computer": "Studio"}));
+        assert_eq!(weekly_learning_computer(&member), Some("Studio"));
+    }
+
+    #[test]
+    fn weekly_learning_accepts_a_computer_setting_and_preserves_it() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("member.json");
+        let mut value = config();
+        value["weekly_learning"] = json!({"computer": "Studio"});
+        fs::write(&path, to_python_json(&value).unwrap()).unwrap();
+        let member = read_member(&path).unwrap();
+        assert_eq!(member.extra["weekly_learning"], value["weekly_learning"]);
+        write_member(&path, &member).unwrap();
+        let written: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(written["weekly_learning"], value["weekly_learning"]);
+    }
+
+    fn refuses_weekly_learning(setting: Value) {
+        let mut value = config();
+        value["weekly_learning"] = setting;
+        let error = validate_config(&value, "fixture");
+        assert!(
+            error.is_err(),
+            "invalid weekly learning setting was accepted"
+        );
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            "member config: fixture: weekly_learning must be {\"computer\": \"<the computer's name>\"}"
+        );
+    }
+
+    #[test]
+    fn weekly_learning_refuses_wrong_types() {
+        for setting in [
+            json!(null),
+            json!(true),
+            json!([]),
+            json!("Studio"),
+            json!({}),
+            json!({"computer": 1}),
+        ] {
+            refuses_weekly_learning(setting);
+        }
+    }
+
+    #[test]
+    fn weekly_learning_refuses_extra_keys() {
+        refuses_weekly_learning(json!({"computer": "Studio", "enabled": true}));
+    }
+
+    #[test]
+    fn weekly_learning_refuses_an_empty_computer_name() {
+        refuses_weekly_learning(json!({"computer": ""}));
+    }
+
+    #[test]
+    fn weekly_learning_refuses_a_65_character_computer_name() {
+        refuses_weekly_learning(json!({"computer": "a".repeat(65)}));
+    }
+
+    #[test]
+    fn weekly_learning_refuses_a_control_character() {
+        refuses_weekly_learning(json!({"computer": "Studio\n"}));
+    }
+
+    #[test]
+    fn private_json_cannot_supply_weekly_learning() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("member.json");
+        fs::write(&path, to_python_json(&config()).unwrap()).unwrap();
+        fs::write(
+            scratch.path().join("private.json"),
+            r#"{"weekly_learning":{"computer":"Studio"}}"#,
+        )
+        .unwrap();
+        let result = read_member(&path);
+        assert!(
+            result.is_err(),
+            "private.json was allowed to name the computer"
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "member config: private.json: weekly_learning goes in member.json, not private.json"
+        );
+    }
 
     #[test]
     fn ceilings_must_be_an_object() {

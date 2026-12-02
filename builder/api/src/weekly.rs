@@ -1,0 +1,311 @@
+//! Weekly learning while Voice runs, on the computer named in each assistant's settings.
+use crate::{
+    assistants::{failure, home},
+    dto::{Failure, SlugRequest},
+    review,
+};
+use std::{
+    fs::{self, File, OpenOptions},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::OpenOptionsExt,
+    },
+    path::Path,
+    sync::Once,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use voice_agent::claude;
+use voice_core::{assistants, member::weekly_learning_computer};
+use voice_grow::{
+    record::Status,
+    refresh,
+    schedule::{self, LocalWall, Outcome, ScheduleLine},
+    store::{Store, utc_stamp},
+};
+
+const PAUSE: &str =
+    "Voice couldn't pause weekly learning. Its pause file must be a regular file in a real folder.";
+const RESUME: &str =
+    "Voice couldn't turn weekly learning back on. Check its pause file, then try again.";
+const HOME: &str = "Voice couldn't find your home folder for weekly learning.";
+const LOG: &str =
+    "Voice couldn't read or save an assistant's weekly learning log, so it skipped that assistant.";
+
+// Hold every parent descriptor so a replaced folder cannot redirect a pause or resume.
+fn voice_folder(home: &Path, create: bool) -> std::io::Result<File> {
+    let mut folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(home)?;
+    for name in [c".claude", c"voice"] {
+        // SAFETY: the parent descriptor and terminated name are live; mkdirat transfers no ownership.
+        if create && unsafe { libc::mkdirat(folder.as_raw_fd(), name.as_ptr(), 0o700) } < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+        }
+        // SAFETY: the descriptor and C string remain live; flags refuse links and nonfolders.
+        let fd = unsafe {
+            libc::openat(
+                folder.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: openat returned a new descriptor, owned exactly once by File.
+        folder = unsafe { File::from_raw_fd(fd) };
+    }
+    Ok(folder)
+}
+
+pub fn pause_in(home: &Path) -> Result<(), Failure> {
+    let folder = voice_folder(home, true).map_err(|_| failure(PAUSE))?;
+    // SAFETY: folder is live and the name is terminated. O_NONBLOCK avoids waiting on a stray pipe.
+    let fd = unsafe {
+        libc::openat(
+            folder.as_raw_fd(),
+            c"weekly-learning-paused".as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return Err(failure(PAUSE));
+    }
+    // SAFETY: openat returned a new descriptor, now owned exactly once.
+    let file = unsafe { File::from_raw_fd(fd) };
+    if !file.metadata().map_err(|_| failure(PAUSE))?.is_file() {
+        return Err(failure(PAUSE));
+    }
+    Ok(())
+}
+pub fn resume_in(home: &Path) -> Result<(), Failure> {
+    let folder = match voice_folder(home, false) {
+        Ok(folder) => folder,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(failure(RESUME)),
+    };
+    // SAFETY: the directory descriptor and name remain live; unlinkat removes a final link itself.
+    if unsafe { libc::unlinkat(folder.as_raw_fd(), c"weekly-learning-paused".as_ptr(), 0) } == 0 {
+        return Ok(());
+    }
+    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(failure(RESUME))
+    }
+}
+pub fn paused_in(home: &Path) -> bool {
+    !matches!(fs::symlink_metadata(home.join(".claude/voice/weekly-learning-paused")), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+pub fn pause() -> Result<(), Failure> {
+    pause_in(&home(HOME)?)
+}
+pub fn resume() -> Result<(), Failure> {
+    resume_in(&home(HOME)?)
+}
+
+fn local_wall(now: SystemTime) -> Option<LocalWall> {
+    let seconds = libc::time_t::try_from(now.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
+    // SAFETY: tm is plain data; all-zero is valid and localtime_r fills it.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: tzset reads the time zone setting; localtime_r gets valid pointers to live values.
+    let filled = unsafe {
+        tzset();
+        !libc::localtime_r(&seconds, &mut tm).is_null()
+    };
+    filled.then_some(LocalWall {
+        weekday: tm.tm_wday as u8,
+        hour: tm.tm_hour as u8,
+        minute: tm.tm_min as u8,
+        second: tm.tm_sec as u8,
+    })
+}
+unsafe extern "C" {
+    fn tzset();
+}
+
+pub struct Ran {
+    pub slug: String,
+    pub outcome: Outcome,
+}
+
+pub fn run_due_in(
+    home: &Path,
+    now: SystemTime,
+    wall: LocalWall,
+    this_computer: Option<&str>,
+    draft: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
+) -> Vec<Ran> {
+    if paused_in(home) {
+        return vec![];
+    }
+    let listed = match assistants::list(home) {
+        Ok(listed) => listed,
+        Err(_) => {
+            eprintln!("Voice couldn't look for assistants for weekly learning.");
+            return vec![];
+        }
+    };
+    if !listed
+        .iter()
+        .any(|entry| weekly_learning_computer(&entry.member).is_some())
+    {
+        return vec![];
+    }
+    let run_lock = match voice_folder(home, true) {
+        Ok(folder) => folder,
+        Err(_) => {
+            eprintln!("{LOG}");
+            return vec![];
+        }
+    };
+    // A separate directory lock spans drafting without holding the drafter's state lock.
+    // SAFETY: the folder descriptor is live and flock does not transfer its ownership.
+    if unsafe { libc::flock(run_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
+        return vec![];
+    }
+    let slot = schedule::week_start(now, wall);
+    let mut ran = vec![];
+    for listed in listed {
+        let Some(computer) = weekly_learning_computer(&listed.member) else {
+            continue;
+        };
+        let Ok(store) = Store::open(home, &listed.member) else {
+            eprintln!("{LOG}");
+            continue;
+        };
+        let lines = match store.schedule_lines() {
+            Ok(lines) => lines,
+            Err(_) => {
+                eprintln!("{LOG}");
+                continue;
+            }
+        };
+        if !schedule::due(&lines, slot, now) {
+            continue;
+        }
+        let mut line = ScheduleLine {
+            schema: schedule::SCHEMA.into(),
+            at: utc_stamp(now),
+            outcome: Outcome::Failed,
+            change: None,
+            new_cases: None,
+            computer: None,
+            detail: None,
+        };
+        if !voice_save::computer::valid_computer_name(computer) {
+            line.detail = Some("The computer named for weekly learning isn't a valid computer name. Check the assistant's settings.".into());
+        } else if this_computer != Some(computer) {
+            line.outcome = Outcome::OtherComputer;
+            line.computer = Some(computer.into());
+            if this_computer.is_none() {
+                line.detail = Some("Voice couldn't read this computer's name.".into());
+            }
+        } else {
+            decide(&store, &listed.dir, &listed.member.slug, &mut line, draft);
+        }
+        match store.append_schedule_line(&line) {
+            Ok(()) => ran.push(Ran {
+                slug: listed.member.slug,
+                outcome: line.outcome,
+            }),
+            Err(_) => eprintln!("{LOG}"),
+        }
+    }
+    ran
+}
+
+fn decide(
+    store: &Store,
+    member_dir: &Path,
+    slug: &str,
+    line: &mut ScheduleLine,
+    draft: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
+) {
+    match refresh::waiting(store, member_dir) {
+        Ok(Some((proposal, _))) => {
+            line.outcome = Outcome::Waiting;
+            line.change = Some(proposal.id);
+            return;
+        }
+        Ok(None) => {}
+        Err(_) => {
+            line.detail = Some("Voice couldn't read the assistant's waiting change.".into());
+            return;
+        }
+    }
+    let count = match store.cases() {
+        Ok(cases) => cases
+            .iter()
+            .filter(|case| case.status == Status::New)
+            .count(),
+        Err(_) => {
+            line.detail = Some("Voice couldn't read the assistant's kept cases.".into());
+            return;
+        }
+    };
+    if count < schedule::MIN_NEW_CASES {
+        line.outcome = Outcome::TooFew;
+        line.new_cases = Some(count);
+        return;
+    }
+    match draft(slug) {
+        Ok(Some(id)) => {
+            line.outcome = Outcome::Drafted;
+            line.change = Some(id);
+            line.new_cases = Some(count);
+        }
+        Ok(None) => line.outcome = Outcome::NothingNew,
+        Err(error) => line.detail = Some(error.message),
+    }
+}
+
+pub fn run_due() -> Vec<Ran> {
+    let home = match home(HOME) {
+        Ok(home) => home,
+        Err(error) => {
+            eprintln!("{}", error.message);
+            return vec![];
+        }
+    };
+    if paused_in(&home) {
+        return vec![];
+    }
+    let now = SystemTime::now();
+    let Some(wall) = local_wall(now) else {
+        return vec![];
+    };
+    let computer = voice_save::computer::name();
+    run_due_in(&home, now, wall, computer.as_deref(), &mut |slug| {
+        review::draft_refresh_in(
+            &home,
+            std::env::var_os("PATH").as_deref(),
+            &claude::fallbacks(&home),
+            SlugRequest { slug: slug.into() },
+        )
+        .map(|drafted| drafted.change.map(|change| change.id))
+    })
+}
+
+pub fn start_on_launch() {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        if std::thread::Builder::new()
+            .name("weekly-learning".into())
+            .spawn(|| {
+                loop {
+                    run_due();
+                    std::thread::sleep(Duration::from_secs(300));
+                }
+            })
+            .is_err()
+        {
+            eprintln!("Voice couldn't start weekly learning. Close it and open it again.");
+        }
+    });
+}

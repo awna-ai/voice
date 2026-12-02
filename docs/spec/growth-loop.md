@@ -354,4 +354,56 @@ waiting before Voice records the subject's answer and closes the file. A refused
 check leaves the file and approvals unchanged.
 
 An approval still has to be tested with `voice refresh apply <MEMBER_DIR> <CHANGE>`
-before the assistant learns it. Scheduling and app buttons are separate work.
+before the assistant learns it. The app's buttons are separate work.
+
+## Weekly learning on one computer
+
+An assistant can draft a change once a week while Voice runs. Name the one computer
+that should do this in the assistant's `member.json`:
+
+```json
+{"weekly_learning": {"computer": "Studio"}}
+```
+
+Without this setting, Voice skips the assistant silently. The setting belongs only
+in `member.json`; `private.json` may not hold it. The name must be valid and match
+this computer's name exactly, including capitals. An invalid name records a failure.
+On another computer, or when Voice cannot read this computer's name, Voice drafts
+nothing and records that the work belongs on the named computer.
+
+The weekly slot is Monday at 09:30 local time. If Voice is closed then, it checks
+when it next runs that week. While running, Voice checks every five minutes. Each
+week lasts until the next Monday slot. A saved decision finishes that week's check,
+except for a failed attempt. Voice waits at least one hour after the newest failure
+before trying again and stops after three failures that week. It compares each
+saved decision's time with the slot, rather than trusting a saved week label, so
+changing the clock or time zone does not reset a finished check.
+
+If an unanswered change already waits, or an approved change still needs testing,
+Voice records its id and drafts nothing. Otherwise, it counts each kept case once,
+using its latest status. Fewer than 20 new cases means no draft that week. With at
+least 20, Voice uses the same drafting step as a requested refresh. It records the
+new change's id, that nothing new was found, or a failure with a short explanation.
+Drafting does not apply a change: your answer and its test still come first.
+
+Decisions go in `~/.claude/state/<slug>/growth/schedule.jsonl`, a private file with
+mode 0600. Each line is a JSON object, for example:
+
+```json
+{"schema":"voice.weekly-learning/v1","at":"2026-03-02T14:30:05Z","outcome":"drafted","change":"prop-2026-03-02-001","new_cases":24}
+```
+
+`at` is the decision's UTC time. `outcome` is `drafted`, `nothing_new`, `too_few`,
+`waiting`, `other_computer` or `failed`. Optional fields are omitted when unused:
+`change` holds the id for `drafted` or `waiting`; `new_cases` holds the count for
+`drafted` or `too_few`; `computer` names the assigned computer for `other_computer`;
+`detail` explains a failure or an unreadable computer name. If the log is damaged
+or unreadable, Voice leaves it untouched, skips that assistant for this check and
+prints one sentence to standard error.
+
+Run `voice growth pause` to pause weekly learning for all assistants on this
+computer. While paused, Voice reads no assistants, drafts nothing and writes no
+schedule lines. The pause is an empty private file at
+`~/.claude/voice/weekly-learning-paused`; an unexpected entry there also keeps
+learning paused. Run `voice growth resume` to turn weekly learning back on here.
+Resuming in the same week lets an unfinished check run at the next check.

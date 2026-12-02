@@ -143,3 +143,39 @@ fn refresh_note_validates_the_name_before_locking_state() {
         text(&out.stderr)
     );
 }
+
+#[test]
+fn pause_then_resume_weekly_learning_on_this_computer() {
+    let f = Fixture::new();
+    let path = f.home.join(".claude/voice/weekly-learning-paused");
+    let paused = run(&f, &["growth", "pause"]);
+    assert_eq!(paused.status.code(), Some(0), "{}", text(&paused.stderr));
+    assert_eq!(
+        text(&paused.stdout),
+        "Weekly learning is paused on this computer. Voice won't draft changes here until you run voice growth resume.\n"
+    );
+    assert!(path.is_file());
+    let resumed = run(&f, &["growth", "resume"]);
+    assert_eq!(resumed.status.code(), Some(0), "{}", text(&resumed.stderr));
+    assert_eq!(
+        text(&resumed.stdout),
+        "Weekly learning is on again on this computer. Voice drafts at most one change a week for each assistant whose settings name this computer.\n"
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn resume_weekly_learning_removes_an_existing_pause() {
+    let f = Fixture::new();
+    let dir = f.home.join(".claude/voice");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("weekly-learning-paused");
+    fs::write(&path, b"").unwrap();
+    let out = run(&f, &["growth", "resume"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "Weekly learning is on again on this computer. Voice drafts at most one change a week for each assistant whose settings name this computer.\n"
+    );
+    assert!(!path.exists());
+}

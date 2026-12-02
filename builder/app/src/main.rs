@@ -27,6 +27,8 @@ fn main() {
         // Radio links this computer to your others; Voice works without it, so nothing waits on it.
         .setup(|_| {
             drop(voice_api::radio::install_on_start());
+            // Weekly learning runs while Voice runs; nothing waits on it.
+            voice_api::weekly::start_on_launch();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -10,6 +10,10 @@ use voice_grow::{
 
 #[derive(Subcommand)]
 pub(crate) enum GrowthCommand {
+    /// Pause weekly learning on this computer.
+    Pause,
+    /// Turn weekly learning back on for this computer.
+    Resume,
     /// Show the change waiting for your answer.
     Show {
         /// Your assistant's folder.
@@ -38,6 +42,29 @@ pub(crate) enum Choice {
 
 pub(crate) fn run(command: GrowthCommand) -> Result<ExitCode> {
     match command {
+        GrowthCommand::Pause | GrowthCommand::Resume => {
+            let (result, sentence) = if matches!(command, GrowthCommand::Pause) {
+                (
+                    voice_api::weekly::pause(),
+                    "Weekly learning is paused on this computer. Voice won't draft changes here until you run voice growth resume.",
+                )
+            } else {
+                (
+                    voice_api::weekly::resume(),
+                    "Weekly learning is on again on this computer. Voice drafts at most one change a week for each assistant whose settings name this computer.",
+                )
+            };
+            match result {
+                Ok(()) => {
+                    println!("{sentence}");
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(error) => {
+                    eprintln!("{}", error.message);
+                    Ok(ExitCode::FAILURE)
+                }
+            }
+        }
         GrowthCommand::Show { member_dir } => {
             let (member, home) = crate::member_and_home(&member_dir)?;
             let store = Store::open(&home, &member)?;
