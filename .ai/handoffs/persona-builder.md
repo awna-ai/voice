@@ -4,7 +4,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VF52 with VF49: the stored-record readers drop what a later fence covers (2026-12-01, lane: V1)
 
-- **Status: built; Verifier and security review next, then the land.**
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
 - **The gap:** `mine` never opens a fenced folder, so a corpus holds a fenced record only when the fence was added
   after mining. Python re-checked stored records only in `similar` and the live-log mine; `merge`, `chunk`, `split`
   and `tally` passed such a record on, so `chunk` could write it into the training chunk sent to labelers. The Rust
@@ -16,7 +16,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   `split` (dry run included) and `tally` refuse a member with a map, as VF54 did for `mine`, `folders`, `merge` and
   `similar`, naming the Python command that now handles it.
 - **Commits (Codex; committed by Claude, her sandbox can't write the worktree's git folder):** brief, tests, code,
-  this record.
+  this record; fix-up 1 brief, tests, code; fix-up 2.
 - **Verified:** the four new Python reader tests fail on `origin/main`'s script and pass on this one (measured);
   `python3 -m unittest tests.crew_decisions_test` 309 run, OK (measured). Codex reported `cargo fmt --check`,
   `cargo test --locked -p voice-cli --test compartment_refusal` (14 passed) and `cargo clippy` green, and all seven
@@ -24,7 +24,22 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Not verified:** stored records with no `project` field: `record_compartment` needs one when a map is set. Every
   writer in the script sets it (mine, live, mail, claude.ai, rounds), and one old chunk test fixture lacking it was
   given one.
-- **Left:** VF55b (the Rust readers that can't refuse) still waits on V-Q34.
+- **Verifier (Fable) on `95c1f6b`: FAIL.** Must-fix: `distil-in` (Python and Rust) also reads the stored corpus and
+  writes record text to the distil group files; the first brief wrongly said it reads only chunks, and with `chunk`
+  now dropping fenced records, Python's `distil-in` crashed on the missing labels. Should-fix: `chunk` left older
+  chunk files in its folder; "refuse before the lock" was not pinned. **Security review:** the same `distil-in` gap
+  (medium), the stale chunks (low), and a record with a stored `compartment` but no `project` passing (low, older,
+  no writer makes that shape).
+- **Fix-up 1 (Codex):** Python `distil-in` goes through `unfenced`; the Rust `distil-in` refuses a map; a test per
+  command pins the Rust refusal before the state folder exists; and `chunk` removed its earlier chunk files.
+- **Repeat Verifier (Opus) on `acd68d0`: FAIL**, one must-fix: the chunk clean-up was Python-only, so
+  `steps_parity` went red (the Rust `chunk` keeps old files). Every first-pass finding else closed, by her mutations.
+- **Fix-up 2 (Claude-direct, a revert of that one hunk and its test):** the clean-up is backed out. Stale chunk
+  files are older than this slice and need the same rule in both languages, so they are their own card (VF56).
+  `python3 -m unittest tests.crew_decisions_test` 311 OK; `cargo test -p voice-cli --test steps_parity --test
+  compartment_refusal` 1 and 16 passed (measured).
+- **Left:** VF55b (the Rust readers that can't refuse) still waits on V-Q34. A record with a `compartment` key and no
+  `project` is trusted as stored (older `record_compartment` behaviour, shared with `similar`).
 
 ## VF55a: the app's history readers refuse a member with a compartment map (2026-12-01, lane: V1)
 
