@@ -44,6 +44,14 @@ def tearDownModule():
     TEST_HOME_DIR.cleanup()
 
 
+def claude_code_spelling(path):
+    """Spell an NFC path as Claude Code does, replacing each non-ASCII UTF-16 unit."""
+    raw = unicodedata.normalize("NFC", str(Path(path).expanduser())).encode("utf-16-le")
+    units = (int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2))
+    return "".join(chr(unit) if 65 <= unit <= 90 or 97 <= unit <= 122 or 48 <= unit <= 57 else "-"
+                   for unit in units)
+
+
 def marked(when, question, labels, answer):
     """A question whose labels already carry their gate marks."""
     return ask(when, question, labels, answer, recommended=None)
@@ -3227,14 +3235,16 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
 
     def test_unjoined_stored_checks(self):
-        for fence, cwd in (("~/projects/work/a\u0390x-lab", "~/projects/work/a\u03aa\u0301x-lab"),
-                           ("~/projects/work/\u015bx", "~/projects/work/\u017f\u0301x"),
-                           ("~/projects/work/\u03adx", "~/projects/work/\u03f5\u0301x"),
-                           ("~/projects/work/\u04e7x", "~/projects/work/\u041e\u0308x")):
+        for fence_name, cwd_name in (("aΐx-lab", "aΪ́x-lab"), ("śx", "ſ́x"), ("έx", "ϵ́x"),
+                                     ("ӧx", "ᲂ̈x"), ("aṥx-lab", "aſ́̇x-lab"), ("aṣ́x", "aſ̣́x"),
+                                     ("aś̀x", "aſ́̀x"), ("straße-śx", "strasse-ſ́x"), ("afìx", "aﬁ̀x")):
+            fence, cwd = ("~/projects/work/" + name for name in (fence_name, cwd_name))
+            key = lambda text: unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+            self.assertEqual(key(fence), key(cwd), (fence, cwd))
             self.config["fenced"] = [fence]
             m = self.save_config()
             c = m.compartments
-            folder = self.c.encode(cwd)
+            folder = claude_code_spelling(cwd)
             stored = self.c.fold(folder)
             with self.subTest(fence=fence, seam="folder"):
                 self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
@@ -3250,56 +3260,100 @@ class Compartments(unittest.TestCase):
                 with self.subTest(fence=fence, seam="live", field=field):
                     self.assertEqual(self.c.live_record(m, self.live_line(**{field: stored})), "in a fenced folder")
             with self.subTest(fence=fence, seam="another home"):
-                other = self.c.fold(self.c.encode("/Users/other" + cwd[1:]))
+                other = self.c.fold(claude_code_spelling("/Users/other" + cwd[1:]))
                 self.assertTrue(self.c.stored_folder_fenced(c, other))
 
-    def test_unjoined_spellings_rescan(self):
+    def test_key_matcher_equal_pairs_sweep(self):
+        self.assertTrue(hasattr(self.c, "key_in"), "key_in is missing")
+        started = time.perf_counter()
         groups = {}
+        marks = tuple(map(chr, range(0x0300, 0x0370)))
+        double_marks = tuple(chr(a) + chr(b) for a in (0x0300, 0x0301, 0x0307, 0x0308, 0x030c, 0x0323, 0x0313, 0x0342)
+                             for b in (0x0300, 0x0301, 0x0307, 0x0308, 0x030c, 0x0323, 0x0313, 0x0342))
         for cp in range(0x41, 0x10000):
             char = chr(cp)
             if char.casefold() == char and char.upper() == char:
                 continue
-            for mark in ("", *(chr(mark) for mark in range(0x0300, 0x0370))):
+            for mark in ("", *marks, *double_marks):
                 text = char + mark
                 key = unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
-                spelling = re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", text))
-                groups.setdefault(key, set()).add(spelling)
-        expected = {key: frozenset(values) for key, values in groups.items()
-                    if len(values) > 1 and all(set(value) == {"-"} for value in values)}
-        self.assertEqual(getattr(self.c, "UNJOINED_SPELLINGS", None), expected)
+                groups.setdefault(key, set()).add(text)
+        failures = []
+        pairs = 0
+        for key, texts in groups.items():
+            pairs += len(texts) ** 2
+            # Every fence in a group has the same key; test each distinct typed spelling once.
+            fence = self.c.fence_key(next(iter(texts)))
+            for spelling in {self.c.fold(claude_code_spelling(text)) for text in texts}:
+                if not self.c.key_in(fence, spelling):
+                    failures.append((key, spelling))
+        elapsed = time.perf_counter() - started
+        print(f"key sweep: {pairs} ordered pairs; {elapsed:.3f}s measured", flush=True)
+        self.assertEqual(failures, [])
+        self.assertLess(elapsed, 30)
 
-    def test_unjoined_spellings_overmatch(self):
-        self.assertTrue(hasattr(self.c, "unjoined_spellings"), "unjoined_spellings is missing")
-        for fence in ("~/garden-club", "~/projects/work/notes"):
-            with self.subTest(fence=fence):
-                self.assertEqual(self.c.unjoined_spellings(fence), ())
-        fence = "~/projects/work/a\u0390x-lab"
-        self.config["fenced"] = [fence]
+    def test_key_producer_facts_rescan(self):
+        ascii_keys = set()
+        for cp in range(0x110000):
+            if 0xd800 <= cp <= 0xdfff:
+                continue
+            char = chr(cp)
+            if (char.isascii() and char.isalnum()) or unicodedata.normalize("NFC", char) != char:
+                continue
+            key = unicodedata.normalize("NFD", unicodedata.normalize("NFD", char).casefold())
+            units = len(char.encode("utf-16-le")) // 2
+            key_units = len(key.encode("utf-16-le")) // 2
+            self.assertLessEqual(units, key_units, hex(cp))
+            if len(key) == 1 and not key.isascii():
+                self.assertEqual(units, key_units, hex(cp))
+            if key.isascii() and not char.isascii():
+                ascii_keys.add(key)
+        self.assertEqual(ascii_keys, {"s", "ss", "st", "ff", "fi", "fl", "ffi", "ffl"})
+
+    def test_key_matcher_overmatch(self):
+        for fence, cases in (("~/projects/work/aΐx-lab", (("a-x-lab", True), ("a--x-lab", True),
+                                                       ("a---x-lab", True), ("a----x-lab", False), ("ab-x-lab", False))),
+                             ("~/projects/work/aśx", (("as-x", True), ("a--x", True), ("a---x", False), ("asx", False)))):
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for name, expected in cases:
+                with self.subTest(fence=fence, name=name):
+                    self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + name)) == "fenced",
+                                     expected)
+        self.config["fenced"] = ["~/clients"]
         c = self.c.check_compartments(self.config)
-        self.assertEqual(self.c.unjoined_spellings(fence), (self.c.encode("~/projects/work/a--x-lab"),))
-        for name, expected in (("a-x-lab", True), ("a--x-lab", True), ("a---x-lab", True),
-                               ("a----x-lab", False), ("ab-x-lab", False)):
+        for name, expected in (("client-portal", False), ("client/acme", False), ("clientſ", True)):
             with self.subTest(name=name):
-                self.assertEqual(self.c.folder_compartment(c, self.c.encode("~/projects/work/" + name)) == "fenced",
-                                 expected)
+                self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/" + name)) == "fenced", expected)
+        for fence in ("~/garden-club", "~/projects/work/notes"):
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            # garden-clubs is fenced by ~/garden-club today (a spelling found inside a longer name); unchanged.
+            for name in ("garden.club", "garden-clubs"):
+                with self.subTest(fence=fence, name=name):
+                    self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/" + name)) == "fenced",
+                                     fence == "~/garden-club")
 
-    def test_unjoined_spellings_leave_path_checks_unchanged(self):
+    def test_key_matcher_leaves_path_checks_unchanged(self):
         with self.subTest(check="ASCII fence"):
-            self.assertFalse(self.c.matches_fence(Path("/tmp/a\u0390x"), [Path("/tmp/a--x")]))
+            self.assertFalse(self.c.matches_fence(Path("/tmp/aΐx"), [Path("/tmp/a--x")]))
         with self.subTest(check="candidate expansion"):
-            with patch.object(self.c, "unjoined_spellings", side_effect=AssertionError("expanded a candidate path")):
-                self.assertFalse(self.c.matches_fence(Path("/tmp/" + "\u015ba" * 12), [Path("/tmp/notes")]))
+            with patch.object(self.c, "key_in", create=True, side_effect=AssertionError("expanded a candidate path")):
+                self.assertFalse(self.c.matches_fence(Path("/tmp/" + "śa" * 12), [Path("/tmp/notes")]))
 
-    def test_unjoined_spellings_cap(self):
-        fence = "~/projects/work/" + "\u015b" * 7
-        self.config["fenced"] = [fence]
-        expected = (f"compartments: the fenced folder {fence} has too many letters that can be typed more than one way; "
-                    "Voice can't fence it reliably. Rename the folder or fence the folder around it.")
-        with self.assertRaises(self.c.CompartmentConfigError) as caught:
-            self.c.check_compartments(self.config)
-        self.assertEqual(str(caught.exception), expected)
-        self.config["fenced"] = ["~/projects/work/" + "\u015b" * 6]
-        self.assertEqual(self.c.check_compartments(self.config)["fenced"], self.config["fenced"])
+    def test_key_matcher_no_cap_or_blow_up(self):
+        # The near miss is not fenced, so the key matcher runs to the end instead of stopping at an existing spelling.
+        # The limit is loose on purpose: a blow-up would take seconds, and a loaded machine slows even a fast check.
+        for name, near_miss in (("ş" * 7 + "-notes", "-" * 7 + "-notez"), ("śa" * 18, "-a" * 17 + "-b")):
+            with self.subTest(name=name):
+                self.config["fenced"] = ["~/projects/work/" + name]
+                c = self.c.check_compartments(self.config)
+                self.assertTrue(hasattr(self.c, "key_producers"), "key_producers is missing")
+                self.c.key_producers()
+                self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + name)), "fenced")
+                started = time.perf_counter()
+                self.assertNotEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + near_miss)), "fenced")
+                self.assertLess(time.perf_counter() - started, 0.25)
 
     def test_fence_encodings_share_a_spelling_for_every_equal_pair(self):
         groups = {}
