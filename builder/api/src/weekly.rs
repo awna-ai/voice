@@ -32,7 +32,8 @@ const HOME: &str = "Voice couldn't find your home folder for weekly learning.";
 const LOG: &str =
     "Voice couldn't read or save an assistant's weekly learning log, so it skipped that assistant.";
 
-const UNSAVED_LOG: &str = "Voice couldn't save this assistant's weekly learning log, so it waits an hour before trying again.";
+const UNSAVED_LOG: &str =
+    "Voice couldn't save this assistant's weekly learning log, so it won't draft again this week.";
 static UNSAVED: LazyLock<Mutex<HashMap<(PathBuf, String), SystemTime>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -225,11 +226,9 @@ pub fn run_due_in(
                 &mut line,
                 &mut |slug| {
                     let blocked = UNSAVED.lock().map_or(true, |unsaved| {
-                        unsaved.get(&key).is_some_and(|at| {
-                            now.duration_since(*at)
-                                .unwrap_or_else(|error| error.duration())
-                                < Duration::from_secs(3600)
-                        })
+                        unsaved
+                            .get(&key)
+                            .is_some_and(|stored_slot| schedule::same_week(*stored_slot, slot))
                     });
                     if blocked {
                         return Err(failure(UNSAVED_LOG));
@@ -246,7 +245,7 @@ pub fn run_due_in(
             }),
             Err(_) => {
                 if called_drafter && let Ok(mut unsaved) = UNSAVED.lock() {
-                    unsaved.insert(key, now);
+                    unsaved.insert(key, slot);
                 }
                 eprintln!("{LOG}");
             }

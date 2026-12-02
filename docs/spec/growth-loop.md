@@ -376,10 +376,11 @@ when it next runs that week. While running, Voice checks every five minutes. Eac
 week lasts until the next Monday slot. A saved decision finishes that week's check,
 except for a failed attempt. Voice waits at least one hour after the newest failure
 before trying again and stops after three failures that week. Each line records
-its week. A line counts for the current week when its week is within three and a
-half days of the current Monday 09:30 slot, so a clock change or a trip to another
-time zone can't cause a second run in one week. A failure whose `at` is stamped in
-the future (a clock set wrong, then corrected) can hold back a retry until that time.
+its week. A line counts for the current week when its week is up to three and a
+half days before the current Monday 09:30 slot or up to a week after it, so a clock
+change or a trip to another time zone can't cause a second run in one week. A failure
+whose `at` is stamped in the future (a clock set wrong, then corrected) can hold back
+a retry until an hour after that time.
 
 If an unanswered change already waits, or an approved change still needs testing,
 Voice records its id and drafts nothing. Otherwise, it counts each kept case once,
@@ -402,11 +403,13 @@ written. `outcome` is `drafted`, `nothing_new`, `too_few`,
 `drafted` or `too_few`; `computer` names the assigned computer for `other_computer`;
 `detail` explains a failure or an unreadable computer name. If the log is damaged
 or unreadable, Voice leaves it untouched, skips that assistant for this check and
-prints one sentence to standard error.
+prints one sentence to standard error. When Voice can't save a line after drafting,
+it doesn't draft for that assistant again that week while it keeps running.
 
 Run `voice growth pause` to pause weekly learning for all assistants on this
-computer. While paused, Voice reads no assistants, drafts nothing and writes no
-schedule lines. The pause is an empty private file at
+computer. A pause stops the assistants not yet checked; a draft already running
+finishes and writes its line. While paused, Voice starts no checks. The pause is an
+empty private file at
 `~/.claude/voice/weekly-learning-paused`; an unexpected entry there also keeps
 learning paused. Run `voice growth resume` to turn weekly learning back on here.
 Resuming in the same week lets an unfinished check run at the next check.

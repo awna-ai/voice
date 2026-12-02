@@ -55,7 +55,9 @@ static UTC_STAMP: LazyLock<Regex> = LazyLock::new(|| {
 impl Record for ScheduleLine {
     const KIND: &'static str = "weekly learning log";
     fn check(&self) -> Result<()> {
-        if self.schema != SCHEMA || !UTC_STAMP.is_match(&self.at) || !UTC_STAMP.is_match(&self.week)
+        if self.schema != SCHEMA
+            || parse_stamp(&self.at).is_none()
+            || parse_stamp(&self.week).is_none()
         {
             return Err(Error::Invalid(
                 "The weekly learning log is damaged. Voice left it unchanged.".into(),
@@ -66,7 +68,7 @@ impl Record for ScheduleLine {
 }
 
 /// This is a wall-clock offset, so a week where clocks change can be off by up to an hour.
-/// Matching recorded weeks within three and a half days keeps that harmless.
+/// Matching recorded weeks with `same_week` keeps that harmless.
 pub fn week_start(now: SystemTime, wall: LocalWall) -> SystemTime {
     let days = (i64::from(wall.weekday) + 6) % 7;
     let mut offset = days * 86400
@@ -84,16 +86,24 @@ pub fn week_start(now: SystemTime, wall: LocalWall) -> SystemTime {
     now - Duration::from_nanos(u64::from(subseconds)) - Duration::from_secs(offset as u64)
 }
 
+/// A line counts for the current week when its week is up to three and a half days
+/// before the current slot (a clock change or a move east) or up to a week after it
+/// (a move west that takes local time back across Monday 09:30). The next week's
+/// slot is always at least 141 hours after it, so the next week is never blocked.
+pub fn same_week(week: SystemTime, slot: SystemTime) -> bool {
+    match week.duration_since(slot) {
+        Ok(after) => after < Duration::from_secs(168 * 3600),
+        Err(before) => before.duration() < Duration::from_secs(84 * 3600),
+    }
+}
+
 pub fn due(lines: &[ScheduleLine], week_start: SystemTime, now: SystemTime) -> bool {
     let mut failures = 0;
     let mut newest_failure: Option<&str> = None;
-    for line in lines.iter().filter(|line| {
-        parse_stamp(&line.week).is_some_and(|week| {
-            week.duration_since(week_start)
-                .unwrap_or_else(|error| error.duration())
-                < Duration::from_secs(84 * 3600)
-        })
-    }) {
+    for line in lines
+        .iter()
+        .filter(|line| parse_stamp(&line.week).is_some_and(|week| same_week(week, week_start)))
+    {
         if line.outcome != Outcome::Failed {
             return false;
         }
@@ -314,6 +324,60 @@ mod tests {
             shifted,
             now
         ));
+    }
+    #[test]
+    fn trip_west_across_monday_slot_does_not_repeat_a_finished_week() {
+        let now = slot() + Duration::from_secs(2 * 3600);
+        let shifted = week_start(now, wall(1, 3, 30, 0));
+        assert_eq!(shifted, slot() - Duration::from_secs(160 * 3600));
+        assert!(!due(
+            &[line_in_week(
+                slot(),
+                slot() + Duration::from_secs(5 * 60),
+                Outcome::Drafted
+            )],
+            shifted,
+            now
+        ));
+    }
+    #[test]
+    fn recorded_week_matching_has_strict_asymmetric_boundaries() {
+        for (week, matches) in [
+            (slot() - Duration::from_secs(84 * 3600 - 1), true),
+            (slot() - Duration::from_secs(84 * 3600), false),
+            (slot() + Duration::from_secs(168 * 3600 - 1), true),
+            (slot() + Duration::from_secs(168 * 3600), false),
+        ] {
+            assert_eq!(same_week(week, slot()), matches);
+            assert_eq!(
+                !due(
+                    &[line_in_week(week, slot(), Outcome::Drafted)],
+                    slot(),
+                    slot()
+                ),
+                matches,
+                "recorded week {}",
+                utc_stamp(week)
+            );
+        }
+    }
+    #[test]
+    fn check_refuses_an_impossible_week_date() {
+        let mut saved = line(slot(), Outcome::Drafted);
+        saved.week = "2026-02-30T09:30:00Z".into();
+        assert_eq!(
+            saved.check().unwrap_err().to_string(),
+            "The weekly learning log is damaged. Voice left it unchanged."
+        );
+    }
+    #[test]
+    fn check_refuses_an_impossible_at_date() {
+        let mut saved = line(slot(), Outcome::Drafted);
+        saved.at = "2026-02-30T09:30:00Z".into();
+        assert_eq!(
+            saved.check().unwrap_err().to_string(),
+            "The weekly learning log is damaged. Voice left it unchanged."
+        );
     }
     #[test]
     fn next_week_is_due_after_a_finished_week() {

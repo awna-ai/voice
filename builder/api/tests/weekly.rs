@@ -561,7 +561,7 @@ fn pause_between_assistants_stops_the_second() {
     assert!(second.schedule_lines().unwrap().is_empty());
 }
 #[test]
-fn unsaved_log_waits_an_hour_before_drafting_again() {
+fn unsaved_log_holds_drafting_for_the_rest_of_the_week() {
     let h = Home::new(20);
     // Only this test uses this slug; the process-wide unsaved map cannot share its key.
     let slug = "unsaved-wren";
@@ -583,7 +583,15 @@ fn unsaved_log_waits_an_hour_before_drafting_again() {
         .join(slug)
         .join("growth/schedule.jsonl");
     let mut calls = 0;
-    for (minutes, hour, minute, expected) in [(0, 9, 30, 1), (5, 9, 35, 1), (61, 10, 31, 2)] {
+    let mut observed = vec![];
+    let mut held_line = None;
+    for (minutes, weekday, hour, minute) in [
+        (0, 1, 9, 30),
+        (5, 1, 9, 35),
+        (61, 1, 10, 31),
+        (3 * 24 * 60, 4, 9, 30),
+        (7 * 24 * 60, 1, 9, 30),
+    ] {
         // Restore a readable empty log before each check; otherwise read failure alone blocks retries.
         if log.is_dir() {
             fs::remove_dir(&log).unwrap();
@@ -592,17 +600,19 @@ fn unsaved_log_waits_an_hour_before_drafting_again() {
         run_due_in(
             &h.path,
             slot() + Duration::from_secs(minutes * 60),
-            wall(1, hour, minute),
+            wall(weekday, hour, minute),
             Some("Studio"),
             &mut |called| {
                 assert_eq!(called, slug);
                 calls += 1;
-                fs::remove_file(&log).unwrap();
-                fs::create_dir(&log).unwrap();
+                if minutes < 7 * 24 * 60 {
+                    fs::remove_file(&log).unwrap();
+                    fs::create_dir(&log).unwrap();
+                }
                 Ok(None)
             },
         );
-        assert_eq!(calls, expected, "drafter calls at minute {minutes}");
+        observed.push(calls);
         if minutes == 5 {
             let member = voice_core::member::read_member(&path).unwrap();
             let lines = Store::open(&h.path, &member)
@@ -610,13 +620,27 @@ fn unsaved_log_waits_an_hour_before_drafting_again() {
                 .schedule_lines()
                 .unwrap();
             assert_eq!(lines.len(), 1);
-            assert_eq!(lines[0].outcome, Outcome::Failed);
-            assert_eq!(
-                lines[0].detail.as_deref(),
-                Some(
-                    "Voice couldn't save this assistant's weekly learning log, so it waits an hour before trying again."
-                )
-            );
+            held_line = Some(lines[0].clone());
         }
     }
+    assert_eq!(observed, vec![1, 1, 1, 1, 2], "drafter calls across checks");
+    let held = held_line.unwrap();
+    assert_eq!(held.outcome, Outcome::Failed);
+    assert_eq!(
+        held.detail.as_deref(),
+        Some(
+            "Voice couldn't save this assistant's weekly learning log, so it won't draft again this week."
+        )
+    );
+    let member = voice_core::member::read_member(&path).unwrap();
+    let lines = Store::open(&h.path, &member)
+        .unwrap()
+        .schedule_lines()
+        .unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].outcome, Outcome::NothingNew);
+    assert_eq!(
+        lines[0].week,
+        utc_stamp(slot() + Duration::from_secs(7 * 86400))
+    );
 }
