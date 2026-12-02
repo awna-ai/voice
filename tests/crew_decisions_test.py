@@ -3237,7 +3237,7 @@ class Compartments(unittest.TestCase):
     def test_unjoined_stored_checks(self):
         for fence_name, cwd_name in (("aΐx-lab", "aΪ́x-lab"), ("śx", "ſ́x"), ("έx", "ϵ́x"),
                                      ("ӧx", "ᲂ̈x"), ("aṥx-lab", "aſ́̇x-lab"), ("aṣ́x", "aſ̣́x"),
-                                     ("aś̀x", "aſ́̀x"), ("straße-śx", "strasse-ſ́x"), ("afìx", "aﬁ̀x")):
+                                     ("aś̀x", "aſ́̀x"), ("straße-śx", "strasse-ſ́x"), ("afìx", "aﬁ̀x"), ("한śx", "한ſ́x")):
             fence, cwd = ("~/projects/work/" + name for name in (fence_name, cwd_name))
             key = lambda text: unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
             self.assertEqual(key(fence), key(cwd), (fence, cwd))
@@ -3262,6 +3262,48 @@ class Compartments(unittest.TestCase):
             with self.subTest(fence=fence, seam="another home"):
                 other = self.c.fold(claude_code_spelling("/Users/other" + cwd[1:]))
                 self.assertTrue(self.c.stored_folder_fenced(c, other))
+
+    def test_key_matcher_hangul(self):
+        fence = "~/projects/work/한"
+        self.assertTrue(self.c.key_in(self.c.fence_key(fence), self.c.fold(claude_code_spelling(fence))))
+        failures = [hex(cp) for cp in range(0xac00, 0xd7a4)
+                    if not self.c.key_in(self.c.fence_key(chr(cp)), "-")]
+        self.assertEqual(failures, [])
+
+    def test_project_names_under_another_home(self):
+        for fence, expected in (("/Users/jean.doe/projects/.śx", "doe-projects----x"),
+                                ("/Users/josé/projects/.śx", ".projects----x"),
+                                ("/Users/jean.doe/.śx", "doe----x")):
+            cwd = fence.replace("ś", "ſ́")
+            project = self.c.project_name(claude_code_spelling(cwd))
+            self.assertEqual(project, expected)
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for record in ({"project": project}, {"project": "work", "compartment": "p:" + project}):
+                with self.subTest(fence=fence, record=record):
+                    self.assertEqual(self.c.record_compartment(c, record), "fenced")
+
+    def test_key_matcher_many_accents(self):
+        fence = "~/projects/work/a" + "".join(map(chr, range(0x0300, 0x030d))) + "b"
+        self.config["fenced"] = [fence]
+        with self.subTest(check="refuse 13 accents"):
+            with self.assertRaises(self.c.CompartmentConfigError) as raised:
+                self.c.check_compartments(self.config)
+            self.assertEqual(str(raised.exception),
+                             f"compartments: the fenced folder {fence} has a letter with more than 12 accents; "
+                             "Voice can't check it quickly. Rename the folder or fence the folder around it.")
+        self.config["fenced"] = ["~/projects/work/a" + "".join(map(chr, range(0x0300, 0x030c))) + "b"]
+        c = self.c.check_compartments(self.config)
+        self.c.key_producers()
+        near_miss = claude_code_spelling("~/projects/work/a" + "-" * 12 + "c")
+        started = time.perf_counter()
+        self.assertNotEqual(self.c.folder_compartment(c, near_miss), "fenced")
+        self.assertLess(time.perf_counter() - started, 0.25)
+        for name in ("", "anything", "-" * 14 + "c"):
+            with self.subTest(check="fail closed", name=name):
+                started = time.perf_counter()
+                self.assertTrue(self.c.key_in(self.c.fence_key(fence), name))
+                self.assertLess(time.perf_counter() - started, 0.25)
 
     def test_key_matcher_equal_pairs_sweep(self):
         self.assertTrue(hasattr(self.c, "key_in"), "key_in is missing")
