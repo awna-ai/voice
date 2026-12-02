@@ -2,6 +2,31 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## KT3V.3: Voice keeps its credentials with awna-keystore, on Rust 1.99.0 (2026-12-02, lane: V1)
+
+- **What landed:** `rust-toolchain.toml` pins Rust 1.99.0 (rustfmt, clippy, the Windows and Linux targets), which the
+  kit's crates need; `AGENTS.md`, `CONTRIBUTING.md` and `.ai/PROJECT.md` say Rust 1.99 instead of stable Rust
+  (`76cb233`). `builder/save/src/keychain.rs` is now an adapter over `awna-keystore` (tag `awna-keystore-v0.1.0`,
+  commit `20afd4c` in `Cargo.lock`): Voice keeps `TokenStore`, its 1,024-byte cap and its own text, and its macOS
+  `security` path, the `builder/keystore` crate and its own `Secret` are deleted. `keyring-core` 1.0.1 → 1.1.0 is the
+  only other lock change. The cross-target checks in `ci-local.sh` build the kit's crate, triggered by `voice-save`
+  (`a643e50`). Brief: `plans/briefs/KT3V.3-awna-keystore.md`; Codex built it.
+- **On purpose:** saved macOS items gain a label; a loaded value Voice would not store is refused on every OS; the
+  memory store refuses what the real one does; `Secret`'s debug text is the kit's. Also stricter, not in the brief's
+  list (Verifier nits): a service of 58 to 64 bytes is refused (its label would pass 64), and on Linux a session bus
+  that isn't a `unix:` socket reads as no safe store.
+- **Verified:** red first (the new adapter tests did not compile before `Keychain::over`); 1.99's rustfmt and clippy
+  flagged nothing in the code as it stood; `cargo test --locked` for voice-agent and voice-api (843 passed) and
+  voice-cli and voice-save (572 passed), whole-workspace clippy, `cargo fmt --check`, both cross-target checks and
+  `tests/ci_local_test.sh` green on Mimi.
+- **Reviews:** security review: no exploitable findings; one low, accepted: the manifest names the tag, not a `rev`,
+  because Cargo refuses `tag` and `rev` together, and `Cargo.lock` pins the commit for every `--locked` gate line.
+  Verifier (Fable) PASS-WITH-SHOULD-FIX: two should-fixes fixed (a stale `builder/keystore` line in
+  `.ai/PROJECT.md`, `356a11c`; a person's name in the brief, removed before any push), five nits recorded here.
+- **Not verified:** the live Keychain (the ignored live test), including `-U` with the new `-l` over an existing item
+  saved without a label: owed to an attended run of `cargo test -p voice-save --test keychain -- --ignored` with a
+  sign-in already saved. Windows and Linux at run time.
+
 ## VF52 with VF49: the stored-record readers drop what a later fence covers (2026-12-01, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
