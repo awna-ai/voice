@@ -772,12 +772,15 @@ map keep only the written spelling until they are mined again under the map. `fo
 
 ## 2026-12-02: a "-" in a folder name may stand for a multi-character fold the fence holds (VF50)
 
-About 90 characters fold to two or more characters that are not all letters: `İ` folds to `i` plus a combining dot,
-spelled `i-`; `և` and the Greek letters with a breathing or iota subscript fold to two or three letters, spelled
-`--` or `---`. APFS opens a name and its fold as the same folder, and Claude Code spells such a character in a cwd as
-one `-`. So a `-` in a folder name may also stand for such a fold's spelling (`MULTI_FOLDS`), but only for a map
-whose fences, as written, made absolute or resolved through their links, hold that fold once folded (`fold_runs`).
-Turning these on for every map would let `~/.config` fence every project whose name holds `-config`; gated, a map
-with no such fence matches exactly as before. Where a fence does hold one, the over-match VF43 accepted grows with
-it: a fence holding `ἀι` also fences a folder spelled with one `-` for any two characters there, `/.` included.
-`FOLDS_TO_ASCII` stays on for every map.
+About 90 characters fold to two characters or more, not all letters: `İ` folds to `i` and a combining dot, spelled
+`i-`; `և` folds to two Armenian letters and `ᾀ` to two Greek letters, each spelled `--`. APFS opens a name and its
+fold as the same folder, and Claude Code spells such a character in a cwd as one `-`. So a `-` in a folder name may
+also stand for such a fold's spelling (`MULTI_FOLDS`), but only when one of the map's fences holds that fold once
+folded (`fold_runs`; a combining mark between the fold's letter and its mark doesn't hide it). The fences are read as
+written and made absolute; stored records are also checked against each fence's real parent folder, through its
+links. A map with no such fence matches exactly as before, so `~/.config` alone never fences `app-config`. The runs
+apply to the whole map: once one fence holds `ἀι` (or Greek `και`, or `եւ`), a `-` may stand for any two characters
+spelled `--` in every fence, and `~/.config` then also fences a record of `app-config`. That over-match fails closed
+and is accepted, like VF43's. A project whose name starts with such a fold is matched from its first character.
+`fence_encode` no longer normalizes again after folding, so a fence `~/ǰx` also fences a cwd typed `~/J̌x`, whose
+capital has no single character; this closes VF42's capital-letter case. `FOLDS_TO_ASCII` stays on for every map.

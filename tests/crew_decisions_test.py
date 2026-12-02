@@ -3211,7 +3211,15 @@ class Compartments(unittest.TestCase):
                            ("~/projects/work/\u0565\u0582-notes", "~/projects/work/\u0587-notes"),
                            ("~/projects/work/\u1f00\u03b9-notes", "~/projects/work/\u1f80-notes"),
                            ("~/projects/work/\u02bcn-box", "~/projects/work/\u0149-box"),
-                           ("~/projects/work/boxi\u0307", "~/projects/work/box\u0130")):
+                           ("~/projects/work/boxi\u0307", "~/projects/work/box\u0130"),
+                           ("~/projects/work/\u01f0x-lab", "~/projects/work/J\u030cx-lab"),
+                           ("~/projects/work/\u1e96-lab", "~/projects/work/H\u0331-lab"),
+                           ("~/projects/work/\u1f50x", "~/projects/work/\u03a5\u0313x"),
+                           ("~/projects/work/\u02bcN-box", "~/projects/work/\u0149-box"),
+                           ("~/projects/work/i\u031b\u0307x", "~/projects/work/\u0130\u031bx"),
+                           ("~/projects/\u02bcn-box", "~/projects/\u0149-box"),
+                           ("~/projects/\u1f00\u03b9x", "~/projects/\u1f80x"),
+                           ("~/\u1f00\u03b9x", "~/\u1f80x")):
             self.config["fenced"] = ["~/garden-club", fence]
             c = self.c.check_compartments(self.config)
             folder = self.c.encode(cwd)
@@ -3226,13 +3234,37 @@ class Compartments(unittest.TestCase):
     def test_multi_character_fold_runs_need_a_fence_that_holds_the_fold(self):
         for fences, folder_path, project in ((["~/.config"], "~/projects/app-config", "app-config"),
                                               (["~/projects/data-notes"], "~/projects/dat-notes", "dat-notes"),
-                                              (["~/projects/wiki-box"], "~/projects/wik-box", "wik-box")):
+                                              (["~/projects/wiki-box"], "~/projects/wik-box", "wik-box"),
+                                              (["~/projects/.ssh", "~/projects/\u02bcn-box"],
+                                               "~/projects/.code-ssh", ".code-ssh"),
+                                              (["~/projects/.ssh"], "~/projects/my-ssh-tool", "my-ssh-tool")):
             self.config["fenced"] = fences
             c = self.c.check_compartments(self.config)
             with self.subTest(fences=fences, comparison="folder"):
                 self.assertNotEqual(self.c.folder_compartment(c, self.c.encode(folder_path)), "fenced")
             with self.subTest(fences=fences, comparison="project"):
                 self.assertNotEqual(self.c.record_compartment(c, {"project": project}), "fenced")
+
+    def test_data_volume_spelling_of_a_capital_with_a_combining_mark_is_fenced(self):
+        self.config["fenced"] = ["~/projects/work/\u01f0x-lab"]
+        c = self.c.check_compartments(self.config)
+        path = Path("/System/Volumes/Data" + str(Path("~/projects/work/J\u030cx-lab/sub").expanduser()))
+        self.assertEqual(self.c.path_compartment(c, path, os.getcwd(), resolve=False), "fenced")
+
+    def test_stored_records_take_the_runs_of_a_fence_s_real_folder(self):
+        home = self.h.root.resolve() / "home"
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.config["fenced"] = ["~/link/secret"]
+            for target_name in ("\u0130dir", "i\u0307dir"):
+                target = home / target_name
+                target.mkdir(parents=True, exist_ok=True)
+                link = home / "link"
+                link.symlink_to(target, target_is_directory=True)
+                c = self.c.check_compartments(self.config)
+                for name in ("\u0130dir", "i\u0307dir"):
+                    with self.subTest(target=target_name, name=name):
+                        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(self.c.encode(home / name / "secret"))))
+                link.unlink()
 
     def test_dashed_in_multi_character_runs(self):
         self.assertFalse(self.c.dashed_in("work-i-x", "work--x"))

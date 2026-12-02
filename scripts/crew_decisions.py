@@ -155,9 +155,10 @@ def encode(path):
 
 
 def fence_encode(path):
-    """encode(path), each non-ASCII character case-folded first: APFS opens ſ as s and ß as ss."""
+    """encode(path), each non-ASCII character case-folded first: APFS opens ſ as s and ß as ss. Not normalized
+    again after folding: NFC would turn ǰ's fold, j plus U+030C, back into ǰ, while a cwd typed J̌ keeps two."""
     path = unicodedata.normalize("NFC", str(Path(path).expanduser()))
-    return encode("".join(c if c.isascii() else c.casefold() for c in path))
+    return re.sub(r"[^A-Za-z0-9]", "-", "".join(c if c.isascii() else c.casefold() for c in path))
 
 
 # fold(c) of every non-ASCII character c whose fold is ASCII letters: ſ→s, K (Kelvin)→k, ß and ẞ→ss,
@@ -181,10 +182,18 @@ MULTI_FOLDS = {fold(chr(cp)): re.sub(r"[^A-Za-z0-9]", "-", fold(chr(cp)))
 
 def fold_runs(texts):
     """The runs of a fence's spelling that a lone "-" in a folder name may stand for: FOLDS_TO_ASCII always,
-    and the spelling of each MULTI_FOLDS fold that one of texts (fence paths) holds once folded."""
-    folded = [fold(str(text)) for text in texts]
-    return FOLDS_TO_ASCII | frozenset(run for key, run in MULTI_FOLDS.items()
-                                      if any(key in text for text in folded))
+    and the spelling of each MULTI_FOLDS fold that one of texts (fence paths) holds once folded. Each text is
+    compared in NFD without the combining marks the fold doesn't have, so another mark between its letter and
+    its mark doesn't hide it."""
+    folded = [unicodedata.normalize("NFD", fold(str(text))) for text in texts]
+    runs = set(FOLDS_TO_ASCII)
+    for key, run in MULTI_FOLDS.items():
+        key = unicodedata.normalize("NFD", key)
+        marks = {ch for ch in key if unicodedata.combining(ch)}
+        if any(key in "".join(ch for ch in text if not unicodedata.combining(ch) or ch in marks)
+               for text in folded):
+            runs.add(run)
+    return frozenset(runs)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -796,7 +805,12 @@ def project_fenced(c, project):
     dotless = "-" + folded[1:] if folded.startswith(".") else folded
     spellings, every = fence_name_spellings(c)
     runs = fence_folder_runs(c)
-    return every or any(dashed_in(s, folded, runs) or dashed_in(s, dotless, runs) for s in spellings)
+    # A project's leading "." stands for a leading "-", which may be a multi-character fold spelled with a "-"
+    # first (ŉ as "-n", ᾀ as "--"). Compare that case from the start only: "/", which no spelling holds, pins it.
+    pinned = "/" + dotless if folded.startswith(".") else None
+    return every or any(dashed_in(s, folded, runs) or dashed_in(s, dotless, runs) or
+                        (pinned is not None and s.startswith(".") and dashed_in("/-" + s[1:], pinned, runs))
+                        for s in spellings)
 
 
 def record_compartment(c, record):
