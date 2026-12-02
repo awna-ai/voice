@@ -70,7 +70,7 @@ fn send_refuses_a_compartment_map_before_reading_locking_or_radio() {
         let fake = FakeRadio::answering(&[]);
         assert_eq!(
             send_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
-            "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer."
+            "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing was sent this time."
         );
         assert!(fake.requests().is_empty());
         assert!(!state.join("pending-send.jsonl").exists());
@@ -92,7 +92,7 @@ fn send_refuses_a_compartment_map_whatever_its_value_and_wherever_it_is() {
         let fake = FakeRadio::answering(&[]);
         assert_eq!(
             send_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
-            "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer."
+            "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing was sent this time."
         );
         assert!(fake.requests().is_empty());
     }
@@ -105,7 +105,7 @@ fn send_refusal_for_a_map_comes_before_the_builder_check() {
     let fake = FakeRadio::answering(&[]);
     assert_eq!(
         send_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
-        "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer."
+        "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing was sent this time."
     );
     assert!(fake.requests().is_empty());
 }
