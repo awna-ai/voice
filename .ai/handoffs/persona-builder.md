@@ -2,6 +2,37 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF55b1: the app's send step refuses a member with a compartment map (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** `builder/api/src/sending.rs` `send_with` (the app's `radio_send_history` and `voice radio send`) sent
+  the stored `decisions-claude-code.jsonl` to the fleet's build computer with no map check. History mined before a
+  fence was added can still be in that file, and no merge fix reaches it (V-Q34, the owner's ruling: A plus this refusal).
+- **The change:** `history::has_compartment_map` (VF54's rule: the key's presence in the merged config, whatever its
+  value), used by `no_compartment_map` and by `send_with`, which refuses first, before the builder check, the history
+  read, the lock, the pending copy and Radio, with "This assistant keeps its history in compartments, which Voice
+  can't send to another computer yet, so nothing was sent this time." (fix-up 1) VF54's CLI refusal now ends: "After you add a
+  fenced folder, run that script's merge again before voice build, because history merged earlier still holds records
+  from that folder." VF52 (`9bf2402`) is on `main`, so the sentence describes what the merge does.
+- **Commits (Codex; committed by Claude):** brief `1368567`, tests `54394b1`, code `a2a2113`; fix-up 1 brief `d8f1085`,
+  tests `29f062b`, code `1341597`.
+- **Verified:** red first (provider-reported: Codex's sandbox can't bind sockets, so she proved each red with
+  socket-free probes, and the 15 CLI refusal tests failed on the old message). Run by me (measured): `voice-api` lib
+  `sending` 56 passed, `voice-cli` `radio` 13 passed; removing the check from `send_with` turned the three refusal
+  tests red, restored by `cmp`. Codex (provider-reported): `history` 16 and `compartment_refusal` 16 passed, clippy and
+  fmt clean, and making `has_compartment_map` return `false` turned the send and history refusal tests red.
+- **Security review (sub-agent, Opus):** no high or medium. Lows: a `pending-send.jsonl` left by a failed send from
+  before the map stays on disk (local only, never resent); a map added in the instant between the check and the
+  read doesn't stop that one send (local user only); `take_with` has no map check (filed as VF58).
+- **Verifier (Fable) on `1e5a29f`: PASS-WITH-SHOULD-FIX.** Her six mutations were red on the message assertions
+  (check removed, moved after the read, after the lock, after the builder check; the rule forced false; a string
+  value only). Should-fixes: the brief named a real person (reworded, and the brief commit rewritten before any
+  push); the sentence read as "nothing ever left" (fix-up 1, red then green, `sending` 56 passed, measured); a map
+  kept only in one computer's `private.json` doesn't travel with a GitHub save, so the other computers still send
+  (filed as VF58 with `take_with`). Nits accepted: no CLI- or app-level refusal test (both call `send_with`, read).
+- **Not verified:** a live send between two computers; the app's display of the sentence; off macOS.
+- **Follow-up:** VF58 (a map on one computer doesn't stop the others, and the build computer takes unchecked).
+
 ## KT3V.1: Voice runs its claude children under awna-run (2026-12-02, lane: V1)
 
 - **What landed:** `builder/agent/src/child.rs` is deleted. `claude.rs` runs its four children (sign-in, sign-out,
