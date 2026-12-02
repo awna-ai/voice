@@ -3690,6 +3690,11 @@ class Compartments(unittest.TestCase):
                 fields = {"id", "kind", "timestamp", "project", "text", "context", "compartment", "split"}
                 if cwd is not None:
                     fields.add("fence_folder")
+                    written = TEST_HOME / cwd[2:]
+                    resolved = self.c.fold(self.c.encode(os.path.realpath(written)))
+                    if resolved != self.c.fold(self.c.encode(written)):
+                        fields.add("fence_folder_resolved")
+                        self.assertEqual(rows[0]["fence_folder_resolved"], resolved)
                 if cwd != "~/projects/b/sub":
                     fields.add("filtered_as")
                     self.assertEqual(rows[0]["filtered_as"], rows[0]["compartment"])
