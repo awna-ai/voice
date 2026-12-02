@@ -3,9 +3,10 @@
 Card: KT3V.3 (plan KT § Phase 3, 3V). Branch `lane-v1/KT3V.3`, off `origin/main` `32a34fb`. Kit tag
 `awna-keystore-v0.1.0` (commit `20afd4ca7d0fb627af60ec39b4620530d3283998` on `https://github.com/awna-ai/kit`).
 
-**Waits on V-Q33 (the Rust toolchain).** The kit declares `rust-version = "1.99.0"`, and Mimi's `stable` is 1.98.0,
-which refuses to build it (measured: `cargo +stable check` exit 101; `cargo +1.99.0 check` builds). Step 0 is written
-when V-Q33 is answered. Do not dispatch this brief before then.
+**V-Q33 is answered (2026-12-02): Voice pins Rust 1.99.0.** The kit declares `rust-version = "1.99.0"`, and
+Mimi's `stable` is 1.98.0, which refuses to build it (measured: `cargo +stable check` exit 101; `cargo +1.99.0 check`
+builds). This is the first lane V slice on the kit, so the pin lands here, as Step 0. The branch was rebased onto
+`origin/main` `979936d` before dispatch.
 
 ## Why
 
@@ -29,7 +30,33 @@ copies. Voice keeps its own interface (`TokenStore`), its own 1,024-byte cap, an
 
 ## Step 0: the toolchain
 
-Written when V-Q33 is answered.
+Do this first, before Step 1. Mimi already has 1.99.0 with `rustfmt`, `clippy` and both cross targets installed;
+the sandbox has no network, so nothing may need a download.
+
+1. Add `rust-toolchain.toml` at the repo root, exactly:
+
+   ```toml
+   # Pinned: the kit's crates need Rust 1.99.0, and rustfmt's and clippy's rules change only when this
+   # file does. rustup installs this toolchain, with these components and targets, on first use.
+   [toolchain]
+   channel = "1.99.0"
+   components = ["rustfmt", "clippy"]
+   targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+   profile = "minimal"
+   ```
+
+2. Docs, one phrase each, nothing else in those paragraphs. In each, the words "stable Rust" become
+   "Rust 1.99 (rustup reads `rust-toolchain.toml`)":
+   - `AGENTS.md` line 9 (the comma after it stays);
+   - `CONTRIBUTING.md` line 17 (the rustup link after it stays);
+   - `.ai/PROJECT.md` line 39.
+   Re-wrap only if a line goes past 120 characters.
+3. With the file in place, plain `cargo` is 1.99.0 (check: `cargo --version` prints `cargo 1.99.0`). On the code as
+   it stands, before any Step 1 change, run `cargo fmt --check` and
+   `cargo clippy --all-targets --locked -- -D warnings`. If 1.99's rustfmt or clippy flags existing code, fix each
+   finding in the smallest way that keeps behaviour; no `#[allow(...)]` unless the only fix would change behaviour,
+   and then name it with the reason. List every file you touched for this step separately in your summary, since
+   the reviewer commits Step 0 on its own.
 
 ## Step 1: red
 
