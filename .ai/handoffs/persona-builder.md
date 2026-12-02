@@ -2,9 +2,52 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6a: a drafted change waits in a private file that Voice and one outside answerer can settle (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached). First of RU2.6's slices, by V-Q37
+  (answer A). Gate: the security review sub-task (no high or medium; lows answered in fix-up 1) and the Verifier
+  (Fable PASS-WITH-SHOULD-FIX; repeat on Opus after fix-up 1, which added more than 60 lines: PASS-WITH-SHOULD-FIX,
+  answered by fix-up 2 in under 60 lines).
+- **The change:** `refresh::save_draft` now also writes `growth/waiting-change.json` in the member's private state
+  (`waiting::draft_locked`, 0600 through `write_private_at`): the change id, member, drafted time, summary, the
+  proposal's path, its base, an empty `answers` list and `closed: null`. `waiting::settle_locked` acts on an answer
+  only after `read_private_strict_at_max` (opened with `O_NOFOLLOW`; on the opened descriptor: regular, mode exactly
+  0600, this user, at most 64 KiB; `classify` is the pure part), then the shape, schema, member, one answer, note,
+  the named proposal with its own base and path, and that it is the change waiting. A failed check returns `Waits`
+  with one plain sentence and writes nothing. Answered another way, it closes as that decision with no second
+  approval; decisions moved, it closes as superseded and the kept answers stay New. Approve and decline record the
+  subject's `Approval` through `refresh::answer_locked`; `via` is `voice` or `command`, never the assistant.
+  `voice growth show` settles, re-creates a missing file for a waiting change, and never touches a refused one;
+  `voice growth answer <member> <change> approve|decline [--note-file]` exits 0 settled, 3 superseded, 1 otherwise,
+  and takes its answer back when settling refuses it. `docs/spec/growth-loop.md` documents the file as a generic
+  contract for another app. Applying an approved change, the schedule and the app's buttons are RU2.6d, b and c.
+- **Commits:** brief `f410237`, tests `386749a` (red, reported by Codex), code `78e8c47` (Codex; Claude-direct: the
+  settle order so an unanswered file also closes, the mismatch sentence, the printed-text guard), fix-up 1 tests
+  `13f4147` (red on the take-back test) and code `55046c1` (Claude-direct), fix-up 2 (Claude-direct, the repeat
+  Verifier's should-fixes: the printed-text filter uses the shared `text_check::hidden`, the match check also
+  compares `summary` and `drafted` with the saved change, and `answer` takes its answer back on an error too, keeping
+  it only when settled or superseded), records (this one).
+- **Verified (measured):** `cargo test -p voice-grow --test waiting` 29 passed, `--lib` 3 passed; `-p voice-ingest
+  --test private_strict` 2 passed; `-p voice-cli --test growth --test refresh` 5 and 25 passed; workspace clippy
+  `-D warnings` and `cargo fmt --check` clean. Mutations killed: the early "no answer, so Open" return (two tests),
+  the answer take-back (one test), the summary match (`refuses_summary`); the Verifiers killed the step-10 check,
+  the take-back on everything but Superseded, the `show` early return, the path half of the match check
+  and the `answer` id check, and found the step-10 check unpinned until fix-up 1's test.
+- **Security review** (sub-agent, read-only): no high or medium. Lows: the answer stayed in the file after a later
+  refusal (fixed in fix-up 1); file text printed unfiltered (fixed: `text::waiting_shown`); `save_draft` reports an
+  error if the waiting file can't be written after the proposal is saved (accepted: `growth show` re-creates it);
+  the `open_private_read` refactor now maps an `ELOOP` from the home folder to the link sentence (accepted, wording
+  only). Same-user processes can run `voice growth answer`, as they already could `voice refresh approve`.
+- **Not verified / accepted:** a hard link to a 0600 file of this user passes (nlink not checked; only this user can
+  make one inside the 0700 folder); a refused strict read of the folder itself says "cannot be read in the expected
+  shape" rather than naming the check; an unanswered file for a change that is no longer the waiting one is shown
+  until the next draft (only after `draft_locked` fails following a saved proposal).
+  Another user's file is covered by `classify` only (no second account in tests).
+
 ## VF50b: a cwd typed with a letter and an accent NFC can't join is fenced on every stored check (2026-12-02, lane: V1)
 
-- **Status: built and verified after fix-up 3; land started** (run `2026-12-02T120332-0500-r1`). Branch
+- **Status: landed** on `main` at `37c27cd` (the detached land from run `2026-12-02T120332-0500-r1` fell back to
+  this Mac and ended `EXIT 0` during run `135716-r1`, which closed the card). Branch
   `lane-v1/VF50b` on `origin`. Gate: the security review sub-task (no high or medium on every part) and the Verifier
   (Fable FAIL on the first design; Opus FAIL on fix-up 1; Opus PASS-WITH-SHOULD-FIX on fix-up 2, whose should-fixes
   fix-up 3 answers in 45 added lines).
