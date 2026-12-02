@@ -4,6 +4,14 @@ use voice_api::{
 };
 
 #[test]
+fn keeps_running_only_where_the_dock_can_reopen_the_window() {
+    assert_eq!(
+        app_info().keeps_running_in_background,
+        cfg!(target_os = "macos")
+    );
+}
+
+#[test]
 fn gives_the_workspace_version_and_agents_in_order() {
     let info = app_info();
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
@@ -28,6 +36,7 @@ fn serializes_the_answer_with_camel_case_keys() {
         serde_json::to_value(info).unwrap(),
         serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"), "agents": agents,
+            "keepsRunningInBackground": cfg!(target_os = "macos"),
         })
     );
 }

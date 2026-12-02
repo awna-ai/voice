@@ -236,6 +236,21 @@ fn app_exit_stops_a_pending_claude_sign_in() {
 }
 
 #[test]
+fn closing_the_window_hides_it_where_voice_keeps_running() {
+    let main = source("src/main.rs");
+    for call in [
+        ".on_window_event(",
+        "api.prevent_close()",
+        "window.hide()",
+        "voice_api::KEEPS_RUNNING_IN_BACKGROUND",
+        "tauri::RunEvent::Reopen",
+        "lifecycle::show_main_on_reopen(",
+    ] {
+        assert!(main.contains(call), "missing {call}");
+    }
+}
+
+#[test]
 fn app_start_installs_radio_once_off_the_window() {
     let main = source("src/main.rs");
     let call = "drop(voice_api::radio::install_on_start());";
