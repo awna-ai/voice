@@ -3207,8 +3207,8 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
 
     def test_fence_spellings_keep_every_pair_the_nfc_spelling_matched(self):
-        # stored=False: a cwd typed with a separate accent spells more dashes than any fence spelling, so only the
-        # path check fenced it before VF50 too (VF50b).
+        # stored=False: a cwd typed with a letter and a separate accent NFC can't join is spelled with a number of
+        # dashes no fence spelling has, so only the path check fenced it before VF50 too (VF50b).
         for fence, cwd, stored in (("~/projects/work/\u0390x", "~/projects/work/\u03aa\u0301x", False),
                                    ("~/projects/work/\u03aa\u0301x", "~/projects/work/\u0390x", True),
                                    ("~/projects/work/\u015bx", "~/projects/work/\u017f\u0301x", False),

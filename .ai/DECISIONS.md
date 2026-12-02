@@ -784,7 +784,7 @@ spelled `--` in every fence, and `~/.config` then also fences a record of `app-c
 and is accepted, like VF43's. A project whose name starts with such a fold is matched from its first character.
 A fence is spelled both ways after folding, normalized to NFC and not, so a fence `~/ǰx` also fences a cwd
 typed `~/J̌x`, whose capital has no single character, and still fences everything the NFC spelling alone did.
-This closes VF42's capital-letter case, with one gap left (VF50b): a stored record of a cwd typed with a
-letter and a separate accent that NFC can't join, such as `Ϊ́` for `ΐ`, `ſ́` for `ś` or `ϵ́` for `έ`, spells more
-dashes than any fence spelling and is still missed; the path check does fence it. `FOLDS_TO_ASCII` stays on for
-every map.
+This closes VF42's capital-letter case, with one gap left (VF50b): a cwd typed with a letter and a separate
+accent that NFC can't join, such as `Ϊ́` for `ΐ`, `ſ́` for `ś` or `ϵ́` for `έ`, is spelled with a number of
+dashes that no fence spelling has. So `mine` reads its transcript folder, and the stored-record and live-line
+checks miss its records; only the path check fences it. `FOLDS_TO_ASCII` stays on for every map.
