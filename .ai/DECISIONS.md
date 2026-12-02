@@ -784,10 +784,9 @@ spelled `--` in every fence, and `~/.config` then also fences a record of `app-c
 and is accepted, like VF43's. A project whose name starts with such a fold is matched from its first character.
 A fence is spelled both ways after folding, normalized to NFC and not, so a fence `~/ǰx` also fences a cwd
 typed `~/J̌x`, whose capital has no single character, and still fences everything the NFC spelling alone did.
-This closes VF42's capital-letter case, with one gap left (VF50b): a cwd typed with a letter and a separate
-accent that NFC can't join, such as `Ϊ́` for `ΐ`, `ſ́` for `ś` or `ϵ́` for `έ`, is spelled with a number of
-dashes that no fence spelling has. So `mine` reads its transcript folder, and the stored-record and live-line
-checks miss its records; only the path check fences it. `FOLDS_TO_ASCII` stays on for every map.
+This closes VF42's capital-letter case. A cwd typed with a letter and a separate accent that NFC can't join,
+such as `Ϊ́` for `ΐ`, `ſ́` for `ś` or `ϵ́` for `έ`, is spelled with a number of dashes that no fence spelling
+has; VF50b (below) closes that gap. `FOLDS_TO_ASCII` stays on for every map.
 
 ## 2026-12-02: on macOS Voice keeps running after its window closes; elsewhere closing it quits (RU2.1)
 
@@ -800,3 +799,30 @@ changes: Voice has no tray icon and no Dock, so a hidden window could not be bro
 the Assistants page shows the mock's note only when it is true. The note uses `role="note"` rather than the
 mock's `role="alert"`, so screen readers don't announce a standing hint on every visit, and it has no icon, since
 the app loads no icon font.
+
+## 2026-12-02: a fence is also matched by its folded key, letter by letter, with no list of spellings (VF50b)
+
+APFS opens two names as one folder when `NFD(casefold(NFD(name)))` is equal, and Claude Code spells a cwd as its
+NFC form with one `-` per UTF-16 unit outside `[A-Za-z0-9]`. A letter can be typed so that NFC cannot join it
+(`ſ́` for `ś`, `Ϊ́` for `ΐ`, `ᲂ̈` for `ӧ`), with two accents in either order (`ſ́̇` for `ṥ`), mixed with other
+letters typed the usual way (`strasse-ſ́x` for `straße-śx`) or inside a ligature (`ﬁ̀` for `fì`), so the number
+of dashes a fenced cwd gets is not one fixed spelling. A first design listed the alternate spellings in a table
+capped at 64 per fence; its Verifier found two-accent letters and mixed names it could not reach, and the cap
+refused ordinary names (seven `ş`). Instead, `key_in` walks a folder or project name against the fence's key one
+cluster at a time (a letter and its accents, in any order), letting each `-` stand for any one character the key
+could have been typed with: a single code point (two dashes outside the BMP), or a character whose key covers
+more than one code point (`key_producers`, 11,758 distinct entries, the Hangul syllables among them, scanned once
+on first use in about a tenth of a second here),
+whose leftover accents are typed after it. It is an extra check beside the existing spellings in
+`folder_fenced`, `stored_folder_fenced` and `project_fenced`, so nothing fenced before stops being fenced. Two
+rules keep it from over-matching where the spellings did not: a `-` that ends the key by standing for an ASCII
+letter (`ſ` for `s`) must be followed by `-` or the end of the name, so `~/clients` still doesn't fence
+`~/client-portal`; and a project-name key that starts with anything but a letter or digit (`.ssh`) is matched
+only from the name's start, since `project_name` turns a leading `-` into `.`, so `~/.ssh` doesn't fence
+`open-ssh`. A fence under another user's home is also matched by the rest of its path after the user
+name, anywhere in a project name, because `project_name` strips such a home only up to the user name's first
+character that isn't a letter or digit (`jean.doe` leaves `doe-…`); so `/Users/other/.ssh` also fences a project
+`foo--ssh`, an over-match accepted as failing closed. A fence with a letter carrying more than 12 different accents
+is refused when the map loads, and such a key matches every name, since checking it would take seconds per name. The over-match it does accept fails closed: the fence `aśx` also fences `as-x`, as a typed `as.x`
+would. A sweep over every cased BMP letter alone, with one accent, and with two of eight common accents checks every pair with equal keys
+(973,865 pairs, about 3 s; measured 2026-12-02).
