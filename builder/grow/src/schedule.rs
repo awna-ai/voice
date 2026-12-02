@@ -35,6 +35,7 @@ pub enum Outcome {
 pub struct ScheduleLine {
     pub schema: String,
     pub at: String,
+    pub week: String,
     pub outcome: Outcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
@@ -54,7 +55,8 @@ static UTC_STAMP: LazyLock<Regex> = LazyLock::new(|| {
 impl Record for ScheduleLine {
     const KIND: &'static str = "weekly learning log";
     fn check(&self) -> Result<()> {
-        if self.schema != SCHEMA || !UTC_STAMP.is_match(&self.at) {
+        if self.schema != SCHEMA || !UTC_STAMP.is_match(&self.at) || !UTC_STAMP.is_match(&self.week)
+        {
             return Err(Error::Invalid(
                 "The weekly learning log is damaged. Voice left it unchanged.".into(),
             ));
@@ -64,7 +66,7 @@ impl Record for ScheduleLine {
 }
 
 /// This is a wall-clock offset, so a week where clocks change can be off by up to an hour.
-/// Comparing decision instants against the slot keeps that harmless (rule 9).
+/// Matching recorded weeks within three and a half days keeps that harmless.
 pub fn week_start(now: SystemTime, wall: LocalWall) -> SystemTime {
     let days = (i64::from(wall.weekday) + 6) % 7;
     let mut offset = days * 86400
@@ -83,10 +85,15 @@ pub fn week_start(now: SystemTime, wall: LocalWall) -> SystemTime {
 }
 
 pub fn due(lines: &[ScheduleLine], week_start: SystemTime, now: SystemTime) -> bool {
-    let slot = utc_stamp(week_start);
     let mut failures = 0;
     let mut newest_failure: Option<&str> = None;
-    for line in lines.iter().filter(|line| line.at >= slot) {
+    for line in lines.iter().filter(|line| {
+        parse_stamp(&line.week).is_some_and(|week| {
+            week.duration_since(week_start)
+                .unwrap_or_else(|error| error.duration())
+                < Duration::from_secs(84 * 3600)
+        })
+    }) {
         if line.outcome != Outcome::Failed {
             return false;
         }
@@ -99,6 +106,46 @@ pub fn due(lines: &[ScheduleLine], week_start: SystemTime, now: SystemTime) -> b
     }
     let retry_before = utc_stamp(now - Duration::from_secs(3600));
     newest_failure.is_none_or(|at| at <= retry_before.as_str())
+}
+
+// Gregorian civil days since the Unix epoch, inverse of store::utc_from_seconds.
+fn parse_stamp(stamp: &str) -> Option<SystemTime> {
+    if !UTC_STAMP.is_match(stamp) {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| stamp[range].parse::<i64>().ok();
+    let mut year = number(0..4)?;
+    let month = number(5..7)?;
+    let day = number(8..10)?;
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if day > month_days {
+        return None;
+    }
+    year -= i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let march_month = month + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * march_month + 2) / 5 + day - 1;
+    let days = era * 146097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
+        - 719468;
+    let seconds = days * 86400 + number(11..13)? * 3600 + number(14..16)? * 60 + number(17..19)?;
+    let duration = Duration::from_secs(seconds.unsigned_abs());
+    if seconds < 0 {
+        UNIX_EPOCH.checked_sub(duration)
+    } else {
+        UNIX_EPOCH.checked_add(duration)
+    }
 }
 
 #[cfg(test)]
@@ -132,6 +179,11 @@ mod tests {
         ScheduleLine {
             schema: SCHEMA.into(),
             at: utc_stamp(at),
+            week: utc_stamp(if at < slot() {
+                slot() - Duration::from_secs(604800)
+            } else {
+                slot()
+            }),
             outcome,
             change: None,
             new_cases: None,
@@ -220,6 +272,110 @@ mod tests {
             slot(),
             now
         ));
+    }
+    fn line_in_week(week: SystemTime, at: SystemTime, outcome: Outcome) -> ScheduleLine {
+        let mut value = serde_json::to_value(line(at, outcome)).unwrap();
+        value["week"] = json!(utc_stamp(week));
+        let decoded = serde_json::from_value(value);
+        assert!(
+            decoded.is_ok(),
+            "a schedule line must record its week: {decoded:?}"
+        );
+        decoded.unwrap()
+    }
+    #[test]
+    fn autumn_clock_change_does_not_repeat_a_finished_week() {
+        // Monday 2026-10-26 09:30 EDT, then Sunday 12:00 EST.
+        let real_slot = UNIX_EPOCH + Duration::from_secs(1_793_021_400);
+        let now = real_slot + Duration::from_secs(6 * 86400 + 3 * 3600 + 1800);
+        let shifted = week_start(now, wall(0, 12, 0, 0));
+        assert_eq!(shifted, real_slot + Duration::from_secs(3600));
+        assert!(!due(
+            &[line_in_week(
+                real_slot,
+                real_slot + Duration::from_secs(5),
+                Outcome::Drafted
+            )],
+            shifted,
+            now
+        ));
+    }
+    #[test]
+    fn trip_west_does_not_repeat_a_finished_week() {
+        let now = slot() + Duration::from_secs(86400 + 5 * 3600);
+        let shifted = week_start(now, wall(2, 9, 30, 0));
+        assert_eq!(shifted, slot() + Duration::from_secs(5 * 3600));
+        assert!(!due(
+            &[line_in_week(
+                slot(),
+                slot() + Duration::from_secs(5),
+                Outcome::Drafted
+            )],
+            shifted,
+            now
+        ));
+    }
+    #[test]
+    fn next_week_is_due_after_a_finished_week() {
+        let next = slot() + Duration::from_secs(604800);
+        assert!(due(
+            &[line_in_week(
+                slot(),
+                slot() + Duration::from_secs(5),
+                Outcome::Drafted
+            )],
+            next,
+            next
+        ));
+    }
+    #[test]
+    fn late_catch_up_belongs_to_its_recorded_week() {
+        let next = slot() + Duration::from_secs(604800);
+        assert!(due(
+            &[line_in_week(
+                slot(),
+                next - Duration::from_secs(10 * 3600),
+                Outcome::Drafted
+            )],
+            next,
+            next
+        ));
+    }
+    #[test]
+    fn failure_limit_counts_only_the_recorded_week() {
+        let now = slot() + Duration::from_secs(7200);
+        for (week, expected) in [
+            (slot(), false),
+            (slot() - Duration::from_secs(604800), true),
+        ] {
+            let lines = vec![line_in_week(week, slot(), Outcome::Failed); 3];
+            assert_eq!(due(&lines, slot(), now), expected);
+        }
+    }
+    #[test]
+    fn week_stamp_is_required_checked_and_round_trips() {
+        let saved = line_in_week(slot(), slot() + Duration::from_secs(5), Outcome::Drafted);
+        saved.check().unwrap();
+        assert_eq!(
+            serde_json::to_value(&saved).unwrap()["week"],
+            utc_stamp(slot())
+        );
+        let home = Home::new();
+        home.store().append_schedule_line(&saved).unwrap();
+        assert_eq!(home.store().schedule_lines().unwrap(), vec![saved.clone()]);
+        for stamp in [
+            "garbage",
+            "2026-03-02T09:30:00+00:00",
+            "2026-03-02T09:30:00.1Z",
+        ] {
+            let mut value = serde_json::to_value(&saved).unwrap();
+            value["week"] = json!(stamp);
+            let bad: ScheduleLine = serde_json::from_value(value).unwrap();
+            assert!(bad.check().is_err());
+        }
+        let mut value = serde_json::to_value(saved).unwrap();
+        value.as_object_mut().unwrap().remove("week");
+        assert!(serde_json::from_value::<ScheduleLine>(value).is_err());
     }
     struct Home(PathBuf);
     impl Home {

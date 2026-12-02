@@ -121,6 +121,7 @@ impl Home {
             .append_schedule_line(&ScheduleLine {
                 schema: "voice.weekly-learning/v1".into(),
                 at: utc_stamp(at),
+                week: utc_stamp(at),
                 outcome,
                 change: None,
                 new_cases: Some(19),
@@ -480,5 +481,142 @@ fn resume_refuses_linked_parent_folders() {
         symlink(&outside, path).unwrap();
         assert!(resume_in(&h.path).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"unchanged");
+    }
+}
+
+// A second assistant sorts after Wren, so the first assistant can pause or fail first.
+fn add_second(h: &Home) -> Store {
+    voice_api::new_assistant_in(
+        &h.path,
+        &h.path.join(".claude"),
+        NewAssistantRequest {
+            name: "Yarrow".into(),
+            pronouns: "she/her".into(),
+            principal: "Robin".into(),
+            principal_pronouns: "they/them".into(),
+        },
+    )
+    .unwrap();
+    voice_api::agree_consent_in(
+        &h.path,
+        SlugRequest {
+            slug: "yarrow".into(),
+        },
+    )
+    .unwrap();
+    let path = h.path.join(".claude/crew/yarrow/member.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["weekly_learning"] = json!({"computer": "Studio"});
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let member = voice_core::member::read_member(&path).unwrap();
+    let store = Store::open(&h.path, &member).unwrap();
+    for _ in 0..20 {
+        keep::keep(&store, &member, &Filters::compile(&member.filters).unwrap(), &serde_json::to_vec(&json!({"kind":"instruction","area":"scope","situation":"Choose the next classroom activity.","wanted":"Start with a quiet exercise before a group task."})).unwrap(), &utc_stamp(slot())).unwrap();
+    }
+    store
+}
+#[test]
+fn damaged_first_log_does_not_stop_second_assistant() {
+    let h = Home::new(20);
+    let second = add_second(&h);
+    write_private_at(
+        &h.path,
+        "wren",
+        Some("growth"),
+        "schedule.jsonl",
+        b"broken\n",
+    )
+    .unwrap();
+    let mut calls = 0;
+    let ran = run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |slug| {
+            assert_eq!(slug, "yarrow");
+            calls += 1;
+            Ok(None)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].slug, "yarrow");
+    assert_eq!(second.schedule_lines().unwrap().len(), 1);
+    assert_eq!(fs::read(h.log()).unwrap(), b"broken\n");
+}
+#[test]
+fn pause_between_assistants_stops_the_second() {
+    let h = Home::new(20);
+    let second = add_second(&h);
+    let mut calls = 0;
+    let ran = run_due_in(&h.path, slot(), wall(1, 9, 30), Some("Studio"), &mut |_| {
+        calls += 1;
+        pause_in(&h.path).unwrap();
+        Ok(None)
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(h.lines().len(), 1);
+    assert!(second.schedule_lines().unwrap().is_empty());
+}
+#[test]
+fn unsaved_log_waits_an_hour_before_drafting_again() {
+    let h = Home::new(20);
+    // Only this test uses this slug; the process-wide unsaved map cannot share its key.
+    let slug = "unsaved-wren";
+    let old_dir = h.dir();
+    let dir = h.path.join(".claude/crew").join(slug);
+    fs::rename(&old_dir, &dir).unwrap();
+    let path = dir.join("member.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["slug"] = json!(slug);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::rename(
+        h.path.join(".claude/state/wren"),
+        h.path.join(".claude/state").join(slug),
+    )
+    .unwrap();
+    let log = h
+        .path
+        .join(".claude/state")
+        .join(slug)
+        .join("growth/schedule.jsonl");
+    let mut calls = 0;
+    for (minutes, hour, minute, expected) in [(0, 9, 30, 1), (5, 9, 35, 1), (61, 10, 31, 2)] {
+        // Restore a readable empty log before each check; otherwise read failure alone blocks retries.
+        if log.is_dir() {
+            fs::remove_dir(&log).unwrap();
+        }
+        write_private_at(&h.path, slug, Some("growth"), "schedule.jsonl", b"").unwrap();
+        run_due_in(
+            &h.path,
+            slot() + Duration::from_secs(minutes * 60),
+            wall(1, hour, minute),
+            Some("Studio"),
+            &mut |called| {
+                assert_eq!(called, slug);
+                calls += 1;
+                fs::remove_file(&log).unwrap();
+                fs::create_dir(&log).unwrap();
+                Ok(None)
+            },
+        );
+        assert_eq!(calls, expected, "drafter calls at minute {minutes}");
+        if minutes == 5 {
+            let member = voice_core::member::read_member(&path).unwrap();
+            let lines = Store::open(&h.path, &member)
+                .unwrap()
+                .schedule_lines()
+                .unwrap();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].outcome, Outcome::Failed);
+            assert_eq!(
+                lines[0].detail.as_deref(),
+                Some(
+                    "Voice couldn't save this assistant's weekly learning log, so it waits an hour before trying again."
+                )
+            );
+        }
     }
 }

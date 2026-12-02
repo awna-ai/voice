@@ -375,9 +375,11 @@ The weekly slot is Monday at 09:30 local time. If Voice is closed then, it check
 when it next runs that week. While running, Voice checks every five minutes. Each
 week lasts until the next Monday slot. A saved decision finishes that week's check,
 except for a failed attempt. Voice waits at least one hour after the newest failure
-before trying again and stops after three failures that week. It compares each
-saved decision's time with the slot, rather than trusting a saved week label, so
-changing the clock or time zone does not reset a finished check.
+before trying again and stops after three failures that week. Each line records
+its week. A line counts for the current week when its week is within three and a
+half days of the current Monday 09:30 slot, so a clock change or a trip to another
+time zone can't cause a second run in one week. A failure whose `at` is stamped in
+the future (a clock set wrong, then corrected) can hold back a retry until that time.
 
 If an unanswered change already waits, or an approved change still needs testing,
 Voice records its id and drafts nothing. Otherwise, it counts each kept case once,
@@ -390,10 +392,11 @@ Decisions go in `~/.claude/state/<slug>/growth/schedule.jsonl`, a private file w
 mode 0600. Each line is a JSON object, for example:
 
 ```json
-{"schema":"voice.weekly-learning/v1","at":"2026-03-02T14:30:05Z","outcome":"drafted","change":"prop-2026-03-02-001","new_cases":24}
+{"schema":"voice.weekly-learning/v1","at":"2026-03-02T14:30:05Z","week":"2026-03-02T14:30:00Z","outcome":"drafted","change":"prop-2026-03-02-001","new_cases":24}
 ```
 
-`at` is the decision's UTC time. `outcome` is `drafted`, `nothing_new`, `too_few`,
+`at` is the decision's UTC time. `week` is the week's slot in UTC when the line was
+written. `outcome` is `drafted`, `nothing_new`, `too_few`,
 `waiting`, `other_computer` or `failed`. Optional fields are omitted when unused:
 `change` holds the id for `drafted` or `waiting`; `new_cases` holds the count for
 `drafted` or `too_few`; `computer` names the assigned computer for `other_computer`;

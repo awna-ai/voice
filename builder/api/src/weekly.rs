@@ -5,13 +5,14 @@ use crate::{
     review,
 };
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::OpenOptionsExt,
     },
-    path::Path,
-    sync::Once,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, Once},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use voice_agent::claude;
@@ -30,6 +31,10 @@ const RESUME: &str =
 const HOME: &str = "Voice couldn't find your home folder for weekly learning.";
 const LOG: &str =
     "Voice couldn't read or save an assistant's weekly learning log, so it skipped that assistant.";
+
+const UNSAVED_LOG: &str = "Voice couldn't save this assistant's weekly learning log, so it waits an hour before trying again.";
+static UNSAVED: LazyLock<Mutex<HashMap<(PathBuf, String), SystemTime>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // Hold every parent descriptor so a replaced folder cannot redirect a pause or resume.
 fn voice_folder(home: &Path, create: bool) -> std::io::Result<File> {
@@ -172,6 +177,9 @@ pub fn run_due_in(
     let slot = schedule::week_start(now, wall);
     let mut ran = vec![];
     for listed in listed {
+        if paused_in(home) {
+            break;
+        }
         let Some(computer) = weekly_learning_computer(&listed.member) else {
             continue;
         };
@@ -192,12 +200,15 @@ pub fn run_due_in(
         let mut line = ScheduleLine {
             schema: schedule::SCHEMA.into(),
             at: utc_stamp(now),
+            week: utc_stamp(slot),
             outcome: Outcome::Failed,
             change: None,
             new_cases: None,
             computer: None,
             detail: None,
         };
+        let key = (home.to_path_buf(), listed.member.slug.clone());
+        let mut called_drafter = false;
         if !voice_save::computer::valid_computer_name(computer) {
             line.detail = Some("The computer named for weekly learning isn't a valid computer name. Check the assistant's settings.".into());
         } else if this_computer != Some(computer) {
@@ -207,14 +218,38 @@ pub fn run_due_in(
                 line.detail = Some("Voice couldn't read this computer's name.".into());
             }
         } else {
-            decide(&store, &listed.dir, &listed.member.slug, &mut line, draft);
+            decide(
+                &store,
+                &listed.dir,
+                &listed.member.slug,
+                &mut line,
+                &mut |slug| {
+                    let blocked = UNSAVED.lock().map_or(true, |unsaved| {
+                        unsaved.get(&key).is_some_and(|at| {
+                            now.duration_since(*at)
+                                .unwrap_or_else(|error| error.duration())
+                                < Duration::from_secs(3600)
+                        })
+                    });
+                    if blocked {
+                        return Err(failure(UNSAVED_LOG));
+                    }
+                    called_drafter = true;
+                    draft(slug)
+                },
+            );
         }
         match store.append_schedule_line(&line) {
             Ok(()) => ran.push(Ran {
                 slug: listed.member.slug,
                 outcome: line.outcome,
             }),
-            Err(_) => eprintln!("{LOG}"),
+            Err(_) => {
+                if called_drafter && let Ok(mut unsaved) = UNSAVED.lock() {
+                    unsaved.insert(key, now);
+                }
+                eprintln!("{LOG}");
+            }
         }
     }
     ran
@@ -299,7 +334,9 @@ pub fn start_on_launch() {
             .name("weekly-learning".into())
             .spawn(|| {
                 loop {
-                    run_due();
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_due)).is_err() {
+                        eprintln!("Voice's weekly learning stopped on an error; it tries again in five minutes.");
+                    }
                     std::thread::sleep(Duration::from_secs(300));
                 }
             })
@@ -308,4 +345,22 @@ pub fn start_on_launch() {
             eprintln!("Voice couldn't start weekly learning. Close it and open it again.");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_wall_advances_one_weekday_in_twenty_four_hours() {
+        let first = UNIX_EPOCH + Duration::from_secs(1_772_443_800);
+        let a = local_wall(first).unwrap();
+        let b = local_wall(first + Duration::from_secs(86400)).unwrap();
+        for wall in [a, b] {
+            assert!(wall.weekday <= 6);
+            assert!(wall.hour < 24);
+            assert!(wall.minute < 60);
+            assert!(wall.second < 60);
+        }
+        assert_eq!(b.weekday, (a.weekday + 1) % 7);
+    }
 }
