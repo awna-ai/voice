@@ -3334,6 +3334,17 @@ class Compartments(unittest.TestCase):
                     self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/" + name)) == "fenced",
                                      fence == "~/garden-club")
 
+    def test_key_matcher_counts_two_dashes_outside_the_bmp(self):
+        # Claude Code writes a dash per UTF-16 unit: the emoji takes two, so only a four-dash spelling is this cwd.
+        fence, cwd = "~/projects/work/a\U0001f600\u015bx", "~/projects/work/a\U0001f600\u017f\u0301x"
+        key = lambda text: unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+        self.assertEqual(key(fence), key(cwd))
+        self.assertEqual(claude_code_spelling(cwd), claude_code_spelling("~/projects/work/a") + "----x")
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        self.assertEqual(self.c.folder_compartment(c, claude_code_spelling(cwd)), "fenced")
+        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(claude_code_spelling(cwd))))
+
     def test_key_matcher_leaves_path_checks_unchanged(self):
         with self.subTest(check="ASCII fence"):
             self.assertFalse(self.c.matches_fence(Path("/tmp/aΐx"), [Path("/tmp/a--x")]))
