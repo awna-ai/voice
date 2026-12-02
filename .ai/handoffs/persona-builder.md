@@ -29,13 +29,13 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Commits:** brief `b70ee5f`; code and tests `87b0c52` (Codex; 36 of 37 new tests red first by its report);
   fix-up 1 `0d89e0c` (Codex: the `week` stamp and window, pause per assistant, the unsaved-log hold, `catch_unwind`,
   `local_wall` and two-assistant tests); fix-up 2 `8ee0f3e` (Codex: the asymmetric window, the hold for the rest of
-  the week, impossible dates refused); fix-up 3 `4016f55` (Codex: the two-week upper bound for a clock set back; a Sunday failed save holds only that week). Fourth Verifier pass (Opus, delta) on `4016f55`: PASS, two doc nits left for the land: say "setting the clock back by up to a week", and `same_week`'s comment should say 141 hours, not 142.
+  the week, impossible dates refused); fix-up 3 `4016f55` (Codex: the two-week upper bound for a clock set back; a Sunday failed save holds only that week). Fourth Verifier pass (Opus, delta) on `4016f55`: PASS, two doc nits left for the land: say "setting the clock back by up to a week", and `same_week`'s comment should say 141 hours, not 142. Both folded in at the land (Claude-direct: two doc words, so the land fits the run).
 - **Verified (measured):** `cargo test --locked -p voice-core -p voice-grow -p voice-api -p voice-cli`, 2 jobs and
   2 threads, outside the sandbox: 1,558 / 0 at `87b0c52`, 1,568 / 0 at `0d89e0c`, 1,572 / 0 at `8ee0f3e`,
   1,573 / 0 at `4016f55`; `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` clean at `8ee0f3e`.
   Codex's own sandboxed runs showed 234 failures, all socket and private-connection denials of its sandbox; the same
-  tests pass outside it. Mutation checks: not run by the runner this session (time); Codex reports each new test red before its code and one hold mutation caught at fix-up 3, and the Verifier passes reasoned which tests go red when each fix is reverted. Owed at the land: three mutations (wrong-computer refusal, the three-failure cap, the fail-closed pause).
-- **Not verified:** the full `ci-local.sh` (owed at the land); the app's background check on a real Mac over a real
+  tests pass outside it. Mutation checks: not run by the runner this session (time); Codex reports each new test red before its code and one hold mutation caught at fix-up 3, and the Verifier passes reasoned which tests go red when each fix is reverted. Owed at the land: three mutations (wrong-computer refusal, the three-failure cap, the fail-closed pause). The landing run ran them in a scratch worktree while the gate ran; their results are on the card and in the lane's resume line.
+- **Not verified:** the full `ci-local.sh` until the land, which runs it; the app's background check on a real Mac over a real
   Monday (RU2.6d's walk on Mimi); `local_wall` beyond its weekday-advance test; no test that a drafter error after a
   saved draft never repeats the model call beyond the `waiting` check (reasoned by both Verifier passes).
 - **Left as noted, not fixed (lows):** two Macs with the same computer name would both draft (the name is the only

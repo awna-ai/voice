@@ -88,7 +88,7 @@ pub fn week_start(now: SystemTime, wall: LocalWall) -> SystemTime {
 
 /// A line counts for the current week when its week is up to three and a half days
 /// before the current slot or up to two weeks after it (the time zone moved west
-/// or the clock was set back). The next week's slot is always at least 142 hours
+/// or the clock was set back). The next week's slot is always at least 141 hours
 /// after it, so the next week is never blocked.
 pub fn same_week(week: SystemTime, slot: SystemTime) -> bool {
     match week.duration_since(slot) {

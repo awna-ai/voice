@@ -379,7 +379,7 @@ before trying again and stops after three failures that week. Each line records
 its week. A line counts for the current week when its week is up to three and a
 half days before the current Monday 09:30 slot or up to two weeks after it, so a
 daylight-saving change, a trip to another time zone or setting the computer's clock
-back can't cause a second run in one week. A failure
+back by up to a week can't cause a second run in one week. A failure
 whose `at` is stamped in the future (a clock set wrong, then corrected) can hold back
 a retry until an hour after that time.
 
