@@ -312,6 +312,21 @@ fn an_unreadable_reply_is_recorded_at_the_whole_budget() {
 }
 
 #[test]
+fn a_reply_beside_a_non_json_line_spends_the_budget() {
+    let reply = reply_with(json!({
+        "usage": {"input_tokens": 5, "output_tokens": 7},
+        "total_cost_usd": 0.01
+    }));
+    let (error, line) = failing(&format!("{reply}\ninvented noise\n"), 0);
+    assert_eq!(error, text::FAILED);
+    assert_eq!(line["outcome"], "unreadable");
+    assert_eq!(line["input_tokens"], 0);
+    assert_eq!(line["output_tokens"], 0);
+    assert_eq!(line["cost_from"], "budget");
+    assert_eq!(line["cost_usd"], 5.0);
+}
+
+#[test]
 fn odd_usage_counts_as_zero() {
     let (_, line) = failing(
         &reply_with(
