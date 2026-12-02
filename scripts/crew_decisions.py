@@ -160,6 +160,73 @@ def fence_encode(path):
     return encode("".join(c if c.isascii() else c.casefold() for c in path))
 
 
+# Canonically case-folded cluster keys whose NFC spellings have different all-dash lengths
+# (a scan of cased BMP letters, alone and with U+0300..U+036F; the test rescans it).
+UNJOINED_SPELLINGS = {
+    's\u0301': frozenset({'-', '--'}),
+    's\u0302': frozenset({'-', '--'}),
+    's\u030c': frozenset({'-', '--'}),
+    's\u0323': frozenset({'-', '--'}),
+    's\u0323\u0307': frozenset({'-', '--'}),
+    's\u0326': frozenset({'-', '--'}),
+    's\u0327': frozenset({'-', '--'}),
+    '\u03b1\u0300\u03b9': frozenset({'-', '--'}),
+    '\u03b1\u0301\u03b9': frozenset({'-', '--'}),
+    '\u03b1\u0342': frozenset({'-', '--'}),
+    '\u03b1\u0342\u03b9': frozenset({'-', '--'}),
+    '\u03b5\u0300': frozenset({'-', '--'}),
+    '\u03b5\u0301': frozenset({'-', '--'}),
+    '\u03b5\u0313': frozenset({'-', '--'}),
+    '\u03b5\u0314': frozenset({'-', '--'}),
+    '\u03b7\u0300\u03b9': frozenset({'-', '--'}),
+    '\u03b7\u0301\u03b9': frozenset({'-', '--'}),
+    '\u03b7\u0342': frozenset({'-', '--'}),
+    '\u03b7\u0342\u03b9': frozenset({'-', '--'}),
+    '\u03b9\u0308\u0300': frozenset({'-', '--'}),
+    '\u03b9\u0308\u0301': frozenset({'-', '--'}),
+    '\u03b9\u0308\u0342': frozenset({'-', '--'}),
+    '\u03b9\u0342': frozenset({'-', '--'}),
+    '\u03c1\u0313': frozenset({'-', '--'}),
+    '\u03c1\u0314': frozenset({'-', '--'}),
+    '\u03c5\u0308\u0300': frozenset({'-', '--'}),
+    '\u03c5\u0308\u0301': frozenset({'-', '--'}),
+    '\u03c5\u0308\u0342': frozenset({'-', '--'}),
+    '\u03c5\u0313': frozenset({'-', '--'}),
+    '\u03c5\u0342': frozenset({'-', '--'}),
+    '\u03c9\u0300\u03b9': frozenset({'-', '--'}),
+    '\u03c9\u0301\u03b9': frozenset({'-', '--'}),
+    '\u03c9\u0342': frozenset({'-', '--'}),
+    '\u03c9\u0342\u03b9': frozenset({'-', '--'}),
+    '\u043e\u0308': frozenset({'-', '--'}),
+    '\u043e\u0308\u0301': frozenset({'--', '---'}),
+}
+
+
+def unjoined_choices(path):
+    """Claude Code spellings for each NFC cluster, including unjoined case equivalents."""
+    clusters = []
+    for char in unicodedata.normalize("NFC", str(Path(path).expanduser())):
+        if unicodedata.combining(char) and clusters:
+            clusters[-1] += char
+        else:
+            clusters.append(char)
+    for cluster in clusters:
+        key = unicodedata.normalize("NFD", unicodedata.normalize("NFD", cluster).casefold())
+        if key in UNJOINED_SPELLINGS:
+            yield sorted(UNJOINED_SPELLINGS[key])
+        else:
+            yield [re.sub(r"[^A-Za-z0-9]", "-", cluster)]
+
+
+def unjoined_spellings(path):
+    """Every alternate unjoined spelling, stable and deduplicated, except encode(path)."""
+    spellings = ("",)
+    for choices in unjoined_choices(path):
+        spellings = tuple(dict.fromkeys(prefix + suffix for prefix in spellings for suffix in choices))
+    plain = encode(path)
+    return tuple(spelling for spelling in spellings if spelling != plain)
+
+
 def fence_encodings(path):
     """fence_encode(path), and the same folded spelling not normalized again. NFC turns ǰ's fold (j plus U+030C)
     back into ǰ, while a cwd typed J̌ keeps two characters; without NFC, ΐ and Ϊ́ spell apart. Any two names APFS
@@ -276,6 +343,10 @@ def check_compartments(c):
         fail("fenced")
     for value in c["fenced"]:
         path(value, "fenced")
+        if math.prod(len(choices) for choices in unjoined_choices(value)) > 64:
+            raise CompartmentConfigError(
+                f"compartments: the fenced folder {shown(value)} has too many letters that can be typed more than one way; "
+                "Voice can't fence it reliably. Rename the folder or fence the folder around it.")
     if "follow" in c:
         if not isinstance(c["follow"], list):
             fail("follow")
@@ -587,9 +658,9 @@ def fence_folder_spellings(c):
     cached = getattr(c, "_folder_spellings", None)
     if cached is not None:
         return cached
-    spellings = tuple(dict.fromkeys(s for f in c["fenced"]
+    spellings = tuple(dict.fromkeys(fold(s) for f in c["fenced"]
                                    for path in (f, os.path.abspath(Path(f).expanduser()))
-                                   for s in (fold(encode(path)), *map(fold, fence_encodings(path)))))
+                                   for s in (encode(path), *fence_encodings(path), *unjoined_spellings(path))))
     if isinstance(c, CompartmentMap):
         c._folder_spellings = spellings
     return spellings
@@ -619,8 +690,8 @@ def stored_fence_spellings(c):
     cached = getattr(c, "_stored_spellings", None)
     if cached is None:
         spellings = (*fence_folder_spellings(c),
-                     *(s for root in fenced_forms(c, "/")
-                       for s in (fold(encode(root)), *map(fold, fence_encodings(root)))))
+                     *(fold(s) for root in fenced_forms(c, "/")
+                       for s in (encode(root), *fence_encodings(root), *unjoined_spellings(root))))
         home = fold(encode(Path.home()))
         cached = tuple(dict.fromkeys((*spellings, *(s[len(home):] for s in spellings
                                                    if s.startswith(home + "-")))))
@@ -786,12 +857,13 @@ def fence_name_spellings(c):
     def spellings(f):
         parts, home = fence_parts(f)
         full_plain = fold(encode(f))
-        full_folded = tuple(map(fold, fence_encodings(f)))
-        for spelling in (folded_project_name(encode(f)), *map(folded_project_name, fence_encodings(f))):
+        encodings = (*fence_encodings(f), *unjoined_spellings(f))
+        full_folded = tuple(map(fold, encodings))
+        for spelling in (folded_project_name(encode(f)), *map(folded_project_name, encodings)):
             yield spelling
             if spelling.startswith("."):
                 yield "--" + spelling[1:]
-        for enc in (encode(f), *fence_encodings(f)):
+        for enc in (encode(f), *encodings):
             match = re.search(r"--claude(-worktrees)?$", enc, re.I)
             if match:
                 spelling = folded_project_name(enc[:match.start()])
