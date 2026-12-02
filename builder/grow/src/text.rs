@@ -408,8 +408,24 @@ pub fn waiting_other(change: &str, waiting: Option<&str>) -> String {
         waiting.unwrap_or("no change")
     ))
 }
+/// Text read from the waiting file, safe to print: control and format characters become `?`.
+pub fn waiting_shown(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}') {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
 pub fn waiting_answered_other(answered: &str, waiting: &str) -> String {
-    format!("You answered change {answered}, but the waiting change file is for {waiting}")
+    format!(
+        "You answered change {}, but the waiting change file is for {}",
+        waiting_shown(answered),
+        waiting_shown(waiting)
+    )
 }
 pub fn waiting_closed(closed: crate::waiting::ClosedAs) -> String {
     use crate::waiting::ClosedAs;

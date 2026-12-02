@@ -305,6 +305,7 @@ pub fn answer(
     if !valid_note(note) {
         return Err(invalid(text::WAITING_NOTE));
     }
+    let before = file.clone();
     file.answers.push(Answer {
         answer: choice,
         via,
@@ -312,5 +313,10 @@ pub fn answer(
         note: note.map(str::to_owned),
     });
     write(store, &file)?;
-    settle_locked(store, member_dir, now)
+    let outcome = settle_locked(store, member_dir, now)?;
+    // A refused answer is taken back, so a refusal still changes nothing and the person can answer again.
+    if matches!(outcome, Outcome::Waits { .. }) {
+        write(store, &before)?;
+    }
+    Ok(outcome)
 }

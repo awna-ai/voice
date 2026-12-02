@@ -44,18 +44,14 @@ pub(crate) fn run(command: GrowthCommand) -> Result<ExitCode> {
             let (outcome, file) = waiting::show(&store, &member_dir, &utc_now())?;
             println!("{}", text::waiting_outcome(&outcome, &member_dir));
             if let Some(file) = file.filter(|f| f.closed.is_none()) {
-                // The file is outside input: never print a control character from it.
-                let shown = |s: &str| -> String {
-                    s.chars()
-                        .map(|c| if c.is_control() { '?' } else { c })
-                        .collect()
-                };
+                // The file is outside input: never print a control or format character from it.
+                let shown = text::waiting_shown;
                 println!(
                     "{}",
                     text::refresh_heading(&shown(&file.drafted), &shown(&file.change))
                 );
                 println!("{}", shown(&file.summary));
-                println!("{}", file.proposal.display());
+                println!("{}", shown(&file.proposal.to_string_lossy()));
                 for choice in ["approve", "decline"] {
                     println!(
                         "voice growth answer {} {} {choice}",
