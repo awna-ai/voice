@@ -3445,10 +3445,6 @@ def cmd_chunk(m, args):
             for r in corpus if r["split"] == "heldout" and r["kind"] == "question"]
     out = Path(args.out_dir)
     os.close(private_directory(out))
-    with os.scandir(out) as entries:
-        for entry in entries:
-            if re.fullmatch(r"(train|heldout)-[0-9]+\.jsonl", entry.name) and entry.is_file(follow_symlinks=False):
-                os.unlink(entry.path)
     counts = {}
     for name, records in (("train", train), ("heldout", held)):
         parts = [records[i:i + args.size] for i in range(0, len(records), args.size)]

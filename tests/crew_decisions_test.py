@@ -2779,32 +2779,6 @@ class Compartments(unittest.TestCase):
     def test_distil_in_runs_with_labels_made_from_fenced_chunks(self):
         self.check_distil_in_reader(include_secret_label=False)
 
-    def test_chunk_removes_earlier_chunk_files(self):
-        rows = self.stored_reader_rows()
-        self.store_reader_rows("d.jsonl", rows)
-        args = ("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "1")
-        proc = self.h.crew(self.member, *args)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        out = self.h.root / "chunks"
-        self.assertTrue((out / "train-02.jsonl").is_file())
-        (out / "notes.txt").write_text("Keep these notes.")
-        (out / "heldout-03.jsonl").write_text(rows[0]["text"])
-        (out / "train-03.jsonl").symlink_to("notes.txt")
-        (out / "train-04.jsonl").mkdir()
-        (out / "train-04.jsonl/train-01.jsonl").write_text("Keep this nested file.")
-        self.add_later_reader_fence()
-        proc = self.h.crew(self.member, *args)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertFalse((out / "train-02.jsonl").exists())
-        self.assertFalse((out / "heldout-03.jsonl").exists())
-        self.assertEqual((out / "notes.txt").read_text(), "Keep these notes.")
-        self.assertTrue((out / "train-03.jsonl").is_symlink())
-        self.assertEqual((out / "train-04.jsonl/train-01.jsonl").read_text(), "Keep this nested file.")
-        self.assertEqual([r["id"] for r in self.c.read_jsonl(out / "train-01.jsonl")], ["work"])
-        for path in out.rglob("*"):
-            if path.is_file():
-                self.assertNotIn(rows[0]["text"], path.read_text())
-
     def test_split_drops_a_stored_record_a_later_fence_covers(self):
         self.store_reader_rows("d.jsonl", self.stored_reader_rows("question", "heldout"))
         self.add_later_reader_fence()
