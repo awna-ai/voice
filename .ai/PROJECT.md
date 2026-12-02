@@ -36,7 +36,8 @@ member and no real person's data.
 | `builder/ui/` | The app's screens as a package another app can mount, the Ask screen (`Ask.vue`: one question to one assistant, the permissions ticked this time, where it may go, the answer) among them | `pnpm -C builder/ui test` |
 
 All of it runs with `bash scripts/ci-local.sh` (Python 3.9+ standard library and shellcheck). `--tier touched` runs only what a change touches. The
-Rust checks (fmt, clippy, tests) need stable Rust and are skipped when `cargo` is missing on a Mac;
+Rust checks (fmt, clippy, tests) need Rust 1.99 (rustup reads `rust-toolchain.toml`) and are skipped
+when `cargo` is missing on a Mac;
 off a Mac the gate exits 75 instead, and also when it would run the Rust tests or suites that
 skip checks off a Mac. The
 screens need Node and pnpm; their checks are skipped with a printed line when pnpm is missing. The

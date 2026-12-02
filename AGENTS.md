@@ -6,7 +6,7 @@ Read in this order: `README.md`, `.ai/PROJECT.md`, `.ai/DECISIONS.md`, `.ai/SECU
 This is a public kit for building AI assistants. It ships `crew/_template/`, the guided build in
 `bootstrap/PROMPT.md`, and the shared `scripts/` and `tests/`. It ships no members: a member someone
 builds lives in their own private copy. Run `bash scripts/ci-local.sh` before anything lands on
-`main` (Python 3.9+ and shellcheck; stable Rust,
+`main` (Python 3.9+ and shellcheck; Rust 1.99 (rustup reads `rust-toolchain.toml`),
 Node and pnpm for the rest, each skipped when missing); off a Mac it exits 75 instead, before
 any step, when Rust is missing or it would run the Rust tests or suites that skip checks off a Mac.
 

@@ -14,8 +14,9 @@ Thanks for helping. This kit handles people's private history, so a few rules co
   bash scripts/ci-local.sh
   ```
 
-  It needs Python 3.9 or newer and `shellcheck`. The Rust checks also need stable Rust
-  (https://rustup.rs); without it they are skipped on a Mac. Off a Mac the gate exits 75
+  It needs Python 3.9 or newer and `shellcheck`. The Rust checks also need Rust 1.99, which
+  rustup (https://rustup.rs) installs from `rust-toolchain.toml`; without Rust they are skipped on a
+  Mac. Off a Mac the gate exits 75
   before running anything when it would run the Rust tests or suites that skip checks off a Mac
   or Rust is missing, because the agent tests need the Mac's sandbox.
 - **Keep the miners private by default.** Anything a miner writes goes to a state or work folder

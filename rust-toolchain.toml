@@ -1,0 +1,7 @@
+# Pinned: the kit's crates need Rust 1.99.0, and rustfmt's and clippy's rules change only when this
+# file does. rustup installs this toolchain, with these components and targets, on first use.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+profile = "minimal"
