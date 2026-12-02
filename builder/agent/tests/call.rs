@@ -355,6 +355,42 @@ fn output_past_the_cap_is_unreadable() {
 }
 
 #[test]
+fn stderr_never_reaches_the_reply() {
+    let home = Scratch::new("call-stderr");
+    let stub = Stub::new("echo 'invented noise' >&2\ncat \"$here/reply\"");
+    fs::write(
+        stub.program().with_file_name("reply"),
+        common::ok_reply(&json!({"labels": []})),
+    )
+    .unwrap();
+    let session = common::session(&home.0);
+    let schema = schema();
+    Guard::new(vec![&stub.claude()], Ceilings::defaults())
+        .call(&session, &call("x", &schema))
+        .unwrap();
+    let lines = ledger_lines(&home.0);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["outcome"], "ok");
+}
+
+#[test]
+fn a_whole_reply_past_the_cap_is_unreadable() {
+    let home = Scratch::new("call-whole-big");
+    let stub = Stub::new(
+        "printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\",\"structured_output\":{\"a\":\"'\nhead -c 17000000 /dev/zero | tr '\\0' a\nprintf '\"}}\\n'",
+    );
+    let session = common::session(&home.0);
+    let schema = schema();
+    let error = Guard::new(vec![&stub.claude()], Ceilings::defaults())
+        .call(&session, &call("x", &schema))
+        .unwrap_err();
+    assert_eq!(error.to_string(), text::FAILED);
+    let lines = ledger_lines(&home.0);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["outcome"], "unreadable");
+}
+
+#[test]
 fn a_call_past_its_time_is_cut_off_with_everything_it_started() {
     let home = Scratch::new("call-hang");
     let stub = Stub::new("sleep 30 &\necho $! > \"$here/pid\"\nwait");
