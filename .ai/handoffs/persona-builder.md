@@ -2,6 +2,47 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6b: Voice runs each assistant's weekly learning on its own schedule, on the one computer her settings name (2026-12-02, lane: V1)
+
+- **Status: built and verified; not landed.** The full `ci-local.sh` (over an hour at today's load) did not fit the
+  run that built it, so the card is In Review with branch `lane-v1/RU2.6b` pushed to `origin`; the next V run lands
+  it. Second of RU2.6's slices, by V-Q37 (answer A). Gate: the security review sub-task (one medium, the clock-change
+  double run, answered by fix-up 1; lows answered or noted below) and the Verifier (Fable FAIL on the same double run;
+  Opus repeat after fix-up 1 FAIL on a trip west across Monday 09:30; Opus repeat after fix-up 2
+  PASS-WITH-SHOULD-FIX, answered by fix-up 3; fix-up 3 added 77 lines, so a fourth pass on Opus: PASS).
+- **The change:** `member.json` may hold `"weekly_learning": {"computer": "<name>"}` (`private.json` may not, so a
+  computer can't name itself). While Voice runs, `voice_api::weekly::start_on_launch` checks every five minutes; for
+  each enabled assistant, once a week (Monday 09:30 local, or the first check after it that week), on the computer
+  whose name (`voice_save::computer::name`) equals the named one exactly: a change already waiting → `waiting`;
+  fewer than 20 cases whose latest status is `new` → `too_few`; otherwise `review::draft_refresh_in` drafts, and the
+  draft lands in RU2.6a's waiting file. Another computer, or one whose name can't be read, writes one
+  `other_computer` line a week and never drafts. Each decision is one line in `growth/schedule.jsonl` (0600, through
+  the store's private line helpers, with `at` and the `week` it belongs to). A line counts for the current week when
+  its week is up to 3.5 days before the current slot or up to two weeks after it, so daylight saving, a time zone
+  move or a clock set back can't bring a second run, and the next week is never blocked. Failures retry after an hour,
+  three a week. A damaged log fails closed. A log that can't be saved after a draft holds that assistant's drafter for
+  the rest of the week in this process. `voice growth pause|resume` keeps an empty 0600 file at
+  `~/.claude/voice/weekly-learning-paused` (opened through `O_NOFOLLOW` descriptors; anything at that path reads as
+  paused); pause is checked before each assistant. A directory `flock` on `~/.claude/voice` stops two Voice
+  processes drafting at once; the background loop survives a panic. `docs/spec/growth-loop.md` § *Weekly learning on
+  one computer* documents it.
+- **Commits:** brief `b70ee5f`; code and tests `87b0c52` (Codex; 36 of 37 new tests red first by its report);
+  fix-up 1 `0d89e0c` (Codex: the `week` stamp and window, pause per assistant, the unsaved-log hold, `catch_unwind`,
+  `local_wall` and two-assistant tests); fix-up 2 `8ee0f3e` (Codex: the asymmetric window, the hold for the rest of
+  the week, impossible dates refused); fix-up 3 `4016f55` (Codex: the two-week upper bound for a clock set back; a Sunday failed save holds only that week). Fourth Verifier pass (Opus, delta) on `4016f55`: PASS, two doc nits left for the land: say "setting the clock back by up to a week", and `same_week`'s comment should say 141 hours, not 142.
+- **Verified (measured):** `cargo test --locked -p voice-core -p voice-grow -p voice-api -p voice-cli`, 2 jobs and
+  2 threads, outside the sandbox: 1,558 / 0 at `87b0c52`, 1,568 / 0 at `0d89e0c`, 1,572 / 0 at `8ee0f3e`,
+  1,573 / 0 at `4016f55`; `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` clean at `8ee0f3e`.
+  Codex's own sandboxed runs showed 234 failures, all socket and private-connection denials of its sandbox; the same
+  tests pass outside it. Mutation checks: not run by the runner this session (time); Codex reports each new test red before its code and one hold mutation caught at fix-up 3, and the Verifier passes reasoned which tests go red when each fix is reverted. Owed at the land: three mutations (wrong-computer refusal, the three-failure cap, the fail-closed pause).
+- **Not verified:** the full `ci-local.sh` (owed at the land); the app's background check on a real Mac over a real
+  Monday (RU2.6d's walk on Mimi); `local_wall` beyond its weekday-advance test; no test that a drafter error after a
+  saved draft never repeats the model call beyond the `waiting` check (reasoned by both Verifier passes).
+- **Left as noted, not fixed (lows):** two Macs with the same computer name would both draft (the name is the only
+  identity; a later slice could use the Radio's computer id); any `flock` error, not only "held", skips the check
+  (fails closed); a `$HOME` or `~/.claude` that is itself a link stops weekly learning and pause (fails closed, one
+  stderr sentence every five minutes).
+
 ## RU2.6a: a drafted change waits in a private file that Voice and one outside answerer can settle (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached). First of RU2.6's slices, by V-Q37
