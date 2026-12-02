@@ -24,6 +24,98 @@ fn assistant(home: &Path, member: bool) -> PathBuf {
     }
     state
 }
+fn add_compartment_map(home: &Path, file: &str, value: Value) {
+    let path = home.join(".claude/crew/wren").join(file);
+    let mut config: Value = if path.exists() {
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap()
+    } else {
+        json!({})
+    };
+    config["compartments"] = value;
+    fs::write(path, config.to_string()).unwrap();
+}
+fn snapshot(home: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn collect(root: &Path, folder: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(root, &path, files);
+            } else {
+                files.push((
+                    path.strip_prefix(root).unwrap().into(),
+                    fs::read(path).unwrap(),
+                ));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(home, home, &mut files);
+    files.sort();
+    files
+}
+#[test]
+fn send_refuses_a_compartment_map_before_reading_locking_or_radio() {
+    let h = Scratch::new();
+    let state = assistant(&h.0, true);
+    let history = state.join("decisions-claude-code.jsonl");
+    fs::write(&history, lines(&[record("one", "Prefer a small change.")])).unwrap();
+    fs::set_permissions(&history, fs::Permissions::from_mode(0o600)).unwrap();
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    // Both a present and an absent history must be refused before it is read.
+    for present in [true, false] {
+        if !present {
+            fs::remove_file(&history).unwrap();
+        }
+        let before = snapshot(&h.0);
+        let fake = FakeRadio::answering(&[]);
+        assert_eq!(
+            send_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+            "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer."
+        );
+        assert!(fake.requests().is_empty());
+        assert!(!state.join("pending-send.jsonl").exists());
+        assert!(!state.join("last-sent.json").exists());
+        assert_eq!(snapshot(&h.0), before);
+    }
+}
+#[test]
+fn send_refuses_a_compartment_map_whatever_its_value_and_wherever_it_is() {
+    for (file, value) in [
+        ("private.json", json!(null)),
+        ("private.json", json!({})),
+        ("private.json", json!(1)),
+        ("member.json", json!("compartments.json")),
+    ] {
+        let h = Scratch::new();
+        assistant(&h.0, true);
+        add_compartment_map(&h.0, file, value);
+        let fake = FakeRadio::answering(&[]);
+        assert_eq!(
+            send_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+            "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer."
+        );
+        assert!(fake.requests().is_empty());
+    }
+}
+#[test]
+fn send_refusal_for_a_map_comes_before_the_builder_check() {
+    let h = Scratch::new();
+    assistant(&h.0, false);
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    let fake = FakeRadio::answering(&[]);
+    assert_eq!(
+        send_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+        "This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing left this computer."
+    );
+    assert!(fake.requests().is_empty());
+}
+#[test]
+fn other_send_steps_still_work_with_a_compartment_map() {
+    let h = Scratch::new();
+    assistant(&h.0, true);
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    assert!(history_status(&h.0, "wren").is_ok());
+}
 fn message_id(label: &str) -> String {
     let hex: String = label.bytes().take(6).map(|b| format!("{b:02x}")).collect();
     format!("message:{hex:0<12}")
