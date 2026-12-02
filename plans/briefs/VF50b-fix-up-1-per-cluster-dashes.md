@@ -4,6 +4,15 @@ Brief for Codex. Lane V, runner V1, 2026-12-02. Card `bm3EesJG`. Spec: lane-v.md
 which already holds a first design (brief `11cb864`, tests `89b66aa`, code `4b7bace`). That design failed its
 Verifier, and this fix-up replaces it. Verifier: yes (a privacy check).
 
+## Status after the first dispatch (V1, 2026-12-02)
+
+The tests below are written and committed red on the branch, with three corrections by V1 (already made in the
+text below): the facts are over non-ASCII code points, `garden-clubs` is fenced today, and the blow-up check times
+a near miss. **Your job now is the code only:** decisions 1 to 7 in `scripts/crew_decisions.py`. Do not edit
+`tests/crew_decisions_test.py`: those tests are the specification. If you believe one is wrong, stop and report
+which and why. **Do not commit** (the sandbox cannot write this worktree's git metadata); leave the code change
+uncommitted and V1 commits it.
+
 ## Why the first design failed
 
 The first design added a fixed table, `UNJOINED_SPELLINGS`, of letters typed with zero or one accent, and refused a
@@ -27,8 +36,9 @@ fence whose spellings multiplied past 64. The Verifier and the security review f
   NFD(casefold(NFD(s)))`. Every fence and cwd pair in the tests below was checked that way.
 - Measured 2026-12-02 on Python 3.12, over every code point `c` with `NFC(c) == c` that is not an ASCII letter or
   digit: the UTF-16 length of `c` is never more than the UTF-16 length of `key(c)`; when `key(c)` is one non-ASCII
-  code point, the two lengths are equal; and the only ASCII keys are `s`, `ss`, `st`, `ff`, `fi`, `fl`, `ffi`,
-  `ffl`. The test below rescans these.
+  code point, the two lengths are equal; and for a non-ASCII `c`, the only keys that are all ASCII are `s`, `ss`,
+  `st`, `ff`, `fi`, `fl`, `ffi`, `ffl` (an ASCII punctuation character's key is itself, so it is no producer). The
+  test below rescans these.
 
 So a typed form X of a fence is a sequence of NFC characters. Each covers a run of the fence's key: an ASCII letter
 or digit covers itself and is spelled as itself; any other character covers its own key and is spelled with as many
@@ -145,12 +155,13 @@ Add a test helper `claude_code_spelling(path)`: `NFC(str(Path(path).expanduser()
   `a---x-lab` are fenced through `folder_compartment`; `a----x-lab` and `ab-x-lab` are not. For `~/projects/work/aśx`: `as-x` (an accepted over-match,
   the same as a typed `as.x`) and `a--x` are fenced; `a---x` and `asx` are not. `~/clients` still does not fence
   `~/client-portal` or `~/client/acme`, and still fences `~/clientſ`. ASCII fences (`~/garden-club`,
-  `~/projects/work/notes`) fence nothing new: assert `folder_compartment` of `~/garden.club` (spelled
-  `garden-club`, fenced today) and of `~/garden-clubs` (not fenced) are unchanged.
-- **No cap, no blow-up.** A fence of seven `ş` (`~/projects/work/` plus U+015F seven times, then `-notes`) loads,
-  fences its own spelling, and the check of
-  one folder name takes under 50 ms after the producers are built. A fence of `śa` eighteen times loads and checks
-  in under 50 ms too.
+  `~/projects/work/notes`) fence nothing new: assert `folder_compartment` of `~/garden.club` and `~/garden-clubs`
+  are fenced by `~/garden-club` (both are today: `dashed_in` finds a spelling inside a longer name) and by
+  `~/projects/work/notes` are not.
+- **No cap, no blow-up.** A fence of seven `ş` (`~/projects/work/` plus U+015F seven times, then `-notes`) loads and
+  fences its own spelling, and a near miss (`-------notez`) is not fenced, checked in under 0.25 s after the
+  producers are built (the near miss makes the key matcher run to the end; the limit is loose for a loaded machine).
+  The same for a fence of `śa` eighteen times and the near miss `-a` seventeen times then `-b`.
 - **Unchanged checks.** Keep `test_unjoined_spellings_leave_path_checks_unchanged`, renamed
   `test_key_matcher_leaves_path_checks_unchanged`, patching `key_in` instead of `unjoined_spellings`. Keep
   `test_fence_spellings_keep_every_pair_the_nfc_spelling_matched` and
