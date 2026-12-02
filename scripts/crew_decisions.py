@@ -3444,8 +3444,28 @@ def cmd_chunk(m, args):
              for r in corpus if r["split"] == "train"]
     held = [{"kind": "question", **{k: r[k] for k in QUESTION_FIELDS}}
             for r in corpus if r["split"] == "heldout" and r["kind"] == "question"]
-    out = Path(args.out_dir)
-    fd = private_directory(out)
+    out = Path(args.out_dir).expanduser()
+    refused = (f"{args.out_dir} is a link or not a folder: Voice writes your history only into a real folder. "
+               "Move it away and try again")
+    if out.is_symlink():
+        raise Failed(refused)
+    if out.name:
+        parent_fd = private_directory(out.parent)
+        try:
+            try:
+                os.mkdir(out.name, 0o700, dir_fd=parent_fd)
+            except FileExistsError:
+                pass
+            try:
+                fd = os.open(out.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise Failed(refused) from exc
+                raise
+        finally:
+            os.close(parent_fd)
+    else:
+        fd = private_directory(out)
     try:
         with os.scandir(fd) as entries:
             names = [entry.name for entry in entries
