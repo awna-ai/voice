@@ -30,6 +30,7 @@ mod growth;
 mod panel;
 mod radio;
 mod record;
+mod services;
 mod skills;
 mod stdin_json;
 
@@ -436,6 +437,19 @@ enum Command {
     Growth {
         #[command(subcommand)]
         command: growth::GrowthCommand,
+    },
+    /// The background services Voice runs on this computer, for other apps to list
+    #[command(args_conflicts_with_subcommands = true)]
+    Services {
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        command: Option<services::ServicesCommand>,
+    },
+    /// Start or stop Voice in the background
+    Service {
+        #[command(subcommand)]
+        command: services::ServiceCommand,
     },
     /// Draft a change from your answers, then approve or reject it.
     Refresh {
@@ -3262,6 +3276,8 @@ fn run(cli: Cli) -> Result<std::process::ExitCode> {
             } => interview_answer(member_dir, corpus, answers, questions, replace),
         },
         Some(Command::Growth { command }) => return growth::run(command),
+        Some(Command::Services { json, command }) => return services::run(json, command),
+        Some(Command::Service { command }) => return services::service(command),
         Some(Command::Refresh { command }) => match command {
             RefreshCommand::Propose {
                 member_dir,

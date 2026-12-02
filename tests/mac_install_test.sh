@@ -93,9 +93,9 @@ xattr -p com.apple.quarantine "$source_app" >/dev/null || fail 'source quarantin
 xattr -p com.apple.quarantine "$source_app/Contents/MacOS/voice-app" >/dev/null || fail 'source executable quarantine was removed'
 check "$scratch/out" "Voice is installed in your Applications folder: $installed" 'installed path not printed'
 [ -z "$(find "$home/Applications" -name '.voice-install.*' -print)" ] || fail 'staging folder remains'
-# The installed copy's own voice installs Radio, once.
+# The installed copy's own voice installs Radio, then its services file, once each.
 ran=$(cat "$home/voice-ran" 2>/dev/null || true)
-[ "$ran" = "$(printf '%s\nradio\ninstall\n--' "$installed/Contents/MacOS/voice")" ] || fail "Radio was not installed once through the installed voice: ${ran:-it never ran}"
+[ "$ran" = "$(printf '%s\nradio\ninstall\n--\n%s\nservices\ninstall\n--' "$installed/Contents/MacOS/voice" "$installed/Contents/MacOS/voice")" ] || fail "Radio and services were not installed in order through the installed voice: ${ran:-it never ran}"
 check "$scratch/out" 'Setting up Radio, which links your computers. This can take a minute.' 'Radio line not printed first'
 check "$scratch/out" 'the stand-in Radio is installed' "voice's Radio sentence not printed"
 echo 'mac_install_test: installs passed'
@@ -106,9 +106,10 @@ FAKE_VOICE_EXIT=1 run --no-open
 [ "$status" = 0 ] || { cat "$scratch/err" >&2; fail 'a failing Radio failed the install'; }
 [ -d "$installed" ] || fail 'a failing Radio left Voice uninstalled'
 ran=$(cat "$home/voice-ran" 2>/dev/null || true)
-[ "$ran" = "$(printf '%s\nradio\ninstall\n--' "$installed/Contents/MacOS/voice")" ] || fail "Radio was not tried once: ${ran:-it never ran}"
+[ "$ran" = "$(printf '%s\nradio\ninstall\n--\n%s\nservices\ninstall\n--' "$installed/Contents/MacOS/voice" "$installed/Contents/MacOS/voice")" ] || fail "Radio and services were not tried in order: ${ran:-it never ran}"
 check "$scratch/err" 'voice: the stand-in Radio failed' "voice's failure sentence not printed"
 check "$scratch/err" 'Voice is installed and works without Radio. It will try to install Radio again each time you open it.' 'works-without-Radio line missing'
+check "$scratch/err" "Voice is installed. To let other apps list its background services, run: $installed/Contents/MacOS/voice services install" 'services line missing'
 echo 'mac_install_test: a failing Radio passed'
 
 # Replaces an old app, including files that the new app no longer contains.

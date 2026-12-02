@@ -97,6 +97,10 @@ echo 'Setting up Radio, which links your computers. This can take a minute.'
 if ! "$installed/Contents/MacOS/voice" radio install; then
   echo 'Voice is installed and works without Radio. It will try to install Radio again each time you open it.' >&2
 fi
+# Lets other apps list Voice's background services. Voice works without it: its failure never fails this install.
+if ! "$installed/Contents/MacOS/voice" services install; then
+  echo "Voice is installed. To let other apps list its background services, run: $installed/Contents/MacOS/voice services install" >&2
+fi
 if ! "$no_open"; then
   open "$installed"
 fi

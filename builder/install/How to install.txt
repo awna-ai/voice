@@ -20,7 +20,9 @@ sign in to your Mac, and Voice checks on it each time you open it. Voice works w
 
 To remove the app:
 1. To delete what the app made, use Forget in the app. Skip this to keep your assistant.
-2. Quit Voice, then turn Radio off for it: in Terminal, type
+2. Quit Voice, then turn Radio off for it and remove its services file: in Terminal, type
    ~/Applications/Voice.app/Contents/MacOS/radio uninstall --app voice
-   then press Return.
+   then press Return, then type
+   ~/Applications/Voice.app/Contents/MacOS/voice services uninstall
+   and press Return.
 3. Drag the app from that Applications folder to the Trash.
