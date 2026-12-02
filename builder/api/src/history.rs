@@ -21,9 +21,13 @@ pub(crate) const FIND: &str = "Voice couldn't find that assistant. Close it and 
 pub(crate) const ELSEWHERE: &str =
     "This assistant keeps its history outside your Claude folder. Use the voice command for it.";
 pub(crate) const COMPARTMENTS: &str = "This assistant keeps its history in compartments, which Voice can't read yet. Read it with crew_decisions.py from your copy of Voice instead.";
+/// VF54's rule: a `compartments` key in the merged config, whatever its value.
+pub(crate) fn has_compartment_map(member: &Member) -> bool {
+    member.extra.contains_key("compartments")
+}
 /// The app can't keep a compartment map's fences yet, so its history readers stop for a member with one.
 pub(crate) fn no_compartment_map(member: &Member) -> Result<()> {
-    if member.extra.contains_key("compartments") {
+    if has_compartment_map(member) {
         return Err(failure(COMPARTMENTS));
     }
     Ok(())

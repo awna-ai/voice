@@ -1039,7 +1039,7 @@ fn refuse_compartment_map(
         return Err(Error::Invalid(format!(
             "{name} keeps history by compartment, and voice {command} can't do that yet, so it stopped before \
              reading your history. From your copy of Voice, run python3 scripts/crew_decisions.py --member {path} \
-             {command} instead; add --help to see its options.",
+             {command} instead; add --help to see its options. After you add a fenced folder, run that script's merge again before voice build, because history merged earlier still holds records from that folder.",
             name = member.name,
             path = member_dir.join("member.json").display(),
         )));
