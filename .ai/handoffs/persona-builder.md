@@ -2,6 +2,50 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF58b: a compartment map's presence travels with the save, so every member computer refuses to send (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** a map set only in the build computer's `private.json` never reached the other computers (the save's
+  `list` skips `private.json`), so they had no `compartments` key and kept sending their history. The owner's
+  ruling (V-Q36, A): the map's presence travels with the save; the fence paths and the map file stay private.
+- **The change:** the marker is `"compartments": true` in `member.json`. On the build computer `private.json`'s path
+  replaces it in the merged config (both readers lay `private.json` over `member.json`); anywhere else Rust's existing
+  `contains_key` rule refuses send, take, the history readers and the CLI steps, so no Rust reader changed. Python's
+  `read_compartments` and `load_member` refuse `true` with one sentence (exit 2). The save
+  (`builder/save/src/compartments.rs`, first in `folder_files`, so the privacy check, the commit and `validate_opened`
+  all run it) refuses a map set only in `private.json`, a map written inside `member.json`, a map file inside the
+  folder named by either file (resolved by its parts as Python does: `~`, `~//`, `./~/`, `..`, links), and a `~` path
+  it can't place (`~name/…`, no `HOME`). Each refusal is one sentence the app shows (`is_said`). The template README
+  says members must take the new version before it takes effect.
+- **Deliveries already waiting** (VF58's Verifier asked): no change. They stay waiting and are never folded in (VF58),
+  as V-Q36's answer accepted; the README says so. Nothing here deletes anything.
+- **Commits (Codex; committed by Claude):** brief `27f95fb`, tests `acdedbf` (red), code `258d3e0`; fix-up 1 brief
+  `48f88e4`, code and tests `147191e`; fix-up 2 brief `7a0581f`, code and tests `0671340`. The README bullet's first
+  wrap was by hand (prose only).
+- **Verified (measured):** at `258d3e0`, by me: `voice-save` and `voice-api` all green with sockets (Codex's sandbox
+  can't bind them), Python `crew_decisions_test.py` 315 ran OK. Reds, seen by Codex before each implementation: Rust
+  didn't compile on the missing sentences; Python failed 3 assertions on today's messages; fix-up 1's home tests and
+  fix-up 2's `~//` and `./~wren` cases returned `Ok`. Test blobs frozen across dispatch B (hash check). Fix-ups:
+  Codex's `compartments` tests 11 passed, fmt and clippy 0; the land's full gate is the rest.
+- **Security review (sub-agent, Opus):** no high. Medium 1 (member.json's own in-folder path passed when
+  `private.json` overrode it): fixed in fix-up 1. Medium 2 (a map file inside the folder that no config names: a
+  stale copy, another assistant's map, a hard link): a scope limit, not fixed; the save can't tell such a file is a
+  map. Lows: `~name/` and no-`HOME` (fixed: refused); `~/` uses the process's `HOME`, not the flow's home (the same
+  in the app); a plain outside path in `member.json` travels as written.
+- **Verifier (Fable) on `258d3e0`: PASS-WITH-SHOULD-FIX.** Every save path goes through the check; a take writes
+  the saved `member.json` byte for byte, and `private.json` can't remove a key, so a member computer refuses.
+  Should-fixes closed by fix-up 1: `~name/`, the in-folder sentence now says to put the marker in `member.json`,
+  Python's sentence is true on the build computer too, tests for `~/` and `..`. Accepted as notes: a copy saved
+  before VF58b with an inline map now fails to open on a member computer with the save's wording (a safe refusal);
+  a `Private.json` spelled with a capital is not skipped by `list` on a case-insensitive disk (existing, outside this
+  slice). **Repeat Verifier (Opus) on `147191e`: PASS-WITH-SHOULD-FIX**: `~//…` and `./~/…` resolved differently
+  from Python; closed by fix-up 2 (35 added lines in files she read). Notes: no test drives the `HOME` wiring through
+  `folder_files`; a `private.json` Python can parse but serde can't (`NaN`) counts as no key in Rust.
+- **Not verified:** a live save and take between two computers (no fleet walk); Linux.
+- **Skills Review:** ✅ runner contract · ✅ tdd-skill (two dispatches, frozen tests, reds seen) ·
+  ✅ security-and-hardening (security review, Fable Verifier, Opus repeat) · ✅ plain-language (four sentences) ·
+  ✅ source-driven-development (pathlib's `expanduser` checked by the Verifier with python3).
+
 ## VF58: the build computer's take step refuses deliveries while it has a compartment map (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
