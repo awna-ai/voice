@@ -3344,8 +3344,9 @@ class Compartments(unittest.TestCase):
 
     def test_marker_true_refuses_plainly(self):
         member = self.h.member({**ADA, "compartments": True})
-        expected = ("compartments: this assistant's compartment map is on the computer that builds it, "
-                    "not this one, so nothing here reads its history. Run this command on that computer.")
+        expected = ("compartments: member.json says this assistant has a compartment map, but this computer's "
+                    "private.json doesn't point at it, so nothing here reads its history. Run this command on the "
+                    "computer that has the map, or point private.json's \"compartments\" at it.")
         with self.subTest(path="read_member"):
             with self.assertRaises(self.c.CompartmentConfigError) as caught:
                 self.c.read_member(member)
@@ -3355,6 +3356,16 @@ class Compartments(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, proc.stderr)
             self.assertTrue(proc.stderr.rstrip().endswith(expected), proc.stderr)
 
+    def test_marker_with_private_filters_only_refuses_plainly(self):
+        member = self.h.member({**ADA, "compartments": True})
+        self.h.write("private.json", {"filters": {"personal": "invented-topic"}})
+        expected = ("compartments: member.json says this assistant has a compartment map, but this computer's "
+                    "private.json doesn't point at it, so nothing here reads its history. Run this command on the "
+                    "computer that has the map, or point private.json's \"compartments\" at it.")
+        with self.assertRaises(self.c.CompartmentConfigError) as caught:
+            self.c.read_member(member)
+        self.assertEqual(str(caught.exception), expected)
+
     def test_private_map_replaces_the_marker(self):
         member = self.h.member({**ADA, "compartments": True})
         self.h.write("private.json", {"compartments": str(self.h.root / "compartments.json")})
@@ -3363,8 +3374,9 @@ class Compartments(unittest.TestCase):
         self.assertEqual(self.c.load_member(config).compartments, self.config)
 
     def test_load_member_marker_true_refuses_plainly(self):
-        expected = ("compartments: this assistant's compartment map is on the computer that builds it, "
-                    "not this one, so nothing here reads its history. Run this command on that computer.")
+        expected = ("compartments: member.json says this assistant has a compartment map, but this computer's "
+                    "private.json doesn't point at it, so nothing here reads its history. Run this command on the "
+                    "computer that has the map, or point private.json's \"compartments\" at it.")
         with self.assertRaises(self.c.CompartmentConfigError) as caught:
             self.c.load_member({**ADA, "compartments": True})
         self.assertEqual(str(caught.exception), expected)

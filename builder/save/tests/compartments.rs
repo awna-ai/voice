@@ -103,6 +103,88 @@ fn refuses_a_map_file_inside_the_folder() {
 }
 
 #[test]
+fn checks_member_json_path_even_when_private_json_overrides() {
+    let scratch = Scratch::new("compartments-overridden");
+    let outside = Scratch::new("compartments-outside");
+    fs::create_dir(scratch.0.join("maps")).unwrap();
+    fs::write(scratch.0.join("maps/fences.json"), "{}").unwrap();
+    let map = outside.0.join("fences.json");
+    fs::write(&map, "{}").unwrap();
+    fs::write(
+        scratch.0.join("member.json"),
+        r#"{"compartments":"maps/fences.json"}"#,
+    )
+    .unwrap();
+    fs::write(
+        scratch.0.join("private.json"),
+        json!({"compartments": map}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        saving::folder_files(&scratch.0).unwrap_err().to_string(),
+        text::compartment_map_in_folder("maps/fences.json")
+    );
+}
+
+#[test]
+fn resolves_home_and_dot_dot() {
+    let home = Scratch::new("compartments-home");
+    let folder = home.0.join("crew/wren");
+    fs::create_dir_all(folder.join("maps")).unwrap();
+    fs::write(folder.join("maps/fences.json"), "{}").unwrap();
+    fs::write(folder.join("member.json"), r#"{"compartments":true}"#).unwrap();
+    fs::write(home.0.join("elsewhere.json"), "{}").unwrap();
+    for value in ["~/crew/wren/maps/fences.json", "../wren/maps/fences.json"] {
+        fs::write(
+            folder.join("private.json"),
+            json!({"compartments": value}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            voice_save::compartments::check_with_home(&folder, Some(&home.0))
+                .unwrap_err()
+                .to_string(),
+            text::compartment_map_in_folder("maps/fences.json"),
+            "map path: {value}"
+        );
+    }
+    fs::write(
+        folder.join("private.json"),
+        json!({"compartments": "~/elsewhere.json"}).to_string(),
+    )
+    .unwrap();
+    voice_save::compartments::check_with_home(&folder, Some(&home.0)).unwrap();
+}
+
+#[test]
+fn refuses_a_home_path_it_cannot_place() {
+    let home = Scratch::new("compartments-unclear-home");
+    let folder = home.0.join("crew/wren");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("member.json"), r#"{"compartments":true}"#).unwrap();
+    for value in ["~", "~wren/fences.json", "~/fences.json"] {
+        fs::write(
+            folder.join("private.json"),
+            json!({"compartments": value}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            voice_save::compartments::check_with_home(&folder, None)
+                .unwrap_err()
+                .to_string(),
+            text::COMPARTMENTS_PATH_UNCLEAR,
+            "map path: {value}"
+        );
+    }
+    fs::write(
+        folder.join("private.json"),
+        json!({"compartments": "~"}).to_string(),
+    )
+    .unwrap();
+    voice_save::compartments::check_with_home(&folder, Some(&home.0)).unwrap();
+}
+
+#[test]
 fn refuses_a_map_written_inside_member_json() {
     let scratch = Scratch::new("compartments-inline");
     fs::write(
@@ -156,6 +238,7 @@ fn passes_what_holds_no_map() {
 
 #[test]
 fn the_sentences_are_said() {
+    assert!(text::is_said(text::COMPARTMENTS_PATH_UNCLEAR));
     assert!(text::is_said(text::COMPARTMENTS_ONLY_HERE));
     assert!(text::is_said(text::COMPARTMENTS_IN_MEMBER));
     assert!(text::is_said(&text::compartment_map_in_folder(

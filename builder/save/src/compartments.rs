@@ -10,6 +10,11 @@ fn compartment_value(path: &Path) -> Option<Value> {
 }
 
 pub fn check(folder: &Path) -> Result<()> {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    check_with_home(folder, home.as_deref().map(Path::new))
+}
+
+pub fn check_with_home(folder: &Path, home: Option<&Path>) -> Result<()> {
     let member = compartment_value(&folder.join("member.json"));
     let private = compartment_value(&folder.join("private.json"));
     if private.is_some() && member.is_none() {
@@ -18,19 +23,29 @@ pub fn check(folder: &Path) -> Result<()> {
     if member.as_ref().is_some_and(Value::is_object) {
         return Err(Error::Invalid(text::COMPARTMENTS_IN_MEMBER.into()));
     }
-    let merged = private.or(member);
-    let Some(value) = merged
-        .as_ref()
-        .and_then(Value::as_str)
+    for value in [private.as_ref(), member.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
         .filter(|s| !s.is_empty())
-    else {
-        return Ok(());
-    };
-    let path = if let Some(rest) = value.strip_prefix("~/") {
-        let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
-            return Ok(());
-        };
-        Path::new(&home).join(rest)
+    {
+        check_path(folder, value, home)?;
+    }
+    Ok(())
+}
+
+fn check_path(folder: &Path, value: &str, home: Option<&Path>) -> Result<()> {
+    let path = if value == "~" || value.starts_with("~/") {
+        let home = home
+            .filter(|home| !home.as_os_str().is_empty())
+            .ok_or_else(|| Error::Invalid(text::COMPARTMENTS_PATH_UNCLEAR.into()))?;
+        if value == "~" {
+            home.to_path_buf()
+        } else {
+            home.join(&value[2..])
+        }
+    } else if value.starts_with('~') {
+        return Err(Error::Invalid(text::COMPARTMENTS_PATH_UNCLEAR.into()));
     } else {
         folder.join(value)
     };

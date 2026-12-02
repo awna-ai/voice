@@ -75,9 +75,10 @@ pub fn links_in_folder(rel: &str) -> String {
 }
 pub const COMPARTMENTS_ONLY_HERE: &str = "This assistant's compartment map is set only in private.json on this computer, so your other computers would still send their history. Add \"compartments\": true to member.json, then save again.";
 pub const COMPARTMENTS_IN_MEMBER: &str = "member.json holds this assistant's compartment map itself, and saving it would put the names of its fenced folders in the saved copy, so Voice won't save this folder. Move the map into its own file outside the assistant's folder, point private.json at it, and put \"compartments\": true in member.json.";
+pub const COMPARTMENTS_PATH_UNCLEAR: &str = "Voice can't tell where this assistant's compartment map is, so it won't save this folder. Write the map's path in private.json starting with / or ~/, then save again.";
 const COMPARTMENT_MAP_IN_FOLDER: (&str, &str) = (
     "",
-    " is this assistant's compartment map, and saving it would put the names of its fenced folders in the saved copy, so Voice won't save this folder. Move it out of the assistant's folder, point private.json at it, then save again.",
+    " is this assistant's compartment map, and saving it would put the names of its fenced folders in the saved copy, so Voice won't save this folder. Move it out of the assistant's folder, point private.json at it, put \"compartments\": true in member.json, then save again.",
 );
 pub fn compartment_map_in_folder(rel: &str) -> String {
     let (prefix, suffix) = COMPARTMENT_MAP_IN_FOLDER;
@@ -147,6 +148,7 @@ pub fn is_said(message: &str) -> bool {
         GITHUB_UNREACHABLE,
         COMPARTMENTS_ONLY_HERE,
         COMPARTMENTS_IN_MEMBER,
+        COMPARTMENTS_PATH_UNCLEAR,
     ]
     .contains(&message)
         || (message.starts_with("Voice saves ")

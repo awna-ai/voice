@@ -11,8 +11,8 @@ Every command reads a member config: `crew_decisions.py --member crew/<name>/mem
 member and the principal, the state dir, the gate mark word (`(Recommended · <Name>)`), the
 principal's pronouns, and the privacy filters (excluded folders, personal topics, secrets, pasted prompts).
 A fenced folder that is itself a link refuses the whole compartment map (exit 2).
-"compartments": true in member.json says the map is on the computer that builds the assistant; there
-private.json's "compartments" path replaces it, and anywhere else every command refuses (exit 2).
+"compartments": true in member.json says this assistant has a compartment map; on a computer whose
+private.json points at it, that path replaces the marker, and anywhere else every command refuses (exit 2).
 "follow" lists the folders whose links Voice may follow on a fenced folder's path; any other link
 outside the home folder's own path stops the load before Voice reads it.
 The optional `todo_command` (an argv list whose first element is an absolute or ~/ path) gets one
@@ -323,8 +323,9 @@ def check_compartments(c):
     return checked
 
 
-MAP_ELSEWHERE = ("compartments: this assistant's compartment map is on the computer that builds it, "
-                 "not this one, so nothing here reads its history. Run this command on that computer.")
+MAP_ELSEWHERE = ("compartments: member.json says this assistant has a compartment map, but this computer's "
+                 "private.json doesn't point at it, so nothing here reads its history. Run this command on the "
+                 "computer that has the map, or point private.json's \"compartments\" at it.")
 
 
 def read_compartments(value, base):
