@@ -19,7 +19,6 @@
 //! Sources, read 2026-10-26: `https://code.claude.com/docs/en/agent-sdk/python` (`RateLimitEvent`),
 //! and `https://code.claude.com/docs/en/headless` (stream-json).
 use crate::{
-    child::{self, Ran},
     console_key,
     egress::Egress,
     guard::Sealed,
@@ -29,6 +28,7 @@ use crate::{
     text,
 };
 use awna_agents::print::{Flags, Output};
+use awna_run::{Kill, Ran, Stderr, Stdin, Stdout};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -45,6 +45,7 @@ use std::{
 };
 use voice_core::error::{Error, Result};
 use voice_save::secret::Secret;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignIn {
@@ -247,7 +248,7 @@ struct Judged {
 
 fn judge(ran: Ran, timeout: Duration) -> Option<Judged> {
     let (status, stdout) = match ran {
-        Ran::NotStarted => return None,
+        Ran::NotStarted(_) => return None,
         Ran::Stopped => {
             return Some(Judged {
                 outcome: "stopped",
@@ -257,7 +258,7 @@ fn judge(ran: Ran, timeout: Duration) -> Option<Judged> {
                 result: Err(invalid(text::STOPPED)),
             });
         }
-        Ran::CutOff => {
+        Ran::TimedOut | Ran::Unfinished => {
             return Some(Judged {
                 outcome: "cut-off",
                 plan: None,
@@ -268,7 +269,7 @@ fn judge(ran: Ran, timeout: Duration) -> Option<Judged> {
                 ))),
             });
         }
-        Ran::Finished { status, stdout } => (status, stdout),
+        Ran::Finished { status, stdout, .. } => (status, stdout),
     };
     let summary = awna_agents::print::stream::summarize(&stdout);
     let plan = if summary.rate_limit.rejected {
@@ -473,6 +474,43 @@ pub struct Status {
 /// How long Voice waits for the person to finish signing in.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// awna-run's description of a command `sandbox::Launch::command` built. That command clears its
+/// environment, so the variables it sets are the child's whole environment.
+fn launch_of(command: &Command) -> awna_run::Launch {
+    let launch = awna_run::Launch::new(command.get_program())
+        .args(command.get_args())
+        .envs(
+            command
+                .get_envs()
+                .filter_map(|(name, value)| value.map(|value| (name, value))),
+        );
+    match command.get_current_dir() {
+        Some(dir) => launch.cwd(dir),
+        None => launch,
+    }
+}
+
+/// One child under awna-run with Voice's settings: `input` on stdin, then closed; at most `cap` bytes of
+/// stdout kept; stderr dropped, since it can echo what the child was sent; the whole group killed at once on
+/// every way out.
+fn run(
+    launch: &awna_run::Launch,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    cap: u64,
+    stop: Option<&AtomicBool>,
+) -> Ran {
+    awna_run::run(
+        launch,
+        input.map_or(Stdin::Null, |input| Stdin::Bytes(input.to_vec())),
+        Stdout::Capture { cap },
+        Stderr::Null,
+        Kill::after(timeout),
+        stop,
+        None,
+    )
+}
+
 impl Claude {
     /// Keep a pasted Console key and check Claude Code sees a Console sign-in (VF5).
     pub fn save_key(self, home: &Path, key: Secret) -> Result<Claude> {
@@ -540,7 +578,7 @@ impl Claude {
         }
         let args = login_args(sign_in).ok_or_else(|| invalid(text::SUBSCRIPTION_NOT_OFFERED))?;
         let (egress, launch) = self.launch(home, true)?;
-        let mut command = launch.command(&args);
+        let command = launch.command(&args);
         let abort = AtomicBool::new(false);
         let done = AtomicBool::new(false);
         let refused = AtomicBool::new(false);
@@ -573,8 +611,8 @@ impl Claude {
                     thread::sleep(Duration::from_millis(50));
                 }
             });
-            let ran = child::run(
-                &mut command,
+            let ran = run(
+                &launch_of(&command),
                 None,
                 SIGN_IN_TIMEOUT.min(self.timeout),
                 CHECK_CAP,
@@ -588,10 +626,10 @@ impl Claude {
         match ran {
             Ran::Finished { status, .. } if status.success() => Ok(()),
             Ran::Finished { .. } => Err(invalid(text::SIGN_IN_FAILED)),
-            Ran::CutOff => Err(invalid(text::SIGN_IN_TIMED_OUT)),
+            Ran::TimedOut | Ran::Unfinished => Err(invalid(text::SIGN_IN_TIMED_OUT)),
             Ran::Stopped if refused.load(Ordering::SeqCst) => Err(invalid(text::SIGN_IN_FAILED)),
             Ran::Stopped => Err(invalid(text::SIGN_IN_STOPPED)),
-            Ran::NotStarted => Err(invalid(text::DOES_NOT_RUN)),
+            Ran::NotStarted(_) => Err(invalid(text::DOES_NOT_RUN)),
         }
     }
 
@@ -604,8 +642,8 @@ impl Claude {
 
     fn logout(&self, home: &Path) -> Result<()> {
         let (egress, launch) = self.launch(home, false)?;
-        let ran = child::run(
-            &mut launch.command(&["auth", "logout"]),
+        let ran = run(
+            &launch_of(&launch.command(&["auth", "logout"])),
             None,
             CHECK_TIMEOUT.min(self.timeout),
             CHECK_CAP,
@@ -643,20 +681,21 @@ impl Claude {
         &self.program
     }
 
-    fn command(&self, home: &Path, launch: &Launch, args: &[&str]) -> Command {
-        let mut command = launch.command(args);
+    fn command(&self, home: &Path, launch: &Launch, args: &[&str]) -> awna_run::Launch {
+        let mut command = launch_of(&launch.command(args));
         if cfg!(target_os = "macos")
             && let Ok(Some(key)) = console_key::load(home)
         {
-            command.env("ANTHROPIC_API_KEY", key.expose());
+            command =
+                command.secret_env("ANTHROPIC_API_KEY", Zeroizing::new(key.expose().to_owned()));
         }
         command
     }
 
     fn ask(&self, home: &Path, args: &[&str]) -> Result<Option<Vec<u8>>> {
         let (egress, launch) = self.launch(home, false)?;
-        let ran = child::run(
-            &mut self.command(home, &launch, args),
+        let ran = run(
+            &self.command(home, &launch, args),
             None,
             CHECK_TIMEOUT.min(self.timeout),
             CHECK_CAP,
@@ -665,7 +704,7 @@ impl Claude {
         drop(launch);
         egress.stop();
         Ok(match ran {
-            Ran::Finished { status, stdout } if status.success() => Some(stdout),
+            Ran::Finished { status, stdout, .. } if status.success() => Some(stdout),
             _ => None,
         })
     }
@@ -785,10 +824,10 @@ impl Provider for Claude {
             }
         };
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let mut command = self.command(session.home(), &launch, &args);
+        let command = self.command(session.home(), &launch, &args);
         let begun = Instant::now();
-        let ran = child::run(
-            &mut command,
+        let ran = run(
+            &command,
             Some(call.prompt.as_bytes()),
             self.timeout,
             STDOUT_CAP,
@@ -1003,6 +1042,45 @@ mod review_fixup_tests {
 
     #[cfg(all(target_os = "macos", feature = "test-stubs"))]
     #[test]
+    fn the_console_key_reaches_the_child_as_a_secret() {
+        let root = std::env::temp_dir().join(format!(
+            "voice-key-secret-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let scratch = Scratch(root);
+        let home = &scratch.0;
+        let program = home.join("claude");
+        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let profile = ensure_profile(home, Path::new("/usr/bin/false")).unwrap();
+        let key = "sk-ant-api03-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        console_key::save(home, &Secret::new(key.into())).unwrap();
+        let claude = find_in_with_tmutil(
+            home,
+            None,
+            std::slice::from_ref(&program),
+            Path::new("/usr/bin/false"),
+        )
+        .unwrap();
+        let launch = Launch::new(&program, &profile, home, RunFolder::Fresh, 12345, false).unwrap();
+        let debug = format!("{:?}", claude.command(home, &launch, &["-p"]));
+        assert!(debug.contains("(\"ANTHROPIC_API_KEY\", \"<redacted>\")"));
+        assert!(!debug.contains(key));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "test-stubs"))]
+    #[test]
     fn commands_reload_the_key_instead_of_reusing_a_snapshot() {
         let root = std::env::temp_dir().join(format!(
             "voice-key-reload-{}-{}",
@@ -1036,10 +1114,8 @@ mod review_fixup_tests {
         .unwrap();
         let launch = Launch::new(&program, &profile, home, RunFolder::Fresh, 12345, false).unwrap();
         let has_key = || {
-            claude
-                .command(home, &launch, &["-p"])
-                .get_envs()
-                .any(|(name, value)| name == "ANTHROPIC_API_KEY" && value.is_some())
+            format!("{:?}", claude.command(home, &launch, &["-p"]))
+                .contains("\"ANTHROPIC_API_KEY\"")
         };
         assert!(has_key());
         console_key::forget(home).unwrap();
@@ -1055,6 +1131,9 @@ mod review_fixup_tests {
     fn invalid_api_key_reply_is_signed_out() {
         let judged = judge(Ran::Finished {
             status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout_truncated: false,
+            stderr: Vec::new(),
+            skipped_lines: 0,
             stdout: r#"{"type":"result","is_error":true,"api_error_status":401,"result":"Invalid API key · Fix external API key"}"#.as_bytes().to_vec(),
         }, DEFAULT_TIMEOUT).unwrap();
         assert_eq!(judged.outcome, "signed-out");
@@ -1067,6 +1146,9 @@ mod review_fixup_tests {
             let judged = judge(
                 Ran::Finished {
                     status: std::process::ExitStatus::from_raw(1 << 8),
+                    stdout_truncated: false,
+                    stderr: Vec::new(),
+                    skipped_lines: 0,
                     stdout: serde_json::json!({
                         "type": "result", "is_error": true, "result": result
                     })
@@ -1085,6 +1167,9 @@ mod review_fixup_tests {
     fn login_reply_is_signed_out() {
         let judged = judge(Ran::Finished {
             status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout_truncated: false,
+            stderr: Vec::new(),
+            skipped_lines: 0,
             stdout: r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#.as_bytes().to_vec(),
         }, DEFAULT_TIMEOUT).unwrap();
         assert_eq!(judged.outcome, "signed-out");

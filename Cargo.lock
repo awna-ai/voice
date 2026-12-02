@@ -294,6 +294,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "awna-run"
+version = "0.1.0"
+source = "git+https://github.com/awna-ai/kit?tag=awna-run-v0.1.0#13e7944a9ca7dff4bfd8d59e48c131c58668ec45"
+dependencies = [
+ "libc",
+ "zeroize",
+]
+
+[[package]]
 name = "base64"
 version = "0.21.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4568,6 +4577,7 @@ name = "voice-agent"
 version = "0.1.2"
 dependencies = [
  "awna-agents",
+ "awna-run",
  "libc",
  "serde",
  "serde_json",
@@ -4576,6 +4586,7 @@ dependencies = [
  "voice-core",
  "voice-ingest",
  "voice-save",
+ "zeroize",
 ]
 
 [[package]]
