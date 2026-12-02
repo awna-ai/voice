@@ -785,10 +785,48 @@ pub fn list_private(home: &Path, slug: &str) -> Result<Vec<String>> {
         }
         Err(other) => return Err(other),
     };
+    list_regular_files(directory, &path)
+}
+
+/// Remove matching regular UTF-8 files from a private folder, without following links.
+pub fn remove_private_files_matching_at(
+    home: &Path,
+    slug: &str,
+    folder: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Result<usize> {
+    let (directory, path) = match place_directory(home, slug, Some(folder), false) {
+        Ok(found) => found,
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(0);
+        }
+        Err(other) => return Err(other),
+    };
+    let names = list_regular_files(directory.try_clone().map_err(|e| io(&path, e))?, &path)?;
+    let mut removed = 0;
+    for name in names {
+        if !matches(&name) {
+            continue;
+        }
+        let target = CString::new(name.as_str()).expect("directory entry has no NUL");
+        // SAFETY: directory stays live and target is terminated; unlinkat never follows links.
+        if unsafe { libc::unlinkat(directory.as_raw_fd(), target.as_ptr(), 0) } < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::NotFound {
+                continue;
+            }
+            return Err(io(&path.join(name), error));
+        }
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+fn list_regular_files(directory: OwnedFd, path: &Path) -> Result<Vec<String>> {
     // SAFETY: directory owns a live descriptor. On success fdopendir takes ownership.
     let stream = unsafe { libc::fdopendir(directory.as_raw_fd()) };
     if stream.is_null() {
-        return Err(io(&path, std::io::Error::last_os_error()));
+        return Err(io(path, std::io::Error::last_os_error()));
     }
     let descriptor = directory.into_raw_fd();
     let stream = DirectoryStream(stream);
@@ -801,7 +839,7 @@ pub fn list_private(home: &Path, slug: &str) -> Result<Vec<String>> {
         if entry.is_null() {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() != Some(0) {
-                return Err(io(&path, error));
+                return Err(io(path, error));
             }
             break;
         }
@@ -922,6 +960,45 @@ mod tests {
         // SAFETY: file owns a live descriptor; F_GETFL only reads its flags.
         let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
         assert_eq!(flags & libc::O_EXEC, 0);
+    }
+
+    #[test]
+    fn remove_private_files_matching_only_removes_regular_matches() {
+        let home = Home::new();
+        let folder = private_folder(&home.0, "wren", "chunks").unwrap();
+        for name in ["train-01.jsonl", "heldout-03.jsonl", "notes.jsonl"] {
+            fs::write(folder.join(name), b"keep").unwrap();
+        }
+        let target = home.0.join("outside.jsonl");
+        fs::write(&target, b"outside stays unchanged").unwrap();
+        std::os::unix::fs::symlink(&target, folder.join("train-07.jsonl")).unwrap();
+        fs::create_dir(folder.join("train-09.jsonl")).unwrap();
+        fs::write(folder.join("train-09.jsonl/nested.jsonl"), b"nested").unwrap();
+        assert_eq!(
+            remove_private_files_matching_at(&home.0, "wren", "chunks", |name| name
+                != "notes.jsonl")
+            .unwrap(),
+            2
+        );
+        assert!(!folder.join("train-01.jsonl").exists());
+        assert!(!folder.join("heldout-03.jsonl").exists());
+        assert_eq!(fs::read(folder.join("notes.jsonl")).unwrap(), b"keep");
+        assert!(folder.join("train-07.jsonl").is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), b"outside stays unchanged");
+        assert_eq!(
+            fs::read(folder.join("train-09.jsonl/nested.jsonl")).unwrap(),
+            b"nested"
+        );
+    }
+
+    #[test]
+    fn remove_private_files_matching_missing_folder_is_empty() {
+        let home = Home::new();
+        assert_eq!(
+            remove_private_files_matching_at(&home.0, "wren", "missing", |_| true).unwrap(),
+            0
+        );
+        assert!(!home.state().join("missing").exists());
     }
 
     #[test]

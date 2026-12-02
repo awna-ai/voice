@@ -1453,7 +1453,9 @@ fn json_at(home: &std::path::Path, slug: &str, argument: &str) -> Result<Vec<u8>
     private::read_private_at(home, slug, folder, name)
 }
 fn chunk(member_dir: PathBuf, corpus: String, out_dir: String, size: u64) -> Result<()> {
-    use voice_ingest::private::{private_folder, write_private_at};
+    use voice_ingest::private::{
+        private_folder, remove_private_files_matching_at, write_private_at,
+    };
     let (member, home) = member_and_home(&member_dir)?;
     refuse_compartment_map(&member, &member_dir, "chunk")?;
     let _lock = history_lock_existing(&home, &member.slug, || nothing_yet(&member.slug))?;
@@ -1461,6 +1463,12 @@ fn chunk(member_dir: PathBuf, corpus: String, out_dir: String, size: u64) -> Res
     let size = usize::try_from(size).map_err(|_| Error::Invalid("--size is too large".into()))?;
     let chunks = voice_steps::chunk::chunk(&corpus, &records, size)?;
     private_folder(&home, &member.slug, &out_dir)?;
+    remove_private_files_matching_at(
+        &home,
+        &member.slug,
+        &out_dir,
+        voice_steps::chunk::is_chunk_file,
+    )?;
     for (name, text) in chunks.files() {
         write_private_at(&home, &member.slug, Some(&out_dir), &name, text.as_bytes())?;
     }

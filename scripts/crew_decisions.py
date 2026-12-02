@@ -101,6 +101,7 @@ import crew_documents  # noqa: E402
 import crew_mail  # noqa: E402
 
 NOISE = {"try again", "continue", "retry"}
+CHUNK_NAME = re.compile(r"(train|heldout)-[0-9]+\.jsonl", re.ASCII)
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 CONTEXT_CHARS = 300
 MAX_MESSAGE_CHARS = 4000
@@ -3444,13 +3445,22 @@ def cmd_chunk(m, args):
     held = [{"kind": "question", **{k: r[k] for k in QUESTION_FIELDS}}
             for r in corpus if r["split"] == "heldout" and r["kind"] == "question"]
     out = Path(args.out_dir)
-    os.close(private_directory(out))
-    counts = {}
-    for name, records in (("train", train), ("heldout", held)):
-        parts = [records[i:i + args.size] for i in range(0, len(records), args.size)]
-        for n, part in enumerate(parts, 1):
-            write_jsonl(out / f"{name}-{n:02d}.jsonl", part)
-        counts[name] = len(parts)
+    fd = private_directory(out)
+    try:
+        for entry in os.scandir(fd):
+            if CHUNK_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
+                try:
+                    os.unlink(entry.name, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+        counts = {}
+        for name, records in (("train", train), ("heldout", held)):
+            parts = [records[i:i + args.size] for i in range(0, len(records), args.size)]
+            for n, part in enumerate(parts, 1):
+                write_jsonl(out / f"{name}-{n:02d}.jsonl", part)
+            counts[name] = len(parts)
+    finally:
+        os.close(fd)
     print(f"{len(train)} train records in {counts['train']} chunks, "
           f"{len(held)} held-out questions in {counts['heldout']} chunks")
     return 0

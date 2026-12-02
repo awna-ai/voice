@@ -23,6 +23,18 @@ pub struct Chunks {
     pub held_questions: usize,
 }
 
+/// Whether a name is exactly one of the chunk files this step owns.
+pub fn is_chunk_file(name: &str) -> bool {
+    let Some(number) = name
+        .strip_prefix("train-")
+        .or_else(|| name.strip_prefix("heldout-"))
+        .and_then(|rest| rest.strip_suffix(".jsonl"))
+    else {
+        return false;
+    };
+    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+}
+
 pub fn chunk(name: &str, records: &Records, size: usize) -> Result<Chunks> {
     if size == 0 {
         return Err(Error::Invalid("the chunk size must be at least 1".into()));
