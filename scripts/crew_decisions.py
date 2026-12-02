@@ -192,9 +192,12 @@ def utf16_units(char):
     return 2 if ord(char) > 0xffff else 1
 
 
+MAX_CLUSTER_MARKS = 12
+
+
 @functools.cache
 def key_producers():
-    """Return the NFC characters that cover more of a key than one non-ASCII code point.
+    """Return entries keyed by the first starter: clusters, UTF-16 units, and whether the key holds ASCII letters or digits.
     Scan only on first use; ordinary code points are handled directly by the matcher.
     """
     producers = defaultdict(set)
@@ -204,7 +207,7 @@ def key_producers():
         char = chr(cp)
         if char.isascii() and char.isalnum():
             continue
-        if not unicodedata.decomposition(char) and char.casefold() == char:
+        if unicodedata.normalize("NFD", char) == char and char.casefold() == char:
             continue
         if unicodedata.normalize("NFC", char) != char:
             continue
@@ -212,8 +215,8 @@ def key_producers():
         if key == char or (len(key) == 1 and not key.isascii()):
             continue
         clusters = key_clusters(key)
-        ascii = any(ch.isascii() and ch.isalnum() for ch in key)
-        producers[clusters[0][0]].add((clusters, utf16_units(char), ascii))
+        covers_ascii = any(ch.isascii() and ch.isalnum() for ch in key)
+        producers[clusters[0][0]].add((clusters, utf16_units(char), covers_ascii))
     return {starter: tuple(sorted(entries)) for starter, entries in producers.items()}
 
 
@@ -223,7 +226,7 @@ def key_in(key, name, *, anchored=False):
     A final dash covering ASCII letters must end the name or precede another dash.
     """
     clusters = key_clusters(key)
-    if not clusters:
+    if not clusters or any(len(set(marks)) > MAX_CLUSTER_MARKS for _, marks in clusters):
         return True
     producers = key_producers()
 
@@ -255,9 +258,9 @@ def key_in(key, name, *, anchored=False):
             return (half,)
         steps = []
 
-        def cover(target, units, ascii=False):
+        def cover(target, units, covers_ascii=False):
             # Keep the end-boundary rule until the second UTF-16 unit has been consumed.
-            steps.append(((i, done, marks, (target, ascii)), False) if units == 2 else (target, ascii))
+            steps.append(((i, done, marks, (target, covers_ascii)), False) if units == 2 else (target, covers_ascii))
 
         starter = clusters[i][0]
         if not done and not (starter.isascii() and starter.isalnum()):
@@ -265,13 +268,14 @@ def key_in(key, name, *, anchored=False):
         if done:
             for mark in set(marks):
                 cover(state(i, True, subtract(marks, (mark,))), utf16_units(mark))
-        for produced, units, ascii in producers.get("" if done else starter, ()):
+        for produced, units, covers_ascii in producers.get("" if done else starter, ()):
             if done:
+                # Keep the marks-only rule: no NFC character's key starts with a mark and holds a starter today.
                 if len(produced) != 1:
                     continue
                 remaining = subtract(marks, produced[0][1])
                 if remaining is not None:
-                    cover(state(i, True, remaining), units, ascii)
+                    cover(state(i, True, remaining), units, covers_ascii)
                 continue
             last = i + len(produced) - 1
             if last >= len(clusters):
@@ -284,7 +288,7 @@ def key_in(key, name, *, anchored=False):
                     break
                 remaining.extend(leftover)
             else:
-                cover(state(last, True, tuple(sorted(remaining))), units, ascii)
+                cover(state(last, True, tuple(sorted(remaining))), units, covers_ascii)
         dash_steps[current] = tuple(steps)
         return dash_steps[current]
 
@@ -306,9 +310,9 @@ def key_in(key, name, *, anchored=False):
                 steps = ((state(i, True, marks), False),)
             else:
                 continue
-            for target, ascii in steps:
+            for target, covers_ascii in steps:
                 if target[0] == len(clusters):
-                    if ascii:
+                    if covers_ascii:
                         pending = True
                     else:
                         return True
@@ -437,6 +441,10 @@ def check_compartments(c):
         fail("fenced")
     for value in c["fenced"]:
         path(value, "fenced")
+        if any(len(set(marks)) > MAX_CLUSTER_MARKS for _, marks in key_clusters(fence_key(value))):
+            raise CompartmentConfigError(
+                f"compartments: the fenced folder {value} has a letter with more than {MAX_CLUSTER_MARKS} accents; "
+                "Voice can't check it quickly. Rename the folder or fence the folder around it.")
     if "follow" in c:
         if not isinstance(c["follow"], list):
             fail("follow")
@@ -999,7 +1007,7 @@ def fence_name_spellings(c):
 
 
 def fence_name_keys(c):
-    """Return full fence keys and the tails project names keep, once per validated map."""
+    """Return (key, anchored) pairs for full fences and project-name tails, once per validated map."""
     cached = getattr(c, "_name_keys", None)
     if cached is not None:
         return cached
@@ -1009,9 +1017,16 @@ def fence_name_keys(c):
         key = fence_key(os.path.abspath(Path(fence).expanduser()))
         stripped = re.sub(r"/\.claude(?:/worktrees)?$", "", key)
         for full in dict.fromkeys((key, stripped)):
-            yield full
-            tail = full[len(home):] if full.startswith(home) else re.sub(r"^/(users|home)/[^/]+/", "", full)
-            yield re.sub(r"^projects/", "", tail)
+            yield full, False
+            if full.startswith(home):
+                tail = full[len(home):]
+            else:
+                other = re.match(r"^/(users|home)/[^/]+(/.*)$", full)
+                if other:
+                    yield other[2], False
+                tail = re.sub(r"^/(users|home)/[^/]+/", "", full)
+            tail = re.sub(r"^projects/", "", tail)
+            yield tail, bool(tail and not tail.startswith("/") and not (tail[0].isascii() and tail[0].isalnum()))
 
     cached = tuple(dict.fromkeys(k for f in c["fenced"] for k in keys(f)))
     if isinstance(c, CompartmentMap):
@@ -1033,10 +1048,9 @@ def project_fenced(c, project):
     return every or any(dashed_in(s, folded, runs) or dashed_in(s, dotless, runs) or
                         (pinned is not None and s.startswith(".") and dashed_in("/-" + s[1:], pinned, runs))
                         for s in spellings) or any(
-                            not k or (key_in(k, folded) or key_in(k, dotless)
-                                      if k[0].isascii() and k[0].isalnum() else
+                            not k or (key_in(k, folded) or key_in(k, dotless) if not anchored else
                                       folded.startswith(".") and key_in(k, dotless, anchored=True))
-                            for k in fence_name_keys(c))
+                            for k, anchored in fence_name_keys(c))
 
 
 def record_compartment(c, record):
