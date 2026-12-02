@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import replace
 import unittest
@@ -3204,6 +3205,92 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
             with self.subTest(fence=fence, comparison="record"):
                 self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
+
+    def test_fence_matches_a_multi_character_fold(self):
+        for fence, cwd in (("~/projects/work/i\u0307x", "~/projects/work/\u0130x"),
+                           ("~/projects/work/\u0565\u0582-notes", "~/projects/work/\u0587-notes"),
+                           ("~/projects/work/\u1f00\u03b9-notes", "~/projects/work/\u1f80-notes"),
+                           ("~/projects/work/\u02bcn-box", "~/projects/work/\u0149-box"),
+                           ("~/projects/work/boxi\u0307", "~/projects/work/box\u0130")):
+            self.config["fenced"] = ["~/garden-club", fence]
+            c = self.c.check_compartments(self.config)
+            folder = self.c.encode(cwd)
+            with self.subTest(fence=fence, comparison="folder"):
+                self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+            with self.subTest(fence=fence, comparison="project"):
+                self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
+            with self.subTest(fence=fence, comparison="fence_folder"):
+                self.assertEqual(self.c.record_compartment(c, {
+                    "project": "work", "compartment": "work", "fence_folder": self.c.fold(folder)}), "fenced")
+
+    def test_multi_character_fold_runs_need_a_fence_that_holds_the_fold(self):
+        for fences, folder_path, project in ((["~/.config"], "~/projects/app-config", "app-config"),
+                                              (["~/projects/data-notes"], "~/projects/dat-notes", "dat-notes"),
+                                              (["~/projects/wiki-box"], "~/projects/wik-box", "wik-box")):
+            self.config["fenced"] = fences
+            c = self.c.check_compartments(self.config)
+            with self.subTest(fences=fences, comparison="folder"):
+                self.assertNotEqual(self.c.folder_compartment(c, self.c.encode(folder_path)), "fenced")
+            with self.subTest(fences=fences, comparison="project"):
+                self.assertNotEqual(self.c.record_compartment(c, {"project": project}), "fenced")
+
+    def test_dashed_in_multi_character_runs(self):
+        self.assertFalse(self.c.dashed_in("work-i-x", "work--x"))
+        self.assertTrue(hasattr(self.c, "fold_runs"), "fold_runs is missing")
+        runs = self.c.fold_runs(["~/work/i\u0307x"])
+        self.assertTrue(self.c.dashed_in("work-i-x", "work--x", runs))
+        self.assertTrue(self.c.dashed_in("work-boxi-", "work-box-", runs))
+        self.assertFalse(self.c.dashed_in("work-boxi-", "work-box-portal", runs))
+        self.assertIn("i-", runs)
+        self.assertNotIn("--", runs)
+        self.assertIn("--", self.c.fold_runs(["~/a\u0565\u0582"]))
+        self.assertEqual(self.c.fold_runs(["~/plain"]), self.c.FOLDS_TO_ASCII)
+
+    def test_multi_folds_covers_every_code_point(self):
+        folded = {}
+        for cp in range(0x80, 0x110000):
+            x = chr(cp)
+            if unicodedata.normalize("NFC", x) != x or len(x.casefold()) < 2:
+                continue
+            spelling = re.sub(r"[^A-Za-z0-9]", "-", x.casefold())
+            if not re.fullmatch(r"[A-Za-z]+", spelling):
+                folded[self.c.fold(x)] = spelling
+        self.assertTrue(hasattr(self.c, "MULTI_FOLDS"), "MULTI_FOLDS is missing")
+        self.assertEqual(folded, self.c.MULTI_FOLDS)
+
+    def test_similar_drops_a_stored_record_a_multi_character_fold_fence_covers(self):
+        text = "keep every review queue verdict for later scoring"
+        rows = [{"id": ident, "kind": "message", "timestamp": "2026-09-01T00:00:00Z",
+                 "project": project, "compartment": compartment, "text": text, "context": "", "split": "train"}
+                for ident, project, compartment in (
+                    ("secret", self.c.project_name(self.c.encode("~/projects/\u0130x-lab")), "p:\u0130x-lab"),
+                    ("work", "work", "work"))]
+        (self.h.root / "d.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.config["fenced"].append("~/projects/i\u0307x-lab")
+        self.save_config()
+        proc = self.h.crew(self.member, "similar", "--compartment", "all",
+                           "--corpus", "d.jsonl", "--query", text, "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        hits = json.loads(proc.stdout)
+        # similar's message output omits ids; the projects identify these two fixtures.
+        self.assertEqual([r["id"] for hit in hits for r in rows if r["project"] == hit["project"]], ["work"])
+        self.assertEqual(hits, [{"kind": "message", "date": "2026-09-01", "project": "work", "text": text}])
+
+    def test_mine_skips_a_folder_spelled_with_a_multi_character_fold(self):
+        self.config["fenced"] = ["~/projects/i\u0307x-lab"]
+        m = self.save_config()
+        record = said("2026-09-01T00:00:00Z", "never read this")
+        del record["cwd"]
+        self.h.session(claude_name("~/projects/\u0130x-lab"), "s", record)
+        with patch.object(self.c, "read_session", side_effect=AssertionError("read fenced transcript")) as read:
+            args = self.c.parser_for(m, "test").parse_args([
+                "mine", "--projects", str(self.h.projects), "--out", str(self.h.root / "mine.jsonl")])
+            self.assertEqual(self.c.cmd_mine(m, args), 0)
+            read.assert_not_called()
+        proc = self.h.crew(self.member, "mine", "--projects", str(self.h.projects), "--out", "out.jsonl")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("1 fenced folders", proc.stdout)
+        self.assertEqual(self.h.read("out.jsonl"), "")
 
     def garden_filters(self, overrides):
         self.config["compartments"]["garden"] = {
