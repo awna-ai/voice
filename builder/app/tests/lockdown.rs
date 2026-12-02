@@ -264,9 +264,19 @@ fn background_start_keeps_the_window_hidden() {
     for call in [
         "lifecycle::shows_window_at_launch(",
         ".activate_ignoring_other_apps(shows_window)",
-        "set_focus()",
     ] {
         assert!(main.contains(call), "missing {call}");
+    }
+    // An ordinary launch shows and focuses the window from setup; the Dock's Reopen arm alone isn't enough.
+    let setup = main
+        .split_once(".setup(")
+        .expect("main.rs has a setup hook")
+        .1
+        .split_once(".invoke_handler(")
+        .expect("setup comes before the command list")
+        .0;
+    for call in ["if shows_window", "window.show()", "set_focus()"] {
+        assert!(setup.contains(call), "setup is missing {call}: {setup}");
     }
     for path in ["../api/src/services.rs", "src/lifecycle.rs"] {
         assert!(
@@ -274,6 +284,8 @@ fn background_start_keeps_the_window_hidden() {
             "missing argument in {path}"
         );
     }
+    // `voice service start` passes the argument through open.
+    assert!(source("../api/src/services.rs").contains(r#".args(["--args", BACKGROUND_ARG])"#));
 }
 
 #[test]
