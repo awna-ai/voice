@@ -769,3 +769,15 @@ not read), or that is not an absolute or `~/` path, is dropped too. Each cwd's p
 looked at once per run, so a cwd on a network folder that doesn't answer can slow `mine`. Without a map
 nothing is resolved and no new field is written, as in Rust's `mine`; records mined before the member had a
 map keep only the written spelling until they are mined again under the map. `follow` limits the links a fence's own path may use when the map loads; it does not limit a cwd's.
+
+## 2026-12-02: a "-" in a folder name may stand for a multi-character fold the fence holds (VF50)
+
+About 90 characters fold to two or more characters that are not all letters: `İ` folds to `i` plus a combining dot,
+spelled `i-`; `և` and the Greek letters with a breathing or iota subscript fold to two or three letters, spelled
+`--` or `---`. APFS opens a name and its fold as the same folder, and Claude Code spells such a character in a cwd as
+one `-`. So a `-` in a folder name may also stand for such a fold's spelling (`MULTI_FOLDS`), but only for a map
+whose fences, as written, made absolute or resolved through their links, hold that fold once folded (`fold_runs`).
+Turning these on for every map would let `~/.config` fence every project whose name holds `-config`; gated, a map
+with no such fence matches exactly as before. Where a fence does hold one, the over-match VF43 accepted grows with
+it: a fence holding `ἀι` also fences a folder spelled with one `-` for any two characters there, `/.` included.
+`FOLDS_TO_ASCII` stays on for every map.

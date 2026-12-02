@@ -165,10 +165,32 @@ def fence_encode(path):
 FOLDS_TO_ASCII = frozenset({"ff", "ffi", "ffl", "fi", "fl", "k", "s", "ss", "st"})
 
 
+# Each character whose fold is two or more characters that are not all letters, keyed by that fold, with the
+# fold's spelling in a folder name: İ (U+0130) folds to i plus U+0307, spelled "i-"; և (U+0587) folds to two
+# Armenian letters, spelled "--". These are every such code point (a scan; the test rescans it).
+MULTI_FOLDS = {fold(chr(cp)): re.sub(r"[^A-Za-z0-9]", "-", fold(chr(cp)))
+               for first, last in ((0x0130, 0x0130), (0x0149, 0x0149), (0x01F0, 0x01F0), (0x0390, 0x0390),
+                                   (0x03B0, 0x03B0), (0x0587, 0x0587), (0x1E96, 0x1E9A), (0x1F50, 0x1F50),
+                                   (0x1F52, 0x1F52), (0x1F54, 0x1F54), (0x1F56, 0x1F56), (0x1F80, 0x1FAF),
+                                   (0x1FB2, 0x1FB4), (0x1FB6, 0x1FB7), (0x1FBC, 0x1FBC), (0x1FC2, 0x1FC4),
+                                   (0x1FC6, 0x1FC7), (0x1FCC, 0x1FCC), (0x1FD2, 0x1FD2), (0x1FD6, 0x1FD7),
+                                   (0x1FE2, 0x1FE2), (0x1FE4, 0x1FE4), (0x1FE6, 0x1FE7), (0x1FF2, 0x1FF4),
+                                   (0x1FF6, 0x1FF7), (0x1FFC, 0x1FFC), (0xFB13, 0xFB17))
+               for cp in range(first, last + 1)}
+
+
+def fold_runs(texts):
+    """The runs of a fence's spelling that a lone "-" in a folder name may stand for: FOLDS_TO_ASCII always,
+    and the spelling of each MULTI_FOLDS fold that one of texts (fence paths) holds once folded."""
+    folded = [fold(str(text)) for text in texts]
+    return FOLDS_TO_ASCII | frozenset(run for key, run in MULTI_FOLDS.items()
+                                      if any(key in text for text in folded))
+
+
 @functools.lru_cache(maxsize=4096)
-def dashed_in(spelling, name):
+def dashed_in(spelling, name, runs=FOLDS_TO_ASCII):
     """True when spelling occurs in name, where a "-" in name may stand for any run of spelling in
-    FOLDS_TO_ASCII: Claude Code writes ſ in a cwd as a lone "-". Both arguments are already folded.
+    runs (fold_runs): Claude Code writes ſ, or İ, in a cwd as a lone "-". Both arguments are already folded.
     A "-" that stands for the spelling's last letters must end the name or be followed by "-", since
     ~/clientſ and its children are spelled …-client- and …-client--…."""
     if not spelling:
@@ -185,7 +207,7 @@ def dashed_in(spelling, name):
             if spelling[i] == char:
                 reached.add(i + 1)
             if char == "-":
-                for t in FOLDS_TO_ASCII:
+                for t in runs:
                     if spelling.startswith(t, i):
                         if i + len(t) == len(spelling):
                             pending = True
@@ -549,10 +571,23 @@ def fence_folder_spellings(c):
     return spellings
 
 
+def fence_folder_runs(c):
+    """fold_runs of every fence as written and made absolute, the texts fence_folder_spellings and
+    fence_name_spellings spell; computed once per validated map. Reads no file or folder."""
+    cached = getattr(c, "_folder_runs", None)
+    if cached is not None:
+        return cached
+    runs = fold_runs(text for f in c["fenced"] for text in (f, os.path.abspath(Path(f).expanduser())))
+    if isinstance(c, CompartmentMap):
+        c._folder_runs = runs
+    return runs
+
+
 def folder_fenced(c, folded):
     """True when a folded folder spelling (fold(encode(path)), Claude Code's transcript folder name) holds a
     fence's spelling. Reads no file or folder."""
-    return any(dashed_in(s, folded) for s in fence_folder_spellings(c))
+    runs = fence_folder_runs(c)
+    return any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c))
 
 
 def stored_fence_spellings(c):
@@ -570,9 +605,21 @@ def stored_fence_spellings(c):
     return cached
 
 
+def stored_fence_runs(c):
+    """fence_folder_runs plus the runs each fenced_forms root holds, the texts stored_fence_spellings
+    spells; computed once per validated map."""
+    cached = getattr(c, "_stored_runs", None)
+    if cached is None:
+        cached = fence_folder_runs(c) | fold_runs(fenced_forms(c, "/"))
+        if isinstance(c, CompartmentMap):
+            c._stored_runs = cached
+    return cached
+
+
 def stored_folder_fenced(c, folded):
     """Check a stored spelling lexically, including fences under another home."""
-    return any(dashed_in(s, folded) for s in stored_fence_spellings(c))
+    runs = stored_fence_runs(c)
+    return any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c))
 
 
 def folder_compartment(c, folder_name):
@@ -748,7 +795,8 @@ def project_fenced(c, project):
     folded = fold(project)
     dotless = "-" + folded[1:] if folded.startswith(".") else folded
     spellings, every = fence_name_spellings(c)
-    return every or any(dashed_in(s, folded) or dashed_in(s, dotless) for s in spellings)
+    runs = fence_folder_runs(c)
+    return every or any(dashed_in(s, folded, runs) or dashed_in(s, dotless, runs) for s in spellings)
 
 
 def record_compartment(c, record):
