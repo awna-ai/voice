@@ -1,6 +1,9 @@
 use crate::text;
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Component, Path},
+};
 use voice_core::error::{Error, Result};
 
 fn compartment_value(path: &Path) -> Option<Value> {
@@ -35,19 +38,24 @@ pub fn check_with_home(folder: &Path, home: Option<&Path>) -> Result<()> {
 }
 
 fn check_path(folder: &Path, value: &str, home: Option<&Path>) -> Result<()> {
-    let path = if value == "~" || value.starts_with("~/") {
-        let home = home
-            .filter(|home| !home.as_os_str().is_empty())
-            .ok_or_else(|| Error::Invalid(text::COMPARTMENTS_PATH_UNCLEAR.into()))?;
-        if value == "~" {
-            home.to_path_buf()
-        } else {
-            home.join(&value[2..])
+    let mut components = Path::new(value)
+        .components()
+        .skip_while(|part| *part == Component::CurDir);
+    let path = match components.next() {
+        Some(Component::Normal(part)) if part == "~" => {
+            let home = home
+                .filter(|home| !home.as_os_str().is_empty())
+                .ok_or_else(|| Error::Invalid(text::COMPARTMENTS_PATH_UNCLEAR.into()))?;
+            let mut path = home.to_path_buf();
+            for part in components {
+                path.push(part);
+            }
+            path
         }
-    } else if value.starts_with('~') {
-        return Err(Error::Invalid(text::COMPARTMENTS_PATH_UNCLEAR.into()));
-    } else {
-        folder.join(value)
+        Some(Component::Normal(part)) if part.to_string_lossy().starts_with('~') => {
+            return Err(Error::Invalid(text::COMPARTMENTS_PATH_UNCLEAR.into()));
+        }
+        _ => folder.join(value),
     };
     if let (Ok(map), Ok(root)) = (fs::canonicalize(path), fs::canonicalize(folder))
         && let Ok(relative) = map.strip_prefix(root)

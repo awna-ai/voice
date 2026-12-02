@@ -134,7 +134,12 @@ fn resolves_home_and_dot_dot() {
     fs::write(folder.join("maps/fences.json"), "{}").unwrap();
     fs::write(folder.join("member.json"), r#"{"compartments":true}"#).unwrap();
     fs::write(home.0.join("elsewhere.json"), "{}").unwrap();
-    for value in ["~/crew/wren/maps/fences.json", "../wren/maps/fences.json"] {
+    for value in [
+        "~/crew/wren/maps/fences.json",
+        "../wren/maps/fences.json",
+        "~//crew/wren/maps/fences.json",
+        "./~/crew/wren/maps/fences.json",
+    ] {
         fs::write(
             folder.join("private.json"),
             json!({"compartments": value}).to_string(),
@@ -162,7 +167,12 @@ fn refuses_a_home_path_it_cannot_place() {
     let folder = home.0.join("crew/wren");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("member.json"), r#"{"compartments":true}"#).unwrap();
-    for value in ["~", "~wren/fences.json", "~/fences.json"] {
+    for value in [
+        "~",
+        "~wren/fences.json",
+        "~/fences.json",
+        "./~wren/fences.json",
+    ] {
         fs::write(
             folder.join("private.json"),
             json!({"compartments": value}).to_string(),

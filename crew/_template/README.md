@@ -41,6 +41,7 @@ by `bootstrap/PROMPT.md`; anyone can run it on a fork of this repo.
   member.json: the save carries only that line, so every other computer refuses to send its history
   once it has taken the new version. Until a computer takes it, that computer still sends; what it
   sent waits on the building computer and is never learned from. Voice won't save while the map is set
-  only in private.json, written inside member.json, or kept inside the assistant's folder.
+  only in private.json, written inside member.json, kept inside the assistant's folder, or written
+  with a `~` path Voice can't place.
 - **A shared claude.ai account is reviewed first.** Only conversations the principal marks as theirs
   are mined (`crew_decisions.py claudeai titles / mark / mine`).
