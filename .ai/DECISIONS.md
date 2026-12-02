@@ -822,7 +822,8 @@ only from the name's start, since `project_name` turns a leading `-` into `.`, s
 `open-ssh`. A fence under another user's home is also matched by the rest of its path after the user
 name, anywhere in a project name, because `project_name` strips such a home only up to the user name's first
 character that isn't a letter or digit (`jean.doe` leaves `doe-…`); so `/Users/other/.ssh` also fences a project
-`foo--ssh`, an over-match accepted as failing closed. A fence with a letter carrying more than 12 different accents
-is refused when the map loads, and such a key matches every name, since checking it would take seconds per name. The over-match it does accept fails closed: the fence `aśx` also fences `as-x`, as a typed `as.x`
+`foo--ssh`, an over-match accepted as failing closed. A fence with more than 12 accents in all, repeats counted, on one letter or
+on up to three neighbouring letters (the most one character's key spans) is refused when the map loads, and such a
+key matches every name, since checking it would take seconds per name. The over-match it does accept fails closed: the fence `aśx` also fences `as-x`, as a typed `as.x`
 would. A sweep over every cased BMP letter alone, with one accent, and with two of eight common accents checks every pair with equal keys
 (973,865 pairs, about 3 s; measured 2026-12-02).
