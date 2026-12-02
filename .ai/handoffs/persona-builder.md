@@ -2,6 +2,45 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.5: Voice lists its background services for other apps (2026-12-02, lane: V1)
+
+- **Status: built and verified.** Card `Oraura9f`. Gate: the security review sub-task (no high or medium; seven
+  lows, two fixed in fix-up 1, the rest noted below) and the Verifier (Fable FAIL on the hidden start; Opus repeat
+  after fix-up 1 PASS-WITH-SHOULD-FIX; its should-fix and nit fixed in `86ea508`, 13 test lines).
+- **The change:** `voice services install` writes `~/.config/awna/services.d/voice.toml` (0644 in a 0755 folder,
+  through a temp file and a rename; a folder writable by others is refused) naming the provider
+  `<voice> services --json`; Voice's installer runs it after Radio, and its failure never fails the install.
+  `voice services --json` prints the reader's one-line shape with two rows, group `Voice`: `voice.host`
+  *Assistant host* (`running`/`off`; on `voice service start`, off `voice service stop`) and
+  `voice.weekly-learning` *Weekly learning* (`on`/`paused`; on `voice growth resume`, off `voice growth pause`).
+  `voice service start` opens the app holding this `voice` with `open -g -j … --args --background` unless it is
+  already running; `stop` sends SIGTERM to this user's processes whose kernel path is the app's executable and waits
+  up to 10 s. `voice services uninstall` removes the file, and the install guide's removal steps say so.
+- **Fix-up 1 (the Verifier's must-fix):** tao activates the app and fronts a visible window at launch, so
+  `open -j` alone couldn't keep Voice hidden. The main window now starts invisible (`tauri.conf.json`); setup shows
+  and focuses it unless Voice keeps running in the background and was started with `--background`
+  (`lifecycle::shows_window_at_launch`), and a background start sets `activate_ignoring_other_apps(false)`. The
+  Dock's Reopen arm (RU2.1) shows the window after a background start.
+- **Commits:** brief `ef006a8`; code `2a0e97c` (Codex); fix-up 1 brief `a8d9107`, code `cad3776` (Codex); test
+  `86ea508` (Claude-direct).
+- **Verified (measured):** `cargo test --locked` with 2 threads: `voice-app` 13 unit and 11 lockdown, `voice-api
+  services` 26, `voice-cli --test services` 6 (and `--test growth` before fix-up 1); `cargo fmt --check`;
+  `bash tests/mac_install_test.sh` exit 0 (it fails inside Codex's sandbox only, where the stand-in can't write to
+  its home). Mutations, each caught and restored with `cmp`: host state swapped, the folder-mode check removed, the
+  already-running guard removed, the program-name skip removed, the setup show removed, `--args --background`
+  removed. Live, with a stand-in `.app` holding the built `voice` and an invented bundle id in a temp home: start
+  (hidden), already running, `services` shows `running`, stop, not running, install (file and folder modes read
+  back), uninstall.
+- **Not verified:** a real Voice.app launched with `voice service start` staying hidden and unfocused (read from
+  tao 0.37.1 and Tauri 2.12 source by the repeat Verifier, not watched; a walk is owed); Windows and Linux builds.
+- **Settled and noted:** `stop` uses SIGTERM, as the updater already does, so the app's `RunEvent::Exit` cleanup
+  doesn't run (a Claude sign-in or a weekly-learning run in progress ends as on a crash). The installer test's
+  stand-in can't write the file, so the read-back seam is the CLI test. Lows left: a pid-reuse window between the
+  check and the signal; no check that the `voice` path itself isn't writable by others (the installer always uses
+  `~/Applications`); ACLs aren't read (the reader doesn't either); more than 64 new processes between the two
+  `proc_listallpids` calls could hide Voice. The updater's 04:00 relaunch opens Voice with its window, even after a
+  background start.
+
 ## RU2.6b: Voice runs each assistant's weekly learning on its own schedule, on the one computer her settings name (2026-12-02, lane: V1)
 
 - **Status: built and verified; not landed.** The full `ci-local.sh` (over an hour at today's load) did not fit the
