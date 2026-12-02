@@ -13,6 +13,30 @@ a near miss. **Your job now is the code only:** decisions 1 to 7 in `scripts/cre
 which and why. **Do not commit** (the sandbox cannot write this worktree's git metadata); leave the code change
 uncommitted and V1 commits it.
 
+## Amendment 2 (V1, 2026-12-02, after the second dispatch): two decisions replaced
+
+The second dispatch built decisions 1 to 7 and stopped at 6 failures, on two gaps in the decisions themselves (both
+checked by V1). These two replace the text they name; everything else stands, and the tests stay as they are.
+
+- **Decision 5b, replaced: a producer may leave marks behind in any cluster it spans.** The typed form `ᾀ̂`
+  (U+1F80 U+0302) has the key `α U+0313 U+0302 ι`: the producer `ᾀ` covers `α`, U+0313 and `ι`, and the circumflex
+  of the first cluster is typed after it. So, for each entry with clusters `K1 … Kr` under this cluster's starter,
+  with the starter not covered: each `Kj` (j = 1 … r) must have the starter of cluster `i + j - 1` and marks that
+  are a sub-multiset of that cluster's marks (for `j == 1`, of the remaining marks). The new state is at cluster
+  `i + r - 1` with its starter covered, and its remaining marks are the union (as a multiset) of what each spanned
+  cluster has left after its `Kj` is taken out. Those leftover marks are then covered as any remaining marks are,
+  by rule a (one mark, one or two dashes) or rule c (a marks-only producer), before the state moves on. The `r == 1`
+  case is unchanged.
+- **Decision 6's `project_fenced` line, replaced: a name key that starts with anything but an ASCII letter or digit
+  is matched only from the name's first character.** `project_name` turns a name's leading `-` into `.`, and the
+  existing check pins a dot-led spelling to the start for the same reason (`pinned`). Without it the tail key of
+  `~/.ssh` matches `open-ssh` (`.` is one dash), which the existing tests forbid. Add a keyword argument
+  `anchored=False` to `key_in` (part of its cache key): when true, the start state is added only before the first
+  name character. In `project_fenced`, for each `k` in `fence_name_keys(c)`: when `k`'s first code point is an ASCII
+  letter or digit, `key_in(k, folded) or key_in(k, dotless)` as before; otherwise, only when `folded` starts with
+  `.`, `key_in(k, dotless, anchored=True)`. An empty `k` keeps the old rule (true). `folder_fenced` and
+  `stored_folder_fenced` are unchanged (a folder spelling is the whole path, so nothing is pinned there).
+
 ## Why the first design failed
 
 The first design added a fixed table, `UNJOINED_SPELLINGS`, of letters typed with zero or one accent, and refused a
