@@ -3,6 +3,8 @@ use crate::radio::test_support::{FakeRadio, Scratch, link_hello};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
+const TAKE_COMPARTMENTS_MESSAGE: &str = "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting.";
+
 fn assistant(home: &Path, member: bool) -> PathBuf {
     voice_core::assistants::make(
         home,
@@ -158,6 +160,14 @@ fn take_refuses_a_compartment_map_before_locking_or_radio() {
     let cursor = state.join("deliveries-taken.json");
     fs::write(&cursor, br#"{"after":7,"computers":{}}"#).unwrap();
     fs::set_permissions(&cursor, fs::Permissions::from_mode(0o600)).unwrap();
+    private::private_folder(&h.0, "wren", "deliveries").unwrap();
+    let delivered = state.join("deliveries/history-8-1.jsonl");
+    fs::write(
+        &delivered,
+        lines(&[record("one", "Prefer a small change.")]),
+    )
+    .unwrap();
+    fs::set_permissions(&delivered, fs::Permissions::from_mode(0o600)).unwrap();
     add_compartment_map(&h.0, "private.json", json!("compartments.json"));
     let mut answers = setup();
     answers.extend([
@@ -168,10 +178,7 @@ fn take_refuses_a_compartment_map_before_locking_or_radio() {
     let before = snapshot(&h.0);
     let result = take_with(&h.0, "wren", &fake.radio());
     let requests = fake.requests();
-    assert_eq!(
-        result.unwrap_err().message,
-        "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting."
-    );
+    assert_eq!(result.unwrap_err().message, TAKE_COMPARTMENTS_MESSAGE);
     assert!(requests.is_empty());
     assert!(!fs::read_dir(&state).unwrap().any(|entry| {
         entry
@@ -181,6 +188,35 @@ fn take_refuses_a_compartment_map_before_locking_or_radio() {
             .starts_with("decisions-from-")
     }));
     assert_eq!(snapshot(&h.0), before);
+}
+#[test]
+fn take_refuses_a_compartment_map_while_the_state_is_locked() {
+    let h = Scratch::new();
+    assistant(&h.0, false);
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    let _lock = private::lock_state(&h.0, "wren").unwrap();
+    let fake = FakeRadio::answering(&[]);
+    assert_eq!(
+        take_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+        TAKE_COMPARTMENTS_MESSAGE
+    );
+    assert!(fake.requests().is_empty());
+}
+#[test]
+fn take_refuses_a_compartment_map_whose_filters_do_not_compile() {
+    let h = Scratch::new();
+    assistant(&h.0, false);
+    add_compartment_map(&h.0, "private.json", json!("compartments.json"));
+    let path = h.0.join(".claude/crew/wren/member.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["filters"]["personal"] = json!("(");
+    fs::write(path, config.to_string()).unwrap();
+    let fake = FakeRadio::answering(&[]);
+    assert_eq!(
+        take_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
+        TAKE_COMPARTMENTS_MESSAGE
+    );
+    assert!(fake.requests().is_empty());
 }
 #[test]
 fn take_refuses_a_compartment_map_whatever_its_value_and_wherever_it_is() {
@@ -196,7 +232,7 @@ fn take_refuses_a_compartment_map_whatever_its_value_and_wherever_it_is() {
         let fake = FakeRadio::answering(&[]);
         assert_eq!(
             take_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
-            "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting."
+            TAKE_COMPARTMENTS_MESSAGE
         );
         assert!(fake.requests().is_empty());
     }
@@ -209,7 +245,7 @@ fn take_refusal_for_a_map_comes_before_the_member_check() {
     let fake = FakeRadio::answering(&[]);
     assert_eq!(
         take_with(&h.0, "wren", &fake.radio()).unwrap_err().message,
-        "This assistant keeps its history in compartments, which Voice can't take from your other computers yet, so what they sent is still waiting."
+        TAKE_COMPARTMENTS_MESSAGE
     );
     assert!(fake.requests().is_empty());
 }
