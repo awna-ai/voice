@@ -271,3 +271,49 @@ fn an_unanswered_file_closes_as_superseded_when_the_decisions_move() {
     assert_eq!(f.read()["closed"]["as"], "superseded");
     assert!(f.store().approvals().unwrap().is_empty());
 }
+
+fn newer_change_waits(f: &Fixture) {
+    let mut newer = f.proposal.clone();
+    newer.id = "prop-2026-03-04-002".into();
+    f.store().save_proposal(&newer).unwrap();
+    let (waiting, _) = refresh::waiting(&f.store(), &f.dir).unwrap().unwrap();
+    assert_eq!(waiting.id, newer.id, "the newer change is the one waiting");
+}
+
+#[test]
+fn an_answer_for_a_change_that_is_no_longer_the_waiting_one_waits() {
+    let f = Fixture::new();
+    // The file is right for change 001 in every other way: its own path and base.
+    f.write(&f.answered());
+    newer_change_waits(&f);
+    let before = fs::read(f.path()).unwrap();
+    let out = waiting::settle(&f.store(), &f.dir, NOW).unwrap();
+    assert!(
+        matches!(&out, Outcome::Waits { reason } if reason.contains("prop-2026-03-04-002")),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(f.path()).unwrap(), before);
+    assert!(f.store().approvals().unwrap().is_empty());
+}
+
+#[test]
+fn an_answer_settle_refuses_is_taken_back_so_nothing_changes() {
+    let f = Fixture::new();
+    f.write(&f.value());
+    newer_change_waits(&f);
+    let before = f.read();
+    let out = waiting::answer(
+        &f.store(),
+        &f.dir,
+        &f.proposal.id,
+        Choice::Approve,
+        Via::Command,
+        None,
+        NOW,
+    )
+    .unwrap();
+    assert!(matches!(out, Outcome::Waits { .. }), "{out:?}");
+    // Voice rewrites the file in its own layout, so compare what it says.
+    assert_eq!(f.read(), before);
+    assert!(f.store().approvals().unwrap().is_empty());
+}
