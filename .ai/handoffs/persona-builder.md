@@ -2,6 +2,46 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF50b: a cwd typed with a letter and an accent NFC can't join is fenced on the stored checks (2026-12-02, lane: V1)
+
+- **Status: built, not landable: Verifier FAIL; a redesign is owed** (security review medium and low, two surviving mutations, the Verifier's
+  findings, below). Branch `lane-v1/VF50b` on `origin`.
+- **The gap:** Claude Code names a transcript folder by replacing each UTF-16 unit that isn't an ASCII letter or digit
+  with `-`, with no case fold (read in the 2.1.331 binary). So `aΪ́x` (U+03AA U+0301, which NFC can't join) is spelled
+  `a--x`, while the fence `aΐx` is spelled `a-x` and `a---x`, and every stored check missed it.
+- **The change (`scripts/crew_decisions.py`):** `UNJOINED_SPELLINGS` (36 keys from a scan of cased BMP letters with
+  zero or one mark, whose typed forms spell with different numbers of dashes), `unjoined_choices` and
+  `unjoined_spellings` (every alternate dash spelling of a fence), added to the folder, stored and name spellings;
+  `check_compartments` refuses a fence whose choices multiply past 64. The path check is unchanged.
+- **Commits:** brief `11cb864`, tests `89b66aa` (red), code `4b7bace` (Codex).
+- **Verified (measured):** the new and flipped tests red on the old module (13 failures and errors), green after;
+  `crew_decisions_test.py` 337 passed, 1 skipped. Six mutations: four killed; two survived (dropping the alternate
+  spellings of the resolved `fenced_forms` roots in `stored_fence_spellings`, and turning off the clustering of a
+  letter with its marks). The six importing suites passed (Codex-reported).
+- **Security review** (sub-agent, read-only): one medium, one low, no high. Medium: a letter typed with two accents
+  still fails open: fence `aṣ́x` (U+1E63 U+0301) against cwd `aſ̣́x` (U+017F U+0323 U+0301), the same folder on
+  APFS (measured in `/tmp`), is spelled with three dashes against two, since the table's scan stops at one mark.
+  Low: the 64 cap counts only the fence as written, while `stored_fence_spellings` also spells each resolved
+  `fenced_forms` root, so a followed link to a folder with many such letters loads and multiplies the spellings
+  (262,145 measured with 18 `śa`); fails closed by cost, not by a leak. It also noted the cap over-counts adjacent
+  letters, whose dash spellings merge.
+- **Verifier (Fable) on `4b7bace`: FAIL** (Verifier-reported, each pair checked on APFS). Must-fix: the one-mark scan
+  is too narrow for a fixed table to work. Twelve single letters (Ṥ ṥ Ṧ ṧ ἒ ἓ ἔ ἕ Ἒ Ἓ Ἔ Ἕ) fail open, for example the
+  fence `aṥx-lab` against on-disk `aſ́̇x-lab` (`a---x`). So does a precomposed letter with one more mark (`aś̀x`
+  against `ſ` U+0301 U+0300). Over every cased base with zero or one extra mark, 5,010 pairs in 2,494 key classes are
+  missed, and none of them in the 36 table keys: the dash counts have to be computed per cluster. Should-fix: the
+  unjoined spellings never combine with the fold spelling of the other clusters (`straße-śx` against
+  `strasse-ſ́x`), or with a ligature (`afìx` against `aﬁ̀x`). The cap refuses ordinary names: a Turkish path with
+  seven `ş` is refused, and the product is taken before duplicates merge. The Cyrillic test pair is vacuous (`О` plus
+  U+0308 joins to `Ӧ`; U+1C82 U+0308 doesn't). `encode` counts code points where Claude Code counts UTF-16 units, so
+  an emoji in a fenced name is spelled one dash short (older than this slice; it is VF44's part 1). Notes: clustering
+  holds, every stored, name and project caller carries the spellings, and the path check fences every miss.
+- **Next (my lean, decided at the next pickup):** drop the table and the cap. Treat each non-ASCII cluster of a fence's
+  spelling as a run of 1 to N dashes, N being the UTF-16 length of its key `NFD(casefold(NFD(cluster)))`, matched in
+  `dashed_in` (or beside it) together with the fold runs, so no spelling is enumerated. Measure the over-match against
+  plain punctuation (`a.-x` is also `a--x`) and pin it. Fix the Cyrillic test, kill both surviving mutations, and
+  leave the astral `encode` count to VF44. Then a delta security review and a repeat Verifier on Opus.
+
 ## RU2.1: on macOS Voice keeps running after its window closes (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached, gated on Teo).
