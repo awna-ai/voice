@@ -101,3 +101,19 @@ records (the owner accepted that stale window).
   `scripts/ci-local.sh`.
 - Commit nothing; leave the changes in the working tree. Summarise: files changed, the red result per test, the
   mutation results and the green runs.
+
+## Fix-up 1 (the Verifier's wording should-fix)
+
+"so nothing left this computer" is true only for this call: if a send succeeded before the map was added, a user can
+read it as "nothing ever left". Change the sentence to exactly:
+
+`This assistant keeps its history in compartments, which Voice can't send to another computer yet, so nothing was sent this time.`
+
+1. **Red:** in `builder/api/src/sending/tests.rs`, replace the old sentence with the new one everywhere it is
+   asserted (better: one test constant used by all the send-refusal tests). Run
+   `cargo test --locked --jobs 2 -p voice-api --lib sending -- --test-threads=2` outside any sandbox that blocks Unix
+   sockets if you can; if you can't, say so and stop after the edit.
+2. **Green:** change `COMPARTMENTS` in `builder/api/src/sending.rs` to the new sentence. Nothing else.
+3. **Checks:** `cargo fmt --check`; `cargo clippy --all-targets --locked --jobs 2 -- -D warnings`.
+
+Commit nothing. Same rules as above.
