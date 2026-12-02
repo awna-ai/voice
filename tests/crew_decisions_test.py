@@ -3284,26 +3284,42 @@ class Compartments(unittest.TestCase):
                     self.assertEqual(self.c.record_compartment(c, record), "fenced")
 
     def test_key_matcher_many_accents(self):
-        fence = "~/projects/work/a" + "".join(map(chr, range(0x0300, 0x030d))) + "b"
-        self.config["fenced"] = [fence]
-        with self.subTest(check="refuse 13 accents"):
-            with self.assertRaises(self.c.CompartmentConfigError) as raised:
-                self.c.check_compartments(self.config)
-            self.assertEqual(str(raised.exception),
-                             f"compartments: the fenced folder {fence} has a letter with more than 12 accents; "
-                             "Voice can't check it quickly. Rename the folder or fence the folder around it.")
-        self.config["fenced"] = ["~/projects/work/a" + "".join(map(chr, range(0x0300, 0x030c))) + "b"]
-        c = self.c.check_compartments(self.config)
+        marks = lambda start, end: "".join(map(chr, range(start, end)))
+        refused = ("a" + marks(0x0300, 0x030d) + "b",
+                   "a" + "".join(chr(cp) * 2 for cp in range(0x0300, 0x0307)) + "b",
+                   "f" + marks(0x0300, 0x0307) + "f" + marks(0x0316, 0x031c) + "q",
+                   "a\t" + marks(0x0300, 0x030d) + "b")
+        for leaf in refused:
+            fence = "~/projects/work/" + leaf
+            self.config["fenced"] = [fence]
+            with self.subTest(check="refuse too many accents", leaf=leaf):
+                with self.assertRaises(self.c.CompartmentConfigError) as raised:
+                    self.c.check_compartments(self.config)
+                self.assertEqual(str(raised.exception),
+                                 f"compartments: the fenced folder {fence.replace(chr(9), '?')} has more than 12 "
+                                 "accents on one letter or on letters next to each other; "
+                                 "Voice can't check it quickly. Rename the folder or fence the folder around it.")
+            for name in ("", "anything", "-" * 14 + "c"):
+                with self.subTest(check="fail closed", leaf=leaf, name=name):
+                    started = time.perf_counter()
+                    self.assertTrue(self.c.key_in(self.c.fence_key(fence), name))
+                    self.assertLess(time.perf_counter() - started, 0.25)
         self.c.key_producers()
-        near_miss = claude_code_spelling("~/projects/work/a" + "-" * 12 + "c")
-        started = time.perf_counter()
-        self.assertNotEqual(self.c.folder_compartment(c, near_miss), "fenced")
-        self.assertLess(time.perf_counter() - started, 0.25)
-        for name in ("", "anything", "-" * 14 + "c"):
-            with self.subTest(check="fail closed", name=name):
+        for leaf, miss in (("a" + marks(0x0300, 0x030c) + "b", "a" + "-" * 12 + "c"),
+                           ("a" + "".join(chr(cp) * 2 for cp in range(0x0300, 0x0306)) + "b",
+                            "a" + "-" * 12 + "c"),
+                           ("f" + marks(0x0300, 0x0306) + "f" + marks(0x0316, 0x031c) + "q",
+                            "-" * 13 + "r")):
+            with self.subTest(check="load 12 accents and match quickly", leaf=leaf):
+                self.config["fenced"] = ["~/projects/work/" + leaf]
+                c = self.c.check_compartments(self.config)
+                near_miss = claude_code_spelling("~/projects/work/" + miss)
                 started = time.perf_counter()
-                self.assertTrue(self.c.key_in(self.c.fence_key(fence), name))
+                self.assertNotEqual(self.c.folder_compartment(c, near_miss), "fenced")
                 self.assertLess(time.perf_counter() - started, 0.25)
+        with self.subTest(check="producer span bound"):
+            self.assertLessEqual(max(len(clusters) for entries in self.c.key_producers().values()
+                                     for clusters, _, _ in entries), self.c.MAX_PRODUCER_SPAN)
 
     def test_key_matcher_equal_pairs_sweep(self):
         self.assertTrue(hasattr(self.c, "key_in"), "key_in is missing")
