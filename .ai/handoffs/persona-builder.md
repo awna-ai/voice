@@ -2,6 +2,44 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF56: chunk removes its earlier chunk files, in Python and Rust (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached).
+- **The gap:** `chunk` wrote `train-01..N.jsonl` and `heldout-01..M.jsonl` and never removed older files with those
+  names, so a re-run after a fence was added (or with fewer records) left an older chunk, fenced text included, for
+  the labelling loop's `chunks/*.jsonl` to send again. Found by VF52's Verifier.
+- **The change:** before writing, both languages list the out folder through its descriptor and remove only regular
+  files named exactly `(train|heldout)-<ASCII digits>.jsonl`, never through a link and never recursing. Rust:
+  `remove_private_files_matching_at` in `builder/ingest/src/private.rs` (lists, then `unlinkat` with no follow),
+  called from `builder/steps/src/chunk.rs`. Python: `cmd_chunk` lists with `os.scandir(fd)`, closes the listing,
+  then `os.unlink(name, dir_fd=fd)` (fix-up 1), and refuses an out folder that is a link in Rust's sentence, opening
+  the last part with `O_NOFOLLOW` against the parent's descriptor so a link swapped in after the check is refused too
+  (fix-up 2). `steps_parity` gains a `stale` case.
+- **Commits (Codex; committed by Claude):** brief `4ca78a8`, tests `5ca2ada`, code `aa8aa54`; fix-up 1 brief
+  `f9d1184`, code `36df40c`; fix-up 2 brief `a21d66a`, tests `bda5ca6`, code `37525d7`.
+- **Verified (measured unless marked):** `tests/crew_labels_test.py` 12 passed; `voice-ingest` private 17 and
+  `steps_parity` (with `stale`) passed in the first run; the new Python tests fail against `origin/main`'s script
+  (Verifier, measured by her). Mutations, each red then restored by `cmp`: the fix-up 1 unlink removed (2 failures);
+  `O_NOFOLLOW` dropped from fix-up 2's open (the swap test failed). Fix-up 1 has no new test: it changes no
+  observable behaviour.
+- **Security review (sub-agent):** no high or medium. One low (Python unlinked while `scandir` was iterating), closed
+  by fix-up 1.
+- **Verifier (Fable) on `36df40c`: PASS-WITH-SHOULD-FIX.** Should-fix: Python followed an out folder that is itself a
+  link (its `private_directory` resolves before the no-follow walk) and cleaned the link's target, where Rust
+  refuses; closed by fix-up 2 (`private_directory` unchanged, other commands use it). Nits accepted: a failed removal
+  leaves the folder half-cleaned in both languages (a re-run recovers; chunks are rebuilt from the corpus); a file
+  swapped between listing and unlink can at worst fail the run or remove a just-planted link inside the folder;
+  `is_chunk_file` has no unit test of its own (the parity `stale` case covers its names).
+- **Repeat Verifier (Opus) on `37525d7`: PASS.** Her mutations (in a temp copy): the pre-delta code fails both new
+  tests; the first-pass step 3 (resolving the last part) and dropping `O_NOFOLLOW` each fail the swap test. A
+  regular file, a trailing slash and a dangling link all get the sentence. `steps_parity` passed (54 s, hers). Nits
+  accepted: links in parent parts are still followed (as Rust has only one folder name, and refusing them would break
+  macOS `/tmp`); a parent that is a regular file shows the raw OS error (older code, fails safe); the swap test hangs
+  on the pre-check being called.
+- **Not verified:** off macOS; a Rust mutation run (by reasoning the `stale` case's `train-05` assertions catch it).
+  Python's later chunk writes are path-based (older code), so a same-user swap after the open could still redirect
+  them; Python never checks the out folder's mode, where Rust requires 0700 (older code).
+
 ## VF55b1: the app's send step refuses a member with a compartment map (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached).
