@@ -2511,6 +2511,141 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(len(json.loads(proc.stdout)), 0 if fenced else 1)
 
+    def test_mine_drops_a_cwd_linked_into_a_fence_written_by_its_real_path(self):
+        home = self.h.root.resolve() / "home"
+        target = home / "projects/acme4"
+        (target / "secret/inner").mkdir(parents=True)
+        (target / "other").mkdir()
+        (home / "work4").symlink_to(target, target_is_directory=True)
+        self.member = self.h.member({**ADA, "compartments": "compartments.json",
+                                     "filters": {**ADA["filters"], "excluded_folders": "garden-club"}})
+        self.config["fenced"] = ["~/garden-club", "~/projects/acme4/secret"]
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.save_config()
+            self.h.session(self.c.encode("~/projects/work"), "s1", *[
+                said("2026-09-01T00:00:00Z", "keep every review queue verdict for " + folder,
+                     cwd=str(home / "work4" / folder)) for folder in ("secret", "secret/inner", "other")])
+            proc = self.h.run(CREW, "--member", self.member, "mine", "--projects", str(self.h.projects),
+                              "--out", "mined.jsonl", env={"HOME": str(home)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            records = [json.loads(row) for row in self.h.read("mined.jsonl").splitlines()]
+            self.assertEqual(len(records), 1)
+            self.assertIn(", 2 fenced records", proc.stdout)
+            record = records[0]
+            self.assertEqual(record["text"], "keep every review queue verdict for other")
+            self.assertEqual(record.get("fence_folder"), self.c.fold(self.c.encode(home / "work4/other")))
+            self.assertEqual(record.get("fence_folder_resolved"), self.c.fold(self.c.encode(target / "other")))
+            keys = list(record)
+            self.assertEqual(keys[keys.index("fence_folder") + 1], "fence_folder_resolved")
+
+    def test_mine_keeps_a_linked_cwd_resolved_so_a_later_real_path_fence_hides_it(self):
+        home = self.h.root.resolve() / "home"
+        target = home / "projects/acme4"
+        (target / "secret/inner").mkdir(parents=True)
+        (target / "other").mkdir()
+        (home / "work4").symlink_to(target, target_is_directory=True)
+        self.member = self.h.member({**ADA, "compartments": "compartments.json",
+                                     "filters": {**ADA["filters"], "excluded_folders": "garden-club"}})
+        text = "keep every review queue verdict for later scoring"
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.save_config()
+            self.h.session(self.c.encode("~/projects/work"), "s1",
+                           said("2026-09-01T00:00:00Z", text, cwd=str(home / "work4/secret/inner")))
+            proc = self.h.run(CREW, "--member", self.member, "mine", "--projects", str(self.h.projects),
+                              "--out", "mined.jsonl", env={"HOME": str(home)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            records = [json.loads(row) for row in self.h.read("mined.jsonl").splitlines()]
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].get("fence_folder_resolved"),
+                             self.c.fold(self.c.encode(target / "secret/inner")))
+            for fence, count in (("~/projects/acme4/other", 1), ("~/projects/acme4/secret", 0)):
+                with self.subTest(fence=fence):
+                    self.config["fenced"] = ["~/garden-club", fence]
+                    self.save_config()
+                    proc = self.h.run(CREW, "--member", self.member, "similar", "--compartment", "all",
+                                      "--corpus", "mined.jsonl", "--query", text, "--json", env={"HOME": str(home)})
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertEqual(len(json.loads(proc.stdout)), count)
+
+    def test_mine_resolving_a_linked_cwd_never_looks_inside_the_fence(self):
+        home = self.h.root.resolve() / "home"
+        target = home / "projects/acme4"
+        fenced = target / "secret"
+        (fenced / "inner").mkdir(parents=True)
+        (target / "other").mkdir()
+        (home / "work4").symlink_to(target, target_is_directory=True)
+        self.member = self.h.member({**ADA, "compartments": "compartments.json",
+                                     "filters": {**ADA["filters"], "excluded_folders": "garden-club"}})
+        self.config["fenced"] = ["~/projects/acme4/secret"]
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            m = self.save_config()
+            self.h.session(self.c.encode("~/projects/work"), "s1",
+                           said("2026-09-01T00:00:00Z", "keep every review queue verdict for later scoring",
+                                cwd=str(home / "work4/secret/inner/deeper")))
+            args = self.c.parser_for(m, "test").parse_args([
+                "mine", "--projects", str(self.h.projects), "--out", str(self.h.root / "mined.jsonl")])
+            output = io.StringIO()
+            with ExitStack() as stack:
+                for owner, method in ((Path, "stat"), (Path, "open"), (builtins, "open"), (os, "open"),
+                                      (os, "stat"), (os, "lstat"), (os, "readlink"), (os, "scandir")):
+                    original = getattr(owner, method)
+                    def guarded(path, *args, _original=original, **kwargs):
+                        if isinstance(path, (str, bytes, os.PathLike)):
+                            probe = Path(os.path.abspath(os.fsdecode(path)))
+                            self.assertFalse(self.c.under(probe, fenced), "probed fenced cwd: " + str(probe))
+                        return _original(path, *args, **kwargs)
+                    stack.enter_context(patch.object(owner, method, guarded))
+                with redirect_stdout(output):
+                    self.assertEqual(self.c.cmd_mine(m, args), 0)
+            self.assertEqual(self.h.read("mined.jsonl"), "")
+            self.assertIn(", 1 fenced records", output.getvalue())
+
+    def test_mine_without_a_map_writes_no_resolved_spelling(self):
+        home = self.h.root.resolve() / "home"
+        target = home / "projects/acme4"
+        (target / "secret/inner").mkdir(parents=True)
+        (target / "other").mkdir()
+        (home / "work4").symlink_to(target, target_is_directory=True)
+        no_map = self.h.member({**ADA, "filters": {**ADA["filters"], "excluded_folders": "garden-club"}},
+                               "no-map.json")
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.save_config()
+            cwd = home / "work4/secret"
+            self.h.session(self.c.encode("~/projects/work"), "s1",
+                           said("2026-09-01T00:00:00Z", "keep every review queue verdict for later scoring", cwd=str(cwd)))
+            proc = self.h.run(CREW, "--member", no_map, "mine", "--projects", str(self.h.projects),
+                              "--out", "mined.jsonl", env={"HOME": str(home)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            records = [json.loads(row) for row in self.h.read("mined.jsonl").splitlines()]
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].get("fence_folder"), self.c.fold(self.c.encode(cwd)))
+            self.assertNotIn("fence_folder_resolved", records[0])
+
+    def test_mine_drops_a_cwd_it_cannot_walk_under_a_map(self):
+        home = self.h.root.resolve() / "home"
+        target = home / "projects/acme4"
+        (target / "secret/inner").mkdir(parents=True)
+        (target / "other").mkdir()
+        (home / "work4").symlink_to(target, target_is_directory=True)
+        (home / "notes.txt").write_text("A fictional note.")
+        filters = {**ADA["filters"], "excluded_folders": "garden-club"}
+        self.member = self.h.member({**ADA, "compartments": "compartments.json", "filters": filters})
+        no_map = self.h.member({**ADA, "filters": filters}, "no-map.json")
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.save_config()
+            self.h.session(self.c.encode("~/projects/work"), "s1",
+                           said("2026-09-01T00:00:00Z", "keep every review queue verdict for later scoring",
+                                cwd=str(home / "notes.txt/sub")))
+            proc = self.h.run(CREW, "--member", self.member, "mine", "--projects", str(self.h.projects),
+                              "--out", "mined.jsonl", env={"HOME": str(home)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(self.h.read("mined.jsonl"), "")
+            self.assertIn(", 1 fenced records", proc.stdout)
+            proc = self.h.run(CREW, "--member", no_map, "mine", "--projects", str(self.h.projects),
+                              "--out", "no-map.jsonl", env={"HOME": str(home)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(len(self.h.read("no-map.jsonl").splitlines()), 1)
+
     def test_mine_live_drops_a_line_a_later_fence_covers(self):
         state = self.h.root / "state"
         state.mkdir()
