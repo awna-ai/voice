@@ -6,10 +6,14 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from crew_decisions_test import ARI, Harness  # noqa: E402
 from crew_fixtures import ask, reply, said  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import crew_decisions as crew  # noqa: E402
 
 CODEBOOK = {"categories": ["scope", "methods", "writing-voice", "other"],
             "domains": ["research", "grants", "teaching", "other"],
@@ -87,6 +91,42 @@ class Labels(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.readlink(), target)
         self.assertEqual(target.read_text(), "outside stays unchanged")
+
+    def test_chunk_refuses_an_out_folder_that_is_a_link(self):
+        elsewhere = self.h.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "train-05.jsonl").write_text("keep")
+        chunks = self.h.root / "chunks"
+        chunks.symlink_to(elsewhere)
+        proc = self.crew("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "1")
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("is a link or not a folder", proc.stdout + proc.stderr)
+        self.assertTrue(chunks.is_symlink())
+        self.assertEqual((elsewhere / "train-05.jsonl").read_text(), "keep")
+        self.assertEqual([p.name for p in elsewhere.iterdir()], ["train-05.jsonl"])
+
+    def test_chunk_refuses_a_link_swapped_in_after_the_check(self):
+        elsewhere = self.h.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "train-05.jsonl").write_text("keep")
+        chunks = self.h.root / "chunks"
+        chunks.mkdir()
+        is_symlink = Path.is_symlink
+
+        def swap_after_check(path):
+            result = is_symlink(path)
+            if path == chunks:
+                path.rmdir()
+                path.symlink_to(elsewhere)
+            return result
+
+        args = SimpleNamespace(corpus=self.h.root / "d.jsonl", out_dir=str(chunks), size=1)
+        with patch.object(Path, "is_symlink", swap_after_check):
+            with self.assertRaisesRegex(crew.Failed, "is a link or not a folder"):
+                crew.cmd_chunk(crew.load_member(crew.read_member(self.member)), args)
+        self.assertTrue(chunks.is_symlink())
+        self.assertEqual((elsewhere / "train-05.jsonl").read_text(), "keep")
+        self.assertEqual([p.name for p in elsewhere.iterdir()], ["train-05.jsonl"])
 
     def test_chunk_empty_rerun_removes_both_kinds(self):
         self.ok(self.crew("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "1"))

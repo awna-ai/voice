@@ -28,6 +28,23 @@ their behaviour stays as it is).
    other `OSError` propagates as today. Import `errno` if the file does not already.
    - When `out.name` is empty (an out dir of `.`), keep `private_directory(out)` as today; `Path(".").name` is `""`.
 
+### Correction to step 3 (after the first pass)
+
+Step 3 as written does not close the race: `private_directory` resolves the whole path it is given, the last
+part included, so `private_directory(out.parent.resolve() / out.name)` still follows a link swapped in at
+`out.name`. Replace step 3 with this, keeping steps 1 and 2 and the `.` case:
+
+- `parent_fd = private_directory(out.parent)` (resolving the parent is fine).
+- Then, against that descriptor: `os.mkdir(out.name, 0o700, dir_fd=parent_fd)` ignoring `FileExistsError`, and
+  `fd = os.open(out.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)`, the same flags
+  `private_directory` uses. Close `parent_fd` in a `finally` once `fd` is open or the open failed.
+- Map `ELOOP` and `ENOTDIR` from that `os.open` (and only from it) to the same `Failed` sentence; any other
+  `OSError` propagates.
+- Add a second test, `test_chunk_refuses_a_link_swapped_in_after_the_check`: patch the module's
+  `Path.is_symlink` is not practical across a subprocess, so instead import `crew_decisions` in-process the way
+  other in-process tests in `tests/` do if one exists; if no in-process pattern exists in the tests folder, skip
+  this second test and say so. Do not invent a new harness.
+
 ## Tests first (red, then green)
 
 In `tests/crew_labels_test.py`, class `Labels`, add `test_chunk_refuses_an_out_folder_that_is_a_link`:
