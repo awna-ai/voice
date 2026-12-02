@@ -760,10 +760,12 @@ The full path spelling, home included, stays in the member's private state. Rust
 ## 2026-12-02: a mined message's cwd is resolved through its links, as `record`'s work is (VF51)
 
 Under a compartment map, `mine` follows the links on each message's cwd the way `record` follows them on
-`work`: each part is checked against the fences before it is looked at, so nothing inside a fence is read. A
+`work`: each part is checked against the fences before it is looked at, so nothing inside a fence is read. The
+cwd is walked as written, so a `..` after a link goes up from where the link leads, as the system does. A
 message whose resolved cwd is fenced is dropped as a fenced record, and the record keeps the resolved spelling
 as `fence_folder_resolved` beside `fence_folder` when the two differ, so a fence added later still hides it,
 whichever spelling the fence uses. A cwd whose links can't be followed (a part that is a file, a folder it may
-not read) is dropped too. Without a map nothing is resolved and no new field is written, as in Rust's `mine`;
+not read), or that is not an absolute or `~/` path, is dropped too. Each cwd's parts outside the fences are
+looked at once per run, so a cwd on a network folder that doesn't answer can slow `mine`. Without a map nothing is resolved and no new field is written, as in Rust's `mine`;
 records mined before the member had a map keep only the written spelling until they are mined again under
 the map. `follow` limits the links a fence's own path may use when the map loads; it does not limit a cwd's.
