@@ -20,6 +20,7 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "title": "Voice",
         "width": 1100,
         "height": 760,

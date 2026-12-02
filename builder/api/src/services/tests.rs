@@ -114,6 +114,17 @@ fn install_refuses_writable_folder() {
     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
 }
 #[test]
+fn install_refuses_group_writable_folder() {
+    let s = Scratch::new();
+    let dir = services_dir(&s.0);
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o775)).unwrap();
+    let error = install_in(&s.0, Path::new(VOICE)).unwrap_err();
+    assert!(error.message.contains("writable by other people"));
+    assert!(error.message.contains("~/.config/awna/services.d"));
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+}
+#[test]
 fn install_invalid_path_creates_nothing() {
     let s = Scratch::new();
     assert!(install_in(&s.0, Path::new("relative/voice")).is_err());
@@ -227,6 +238,7 @@ struct Fake {
     fail_find: bool,
     fail_open: bool,
     terminate_error: Option<i32>,
+    fail_terminate_pid: Option<i32>,
 }
 impl Fake {
     fn with_finds(finds: &[&[i32]]) -> Self {
@@ -253,6 +265,9 @@ impl Processes for Fake {
     }
     fn terminate(&self, pid: i32) -> io::Result<()> {
         self.calls.borrow_mut().push(format!("terminate {pid}"));
+        if self.fail_terminate_pid == Some(pid) {
+            return Err(io::Error::from_raw_os_error(libc::EPERM));
+        }
         match self.terminate_error {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Ok(()),
@@ -366,7 +381,41 @@ fn stop_terminates_each_pid_and_polls_until_gone() {
 }
 #[test]
 fn stop_times_out_after_exact_wait() {
-    let p = Fake::with_finds(&[&[11]]);
+    for (seconds, expected) in [
+        (
+            10,
+            "Voice didn't quit within 10 seconds. Quit it from its menu instead.",
+        ),
+        (
+            3,
+            "Voice didn't quit within 3 seconds. Quit it from its menu instead.",
+        ),
+    ] {
+        let p = Fake::with_finds(&[&[11]]);
+        assert_eq!(
+            stop_with(
+                &p,
+                &app(),
+                Duration::from_secs(seconds),
+                Duration::from_millis(100)
+            )
+            .err()
+            .unwrap()
+            .message,
+            expected
+        );
+        assert_eq!(
+            *p.sleeps.borrow(),
+            vec![Duration::from_millis(100); seconds as usize * 10]
+        );
+    }
+}
+#[test]
+fn stop_signals_every_pid_even_when_one_fails() {
+    let p = Fake {
+        fail_terminate_pid: Some(11),
+        ..Fake::with_finds(&[&[11, 12]])
+    };
     assert_eq!(
         stop_with(
             &p,
@@ -377,9 +426,17 @@ fn stop_times_out_after_exact_wait() {
         .err()
         .unwrap()
         .message,
-        "Voice didn't quit within 10 seconds. Quit it from its menu instead."
+        "Voice couldn't quit. Quit it from its menu instead."
     );
-    assert_eq!(*p.sleeps.borrow(), [Duration::from_millis(100); 100]);
+    assert_eq!(
+        *p.calls.borrow(),
+        [
+            "find /tmp/Voice.app/Contents/MacOS/voice-app",
+            "terminate 11",
+            "terminate 12",
+        ]
+    );
+    assert!(p.sleeps.borrow().is_empty());
 }
 #[test]
 fn stop_reports_terminate_errors_but_accepts_esrch() {
@@ -424,6 +481,20 @@ fn host_state_handles_missing_app_and_find_errors() {
     assert!(p.calls.borrow().is_empty());
     assert!(!host_running(&p, Some(&app())));
     assert!(host_running(&Fake::with_finds(&[&[11]]), Some(&app())));
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn system_refuses_nonpositive_pids() {
+    // Check the guard before exercising it: a regression must never signal a process group.
+    let source = include_str!("../services.rs");
+    let guard = source.find("if pid <= 0").expect("missing PID guard");
+    assert!(guard < source.find("libc::kill(").unwrap());
+    for pid in [0, -1] {
+        assert_eq!(
+            System.terminate(pid).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
 }
 #[cfg(target_os = "macos")]
 #[test]

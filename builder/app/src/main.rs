@@ -3,9 +3,14 @@ mod lifecycle;
 mod navigation;
 
 use std::time::Duration;
+use tauri::Manager;
 
 fn main() {
-    let app = tauri::Builder::default()
+    let shows_window = lifecycle::shows_window_at_launch(
+        std::env::args_os(),
+        voice_api::KEEPS_RUNNING_IN_BACKGROUND,
+    );
+    let builder = tauri::Builder::default()
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("nav-guard")
                 .on_navigation(|_, url| navigation::is_allowed_navigation(url, tauri::is_dev()))
@@ -23,9 +28,18 @@ fn main() {
                     eprintln!("Voice couldn't hide its window: {error}");
                 }
             }
-        })
+        });
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(shows_window);
+    let app = builder
         // Radio links this computer to your others; Voice works without it, so nothing waits on it.
-        .setup(|_| {
+        .setup(move |app| {
+            if shows_window
+                && let Some(window) = app.get_webview_window(lifecycle::MAIN_WINDOW)
+                && let Err(error) = window.show().and_then(|()| window.set_focus())
+            {
+                eprintln!("Voice couldn't show its window: {error}");
+            }
             drop(voice_api::radio::install_on_start());
             // Weekly learning runs while Voice runs; nothing waits on it.
             voice_api::weekly::start_on_launch();
@@ -123,8 +137,6 @@ fn main() {
                 has_visible_windows,
                 ..
             } => {
-                use tauri::Manager;
-
                 if lifecycle::show_main_on_reopen(has_visible_windows)
                     && let Some(window) = _app.get_webview_window(lifecycle::MAIN_WINDOW)
                     && let Err(error) = window

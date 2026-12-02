@@ -2,6 +2,21 @@
 //! hides and Voice keeps running; elsewhere closing it quits, since nothing would bring it back.
 
 pub const MAIN_WINDOW: &str = "main";
+pub const BACKGROUND_ARG: &str = "--background";
+
+/// Voice opens without its window only when it keeps running in the background, since elsewhere
+/// nothing could show the window again.
+pub fn shows_window_at_launch<I, S>(args: I, keeps_running: bool) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    !keeps_running
+        || !args
+            .into_iter()
+            .skip(1)
+            .any(|arg| arg.as_ref() == BACKGROUND_ARG)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseAction {
@@ -25,6 +40,33 @@ pub fn show_main_on_reopen(has_visible_windows: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_without_args_shows_window() {
+        assert!(shows_window_at_launch(std::iter::empty::<&str>(), true));
+    }
+
+    #[test]
+    fn background_launch_hides_window_when_voice_keeps_running() {
+        assert!(!shows_window_at_launch(["voice", "--background"], true));
+    }
+
+    #[test]
+    fn background_launch_shows_window_when_voice_cannot_keep_running() {
+        assert!(shows_window_at_launch(["voice", "--background"], false));
+    }
+
+    #[test]
+    fn program_name_is_not_a_background_arg() {
+        assert!(shows_window_at_launch(["--background"], true));
+    }
+
+    #[test]
+    fn near_misses_are_not_background_args() {
+        for arg in ["--background=1", "--BACKGROUND"] {
+            assert!(shows_window_at_launch(["voice", arg], true));
+        }
+    }
 
     #[test]
     fn main_hides_when_voice_keeps_running() {

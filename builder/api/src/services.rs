@@ -10,6 +10,8 @@ use std::{
 };
 
 pub const FILE: &str = "voice.toml";
+// Must equal the app's lifecycle::BACKGROUND_ARG.
+pub const BACKGROUND_ARG: &str = "--background";
 
 pub fn services_dir(home: &Path) -> PathBuf {
     home.join(".config/awna/services.d")
@@ -257,6 +259,9 @@ impl Processes for System {
         Ok(found)
     }
     fn terminate(&self, pid: i32) -> io::Result<()> {
+        if pid <= 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         // SAFETY: kill takes a process id and signal, with no pointers or ownership transfer.
         if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
             return Ok(());
@@ -273,6 +278,7 @@ impl Processes for System {
         let status = Command::new("/usr/bin/open")
             .args(["-g", "-j"])
             .arg(bundle)
+            .args(["--args", BACKGROUND_ARG])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -328,12 +334,16 @@ pub fn stop_with(
     if pids.is_empty() {
         return Ok(Stopped::NotRunning);
     }
+    let mut terminate_failed = false;
     for pid in pids {
         if let Err(error) = p.terminate(pid)
             && error.raw_os_error() != Some(libc::ESRCH)
         {
-            return Err(failed());
+            terminate_failed = true;
         }
+    }
+    if terminate_failed {
+        return Err(failed());
     }
     let mut elapsed = Duration::ZERO;
     while elapsed < wait && !poll.is_zero() {
@@ -344,9 +354,10 @@ pub fn stop_with(
             return Ok(Stopped::Stopped);
         }
     }
-    Err(failure(
-        "Voice didn't quit within 10 seconds. Quit it from its menu instead.",
-    ))
+    Err(failure(format!(
+        "Voice didn't quit within {} seconds. Quit it from its menu instead.",
+        wait.as_secs()
+    )))
 }
 pub fn host_running(p: &dyn Processes, app: Option<&App>) -> bool {
     app.is_some_and(|app| p.find(&app.executable).is_ok_and(|pids| !pids.is_empty()))

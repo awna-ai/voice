@@ -251,6 +251,32 @@ fn closing_the_window_hides_it_where_voice_keeps_running() {
 }
 
 #[test]
+fn background_start_keeps_the_window_hidden() {
+    let config = json("tauri.conf.json");
+    let main_window = config["app"]["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|window| window["label"] == "main")
+        .unwrap();
+    assert_eq!(main_window["visible"], false);
+    let main = source("src/main.rs");
+    for call in [
+        "lifecycle::shows_window_at_launch(",
+        ".activate_ignoring_other_apps(shows_window)",
+        "set_focus()",
+    ] {
+        assert!(main.contains(call), "missing {call}");
+    }
+    for path in ["../api/src/services.rs", "src/lifecycle.rs"] {
+        assert!(
+            source(path).contains("\"--background\""),
+            "missing argument in {path}"
+        );
+    }
+}
+
+#[test]
 fn app_start_installs_radio_once_off_the_window() {
     let main = source("src/main.rs");
     let call = "drop(voice_api::radio::install_on_start());";
