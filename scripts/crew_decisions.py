@@ -160,71 +160,162 @@ def fence_encode(path):
     return encode("".join(c if c.isascii() else c.casefold() for c in path))
 
 
-# Canonically case-folded cluster keys whose NFC spellings have different all-dash lengths
-# (a scan of cased BMP letters, alone and with U+0300..U+036F; the test rescans it).
-UNJOINED_SPELLINGS = {
-    's\u0301': frozenset({'-', '--'}),
-    's\u0302': frozenset({'-', '--'}),
-    's\u030c': frozenset({'-', '--'}),
-    's\u0323': frozenset({'-', '--'}),
-    's\u0323\u0307': frozenset({'-', '--'}),
-    's\u0326': frozenset({'-', '--'}),
-    's\u0327': frozenset({'-', '--'}),
-    '\u03b1\u0300\u03b9': frozenset({'-', '--'}),
-    '\u03b1\u0301\u03b9': frozenset({'-', '--'}),
-    '\u03b1\u0342': frozenset({'-', '--'}),
-    '\u03b1\u0342\u03b9': frozenset({'-', '--'}),
-    '\u03b5\u0300': frozenset({'-', '--'}),
-    '\u03b5\u0301': frozenset({'-', '--'}),
-    '\u03b5\u0313': frozenset({'-', '--'}),
-    '\u03b5\u0314': frozenset({'-', '--'}),
-    '\u03b7\u0300\u03b9': frozenset({'-', '--'}),
-    '\u03b7\u0301\u03b9': frozenset({'-', '--'}),
-    '\u03b7\u0342': frozenset({'-', '--'}),
-    '\u03b7\u0342\u03b9': frozenset({'-', '--'}),
-    '\u03b9\u0308\u0300': frozenset({'-', '--'}),
-    '\u03b9\u0308\u0301': frozenset({'-', '--'}),
-    '\u03b9\u0308\u0342': frozenset({'-', '--'}),
-    '\u03b9\u0342': frozenset({'-', '--'}),
-    '\u03c1\u0313': frozenset({'-', '--'}),
-    '\u03c1\u0314': frozenset({'-', '--'}),
-    '\u03c5\u0308\u0300': frozenset({'-', '--'}),
-    '\u03c5\u0308\u0301': frozenset({'-', '--'}),
-    '\u03c5\u0308\u0342': frozenset({'-', '--'}),
-    '\u03c5\u0313': frozenset({'-', '--'}),
-    '\u03c5\u0342': frozenset({'-', '--'}),
-    '\u03c9\u0300\u03b9': frozenset({'-', '--'}),
-    '\u03c9\u0301\u03b9': frozenset({'-', '--'}),
-    '\u03c9\u0342': frozenset({'-', '--'}),
-    '\u03c9\u0342\u03b9': frozenset({'-', '--'}),
-    '\u043e\u0308': frozenset({'-', '--'}),
-    '\u043e\u0308\u0301': frozenset({'--', '---'}),
-}
+def _key(text):
+    """Return the decomposed case-folded key APFS uses to compare names."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
 
 
-def unjoined_choices(path):
-    """Claude Code spellings for each NFC cluster, including unjoined case equivalents."""
+def fence_key(path):
+    """Return a fence's key after expanding home and normalizing its written path."""
+    return _key(unicodedata.normalize("NFC", str(Path(path).expanduser())))
+
+
+@functools.lru_cache()
+def key_clusters(key):
+    """Return starters and sorted combining marks, so mark order within a cluster does not matter."""
     clusters = []
-    for char in unicodedata.normalize("NFC", str(Path(path).expanduser())):
-        if unicodedata.combining(char) and clusters:
-            clusters[-1] += char
+    starter, marks = "", []
+    for char in key:
+        if unicodedata.combining(char):
+            marks.append(char)
         else:
-            clusters.append(char)
-    for cluster in clusters:
-        key = unicodedata.normalize("NFD", unicodedata.normalize("NFD", cluster).casefold())
-        if key in UNJOINED_SPELLINGS:
-            yield sorted(UNJOINED_SPELLINGS[key])
-        else:
-            yield [re.sub(r"[^A-Za-z0-9]", "-", cluster)]
+            if starter or marks:
+                clusters.append((starter, tuple(sorted(marks))))
+            starter, marks = char, []
+    if starter or marks:
+        clusters.append((starter, tuple(sorted(marks))))
+    return tuple(clusters)
 
 
-def unjoined_spellings(path):
-    """Every alternate unjoined spelling, stable and deduplicated, except encode(path)."""
-    spellings = ("",)
-    for choices in unjoined_choices(path):
-        spellings = tuple(dict.fromkeys(prefix + suffix for prefix in spellings for suffix in choices))
-    plain = encode(path)
-    return tuple(spelling for spelling in spellings if spelling != plain)
+def utf16_units(char):
+    """Return how many dashes Claude Code writes for a non-ASCII character."""
+    return 2 if ord(char) > 0xffff else 1
+
+
+@functools.cache
+def key_producers():
+    """Return the NFC characters that cover more of a key than one non-ASCII code point.
+    Scan only on first use; ordinary code points are handled directly by the matcher.
+    """
+    producers = defaultdict(set)
+    for cp in range(0x110000):
+        if 0xd800 <= cp <= 0xdfff:
+            continue
+        char = chr(cp)
+        if char.isascii() and char.isalnum():
+            continue
+        if not unicodedata.decomposition(char) and char.casefold() == char:
+            continue
+        if unicodedata.normalize("NFC", char) != char:
+            continue
+        key = _key(char)
+        if key == char or (len(key) == 1 and not key.isascii()):
+            continue
+        clusters = key_clusters(key)
+        ascii = any(ch.isascii() and ch.isalnum() for ch in key)
+        producers[clusters[0][0]].add((clusters, utf16_units(char), ascii))
+    return {starter: tuple(sorted(entries)) for starter, entries in producers.items()}
+
+
+@functools.lru_cache(maxsize=4096)
+def key_in(key, name, *, anchored=False):
+    """True when name holds a typed spelling of key, matching each cluster without expanding spellings.
+    A final dash covering ASCII letters must end the name or precede another dash.
+    """
+    clusters = key_clusters(key)
+    if not clusters:
+        return True
+    producers = key_producers()
+
+    def state(i, done=False, marks=None):
+        if marks is None and i < len(clusters):
+            marks = clusters[i][1]
+            done = not clusters[i][0]
+        while i < len(clusters) and done and not marks:
+            i += 1
+            if i < len(clusters):
+                done, marks = not clusters[i][0], clusters[i][1]
+        return i, done, marks, None
+
+    def subtract(marks, covered):
+        remaining = list(marks)
+        for mark in covered:
+            if mark not in remaining:
+                return None
+            remaining.remove(mark)
+        return tuple(remaining)
+
+    dash_steps = {}
+
+    def dashed(current):
+        if current in dash_steps:
+            return dash_steps[current]
+        i, done, marks, half = current
+        if half is not None:
+            return (half,)
+        steps = []
+
+        def cover(target, units, ascii=False):
+            # Keep the end-boundary rule until the second UTF-16 unit has been consumed.
+            steps.append(((i, done, marks, (target, ascii)), False) if units == 2 else (target, ascii))
+
+        starter = clusters[i][0]
+        if not done and not (starter.isascii() and starter.isalnum()):
+            cover(state(i, True, marks), utf16_units(starter))
+        if done:
+            for mark in set(marks):
+                cover(state(i, True, subtract(marks, (mark,))), utf16_units(mark))
+        for produced, units, ascii in producers.get("" if done else starter, ()):
+            if done:
+                if len(produced) != 1:
+                    continue
+                remaining = subtract(marks, produced[0][1])
+                if remaining is not None:
+                    cover(state(i, True, remaining), units, ascii)
+                continue
+            last = i + len(produced) - 1
+            if last >= len(clusters):
+                continue
+            remaining = []
+            for offset, (produced_starter, produced_marks) in enumerate(produced):
+                cluster_starter, cluster_marks = clusters[i + offset]
+                leftover = subtract(marks if offset == 0 else cluster_marks, produced_marks)
+                if produced_starter != cluster_starter or leftover is None:
+                    break
+                remaining.extend(leftover)
+            else:
+                cover(state(last, True, tuple(sorted(remaining))), units, ascii)
+        dash_steps[current] = tuple(steps)
+        return dash_steps[current]
+
+    start = state(0)
+    states = set()
+    pending = False
+    for position, char in enumerate(name):
+        if pending and char == "-":
+            return True
+        pending = False
+        if not anchored or position == 0:
+            states.add(start)
+        reached = set()
+        for current in states:
+            i, done, marks, half = current
+            if char == "-":
+                steps = dashed(current)
+            elif half is None and not done and clusters[i][0] == char and char.isascii() and char.isalnum():
+                steps = ((state(i, True, marks), False),)
+            else:
+                continue
+            for target, ascii in steps:
+                if target[0] == len(clusters):
+                    if ascii:
+                        pending = True
+                    else:
+                        return True
+                else:
+                    reached.add(target)
+        states = reached
+    return pending
 
 
 def fence_encodings(path):
@@ -314,6 +405,9 @@ class CompartmentMap(dict):
     _name_spellings = None
     _folder_spellings = None
     _stored_spellings = None
+    _folder_keys = None
+    _stored_keys = None
+    _name_keys = None
     _resolved_home = None
     _lexical_fenced_roots = None
     _hub_children = None
@@ -343,10 +437,6 @@ def check_compartments(c):
         fail("fenced")
     for value in c["fenced"]:
         path(value, "fenced")
-        if math.prod(len(choices) for choices in unjoined_choices(value)) > 64:
-            raise CompartmentConfigError(
-                f"compartments: the fenced folder {shown(value)} has too many letters that can be typed more than one way; "
-                "Voice can't fence it reliably. Rename the folder or fence the folder around it.")
     if "follow" in c:
         if not isinstance(c["follow"], list):
             fail("follow")
@@ -658,12 +748,23 @@ def fence_folder_spellings(c):
     cached = getattr(c, "_folder_spellings", None)
     if cached is not None:
         return cached
-    spellings = tuple(dict.fromkeys(fold(s) for f in c["fenced"]
+    spellings = tuple(dict.fromkeys(s for f in c["fenced"]
                                    for path in (f, os.path.abspath(Path(f).expanduser()))
-                                   for s in (encode(path), *fence_encodings(path), *unjoined_spellings(path))))
+                                   for s in (fold(encode(path)), *map(fold, fence_encodings(path)))))
     if isinstance(c, CompartmentMap):
         c._folder_spellings = spellings
     return spellings
+
+
+def fence_folder_keys(c):
+    """Return fence keys as written and made absolute, once per validated map."""
+    cached = getattr(c, "_folder_keys", None)
+    if cached is None:
+        cached = tuple(dict.fromkeys(fence_key(path) for f in c["fenced"]
+                                     for path in (f, os.path.abspath(Path(f).expanduser()))))
+        if isinstance(c, CompartmentMap):
+            c._folder_keys = cached
+    return cached
 
 
 def fence_folder_runs(c):
@@ -682,7 +783,8 @@ def folder_fenced(c, folded):
     """True when a folded folder spelling (fold(encode(path)), Claude Code's transcript folder name) holds a
     fence's spelling. Reads no file or folder."""
     runs = fence_folder_runs(c)
-    return any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c))
+    return (any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c)) or
+            any(key_in(k, folded) for k in fence_folder_keys(c)))
 
 
 def stored_fence_spellings(c):
@@ -690,13 +792,25 @@ def stored_fence_spellings(c):
     cached = getattr(c, "_stored_spellings", None)
     if cached is None:
         spellings = (*fence_folder_spellings(c),
-                     *(fold(s) for root in fenced_forms(c, "/")
-                       for s in (encode(root), *fence_encodings(root), *unjoined_spellings(root))))
+                     *(s for root in fenced_forms(c, "/")
+                       for s in (fold(encode(root)), *map(fold, fence_encodings(root)))))
         home = fold(encode(Path.home()))
         cached = tuple(dict.fromkeys((*spellings, *(s[len(home):] for s in spellings
                                                    if s.startswith(home + "-")))))
         if isinstance(c, CompartmentMap):
             c._stored_spellings = cached
+    return cached
+
+
+def stored_fence_keys(c):
+    """Return fence keys including resolved roots and tails beneath another computer's home."""
+    cached = getattr(c, "_stored_keys", None)
+    if cached is None:
+        keys = (*fence_folder_keys(c), *(fence_key(root) for root in fenced_forms(c, "/")))
+        home = fence_key(Path.home())
+        cached = tuple(dict.fromkeys((*keys, *(k[len(home):] for k in keys if k.startswith(home + "/")))))
+        if isinstance(c, CompartmentMap):
+            c._stored_keys = cached
     return cached
 
 
@@ -714,7 +828,8 @@ def stored_fence_runs(c):
 def stored_folder_fenced(c, folded):
     """Check a stored spelling lexically, including fences under another home."""
     runs = stored_fence_runs(c)
-    return any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c))
+    return (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
+            any(key_in(k, folded) for k in stored_fence_keys(c)))
 
 
 def folder_compartment(c, folder_name):
@@ -857,13 +972,12 @@ def fence_name_spellings(c):
     def spellings(f):
         parts, home = fence_parts(f)
         full_plain = fold(encode(f))
-        encodings = (*fence_encodings(f), *unjoined_spellings(f))
-        full_folded = tuple(map(fold, encodings))
-        for spelling in (folded_project_name(encode(f)), *map(folded_project_name, encodings)):
+        full_folded = tuple(map(fold, fence_encodings(f)))
+        for spelling in (folded_project_name(encode(f)), *map(folded_project_name, fence_encodings(f))):
             yield spelling
             if spelling.startswith("."):
                 yield "--" + spelling[1:]
-        for enc in (encode(f), *encodings):
+        for enc in (encode(f), *fence_encodings(f)):
             match = re.search(r"--claude(-worktrees)?$", enc, re.I)
             if match:
                 spelling = folded_project_name(enc[:match.start()])
@@ -884,6 +998,27 @@ def fence_name_spellings(c):
     return result
 
 
+def fence_name_keys(c):
+    """Return full fence keys and the tails project names keep, once per validated map."""
+    cached = getattr(c, "_name_keys", None)
+    if cached is not None:
+        return cached
+    home = fence_key(Path.home()) + "/"
+
+    def keys(fence):
+        key = fence_key(os.path.abspath(Path(fence).expanduser()))
+        stripped = re.sub(r"/\.claude(?:/worktrees)?$", "", key)
+        for full in dict.fromkeys((key, stripped)):
+            yield full
+            tail = full[len(home):] if full.startswith(home) else re.sub(r"^/(users|home)/[^/]+/", "", full)
+            yield re.sub(r"^projects/", "", tail)
+
+    cached = tuple(dict.fromkeys(k for f in c["fenced"] for k in keys(f)))
+    if isinstance(c, CompartmentMap):
+        c._name_keys = cached
+    return cached
+
+
 def project_fenced(c, project):
     """True when a record's project name may come from a fenced folder. The name is all a stored record
     keeps, so a fence on a folder project_name drops from every name (home, ~/projects, or above one)
@@ -897,7 +1032,11 @@ def project_fenced(c, project):
     pinned = "/" + dotless if folded.startswith(".") else None
     return every or any(dashed_in(s, folded, runs) or dashed_in(s, dotless, runs) or
                         (pinned is not None and s.startswith(".") and dashed_in("/-" + s[1:], pinned, runs))
-                        for s in spellings)
+                        for s in spellings) or any(
+                            not k or (key_in(k, folded) or key_in(k, dotless)
+                                      if k[0].isascii() and k[0].isalnum() else
+                                      folded.startswith(".") and key_in(k, dotless, anchored=True))
+                            for k in fence_name_keys(c))
 
 
 def record_compartment(c, record):
