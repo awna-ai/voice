@@ -3206,6 +3206,47 @@ class Compartments(unittest.TestCase):
             with self.subTest(fence=fence, comparison="record"):
                 self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
 
+    def test_fence_spellings_keep_every_pair_the_nfc_spelling_matched(self):
+        # stored=False: a cwd typed with a separate accent spells more dashes than any fence spelling, so only the
+        # path check fenced it before VF50 too (VF50b).
+        for fence, cwd, stored in (("~/projects/work/\u0390x", "~/projects/work/\u03aa\u0301x", False),
+                                   ("~/projects/work/\u03aa\u0301x", "~/projects/work/\u0390x", True),
+                                   ("~/projects/work/\u015bx", "~/projects/work/\u017f\u0301x", False),
+                                   ("~/projects/work/\u03adx", "~/projects/work/\u03f5\u0301x", False),
+                                   ("~/projects/work/a\u03aa\u0301x", "~/projects/work/a\u0390x", True),
+                                   ("~/projects/work/a\u017f\u0327x", "~/projects/work/as\u0327x", True)):
+            self.config["fenced"] = ["~/garden-club", fence]
+            c = self.c.check_compartments(self.config)
+            with self.subTest(fence=fence, cwd=cwd, comparison="path"):
+                self.assertEqual(self.c.path_compartment(c, Path(cwd).expanduser(), os.getcwd(),
+                                                        resolve=False), "fenced")
+            if not stored:
+                continue
+            folder = self.c.encode(cwd)
+            with self.subTest(fence=fence, cwd=cwd, comparison="stored_folder"):
+                self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+            with self.subTest(fence=fence, cwd=cwd, comparison="project"):
+                self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
+
+    def test_fence_encodings_share_a_spelling_for_every_equal_pair(self):
+        groups = {}
+        for cp in range(0x41, 0x10000):
+            char = chr(cp)
+            if char.casefold() == char and char.upper() == char:
+                continue
+            for mark in ("", *(chr(mark) for mark in range(0x0300, 0x0370))):
+                text = char + mark
+                key = unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+                groups.setdefault(key, []).append(text)
+        failures = []
+        for group in groups.values():
+            spellings = [(text, tuple(map(self.c.fold, self.c.fence_encodings(text)))) for text in group]
+            for index, (a, encodings_a) in enumerate(spellings):
+                for b, encodings_b in spellings[index + 1:]:
+                    if not any(x == y for x, y in zip(encodings_a, encodings_b)):
+                        failures.append((a, b))
+        self.assertEqual(failures, [])
+
     def test_fence_matches_a_multi_character_fold(self):
         for fence, cwd in (("~/projects/work/i\u0307x", "~/projects/work/\u0130x"),
                            ("~/projects/work/\u0565\u0582-notes", "~/projects/work/\u0587-notes"),

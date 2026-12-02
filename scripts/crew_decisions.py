@@ -155,10 +155,18 @@ def encode(path):
 
 
 def fence_encode(path):
-    """encode(path), each non-ASCII character case-folded first: APFS opens ſ as s and ß as ss. Not normalized
-    again after folding: NFC would turn ǰ's fold, j plus U+030C, back into ǰ, while a cwd typed J̌ keeps two."""
+    """encode(path), each non-ASCII character case-folded first: APFS opens ſ as s and ß as ss."""
     path = unicodedata.normalize("NFC", str(Path(path).expanduser()))
-    return re.sub(r"[^A-Za-z0-9]", "-", "".join(c if c.isascii() else c.casefold() for c in path))
+    return encode("".join(c if c.isascii() else c.casefold() for c in path))
+
+
+def fence_encodings(path):
+    """fence_encode(path), and the same folded spelling not normalized again. NFC turns ǰ's fold (j plus U+030C)
+    back into ǰ, while a cwd typed J̌ keeps two characters; without NFC, ΐ and Ϊ́ spell apart. Any two names APFS
+    opens as one folder share at least one of the two (a scan of every cased letter, alone and with one mark)."""
+    folded = "".join(c if c.isascii() else c.casefold()
+                     for c in unicodedata.normalize("NFC", str(Path(path).expanduser())))
+    return fence_encode(path), re.sub(r"[^A-Za-z0-9]", "-", folded)
 
 
 # fold(c) of every non-ASCII character c whose fold is ASCII letters: ſ→s, K (Kelvin)→k, ß and ẞ→ss,
@@ -187,12 +195,17 @@ def fold_runs(texts):
     its mark doesn't hide it."""
     folded = [unicodedata.normalize("NFD", fold(str(text))) for text in texts]
     runs = set(FOLDS_TO_ASCII)
+    groups = {}
     for key, run in MULTI_FOLDS.items():
         key = unicodedata.normalize("NFD", key)
-        marks = {ch for ch in key if unicodedata.combining(ch)}
-        if any(key in "".join(ch for ch in text if not unicodedata.combining(ch) or ch in marks)
-               for text in folded):
-            runs.add(run)
+        marks = frozenset(ch for ch in key if unicodedata.combining(ch))
+        groups.setdefault(marks, []).append((key, run))
+    for marks, keys in groups.items():
+        filtered = ["".join(ch for ch in text if not unicodedata.combining(ch) or ch in marks)
+                    for text in folded]
+        for key, run in keys:
+            if any(key in text for text in filtered):
+                runs.add(run)
     return frozenset(runs)
 
 
@@ -407,7 +420,8 @@ class FenceRoots(tuple):
     """Fence spellings and their folded comparisons, prepared once per member."""
     def __new__(cls, roots):
         value = super().__new__(cls, roots)
-        value.comparisons = tuple((tuple(map(fold, root.parts)), fold(fence_encode(root))) for root in value)
+        value.comparisons = tuple((tuple(map(fold, root.parts)),
+                                   tuple(map(fold, fence_encodings(root)))) for root in value)
         return value
 
 
@@ -416,8 +430,9 @@ def matches_fence(path, roots):
         return False
     comparisons = roots.comparisons if isinstance(roots, FenceRoots) else FenceRoots(roots).comparisons
     parts = tuple(map(fold, path.parts))
-    encoded = fold(fence_encode(path))
-    return any(parts[:len(root)] == root or spelling in encoded for root, spelling in comparisons)
+    encoded = tuple(map(fold, fence_encodings(path)))
+    return any(parts[:len(root)] == root or any(s in e for s, e in zip(spellings, encoded))
+               for root, spellings in comparisons)
 
 
 def lexical_fences(c, cwd):
@@ -574,7 +589,7 @@ def fence_folder_spellings(c):
         return cached
     spellings = tuple(dict.fromkeys(s for f in c["fenced"]
                                    for path in (f, os.path.abspath(Path(f).expanduser()))
-                                   for s in (fold(encode(path)), fold(fence_encode(path)))))
+                                   for s in (fold(encode(path)), *map(fold, fence_encodings(path)))))
     if isinstance(c, CompartmentMap):
         c._folder_spellings = spellings
     return spellings
@@ -605,7 +620,7 @@ def stored_fence_spellings(c):
     if cached is None:
         spellings = (*fence_folder_spellings(c),
                      *(s for root in fenced_forms(c, "/")
-                       for s in (fold(encode(root)), fold(fence_encode(root)))))
+                       for s in (fold(encode(root)), *map(fold, fence_encodings(root)))))
         home = fold(encode(Path.home()))
         cached = tuple(dict.fromkeys((*spellings, *(s[len(home):] for s in spellings
                                                    if s.startswith(home + "-")))))
@@ -771,12 +786,12 @@ def fence_name_spellings(c):
     def spellings(f):
         parts, home = fence_parts(f)
         full_plain = fold(encode(f))
-        full_folded = fold(fence_encode(f))
-        for spelling in (folded_project_name(encode(f)), folded_project_name(fence_encode(f))):
+        full_folded = tuple(map(fold, fence_encodings(f)))
+        for spelling in (folded_project_name(encode(f)), *map(folded_project_name, fence_encodings(f))):
             yield spelling
             if spelling.startswith("."):
                 yield "--" + spelling[1:]
-        for enc in (encode(f), fence_encode(f)):
+        for enc in (encode(f), *fence_encodings(f)):
             match = re.search(r"--claude(-worktrees)?$", enc, re.I)
             if match:
                 spelling = folded_project_name(enc[:match.start()])
@@ -789,7 +804,7 @@ def fence_name_spellings(c):
             if spelling.startswith("."):
                 yield "--" + spelling[1:]
         yield full_plain
-        yield full_folded
+        yield from full_folded
     spellings = tuple(dict.fromkeys(s for f in c["fenced"] for s in spellings(f)))
     result = (spellings, any(fence_strips_from_names(f) for f in c["fenced"]) or "" in spellings)
     if isinstance(c, CompartmentMap):

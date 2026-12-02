@@ -778,9 +778,13 @@ fold as the same folder, and Claude Code spells such a character in a cwd as one
 also stand for such a fold's spelling (`MULTI_FOLDS`), but only when one of the map's fences holds that fold once
 folded (`fold_runs`; a combining mark between the fold's letter and its mark doesn't hide it). The fences are read as
 written and made absolute; stored records are also checked against each fence's real parent folder, through its
-links. A map with no such fence matches exactly as before, so `~/.config` alone never fences `app-config`. The runs
+links. A map whose fences hold no such fold gets no new runs, so `~/.config` alone never fences `app-config`. The runs
 apply to the whole map: once one fence holds `ἀι` (or Greek `και`, or `եւ`), a `-` may stand for any two characters
 spelled `--` in every fence, and `~/.config` then also fences a record of `app-config`. That over-match fails closed
 and is accepted, like VF43's. A project whose name starts with such a fold is matched from its first character.
-`fence_encode` no longer normalizes again after folding, so a fence `~/ǰx` also fences a cwd typed `~/J̌x`, whose
-capital has no single character; this closes VF42's capital-letter case. `FOLDS_TO_ASCII` stays on for every map.
+A fence is spelled both ways after folding, normalized to NFC and not, so a fence `~/ǰx` also fences a cwd
+typed `~/J̌x`, whose capital has no single character, and still fences everything the NFC spelling alone did.
+This closes VF42's capital-letter case, with one gap left (VF50b): a stored record of a cwd typed with a
+letter and a separate accent that NFC can't join, such as `Ϊ́` for `ΐ`, `ſ́` for `ś` or `ϵ́` for `έ`, spells more
+dashes than any fence spelling and is still missed; the path check does fence it. `FOLDS_TO_ASCII` stays on for
+every map.
