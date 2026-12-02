@@ -3207,12 +3207,10 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
 
     def test_fence_spellings_keep_every_pair_the_nfc_spelling_matched(self):
-        # stored=False: a cwd typed with a letter and a separate accent NFC can't join is spelled with a number of
-        # dashes no fence spelling has, so only the path check fenced it before VF50 too (VF50b).
-        for fence, cwd, stored in (("~/projects/work/\u0390x", "~/projects/work/\u03aa\u0301x", False),
+        for fence, cwd, stored in (("~/projects/work/\u0390x", "~/projects/work/\u03aa\u0301x", True),
                                    ("~/projects/work/\u03aa\u0301x", "~/projects/work/\u0390x", True),
-                                   ("~/projects/work/\u015bx", "~/projects/work/\u017f\u0301x", False),
-                                   ("~/projects/work/\u03adx", "~/projects/work/\u03f5\u0301x", False),
+                                   ("~/projects/work/\u015bx", "~/projects/work/\u017f\u0301x", True),
+                                   ("~/projects/work/\u03adx", "~/projects/work/\u03f5\u0301x", True),
                                    ("~/projects/work/a\u03aa\u0301x", "~/projects/work/a\u0390x", True),
                                    ("~/projects/work/a\u017f\u0327x", "~/projects/work/as\u0327x", True)):
             self.config["fenced"] = ["~/garden-club", fence]
@@ -3227,6 +3225,81 @@ class Compartments(unittest.TestCase):
                 self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
             with self.subTest(fence=fence, cwd=cwd, comparison="project"):
                 self.assertEqual(self.c.record_compartment(c, {"project": self.c.project_name(folder)}), "fenced")
+
+    def test_unjoined_stored_checks(self):
+        for fence, cwd in (("~/projects/work/a\u0390x-lab", "~/projects/work/a\u03aa\u0301x-lab"),
+                           ("~/projects/work/\u015bx", "~/projects/work/\u017f\u0301x"),
+                           ("~/projects/work/\u03adx", "~/projects/work/\u03f5\u0301x"),
+                           ("~/projects/work/\u04e7x", "~/projects/work/\u041e\u0308x")):
+            self.config["fenced"] = [fence]
+            m = self.save_config()
+            c = m.compartments
+            folder = self.c.encode(cwd)
+            stored = self.c.fold(folder)
+            with self.subTest(fence=fence, seam="folder"):
+                self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+            with self.subTest(fence=fence, seam="stored"):
+                self.assertTrue(self.c.stored_folder_fenced(c, stored))
+            for record in ({"project": self.c.project_name(folder)},
+                           {"project": "work", "compartment": "p:" + self.c.project_name(folder)},
+                           {"project": "work", "compartment": "work", "fence_folder": stored},
+                           {"project": "work", "compartment": "work", "fence_folder_resolved": stored}):
+                with self.subTest(fence=fence, record=record):
+                    self.assertEqual(self.c.record_compartment(c, record), "fenced")
+            for field in ("fence_folder", "fence_folder_resolved"):
+                with self.subTest(fence=fence, seam="live", field=field):
+                    self.assertEqual(self.c.live_record(m, self.live_line(**{field: stored})), "in a fenced folder")
+            with self.subTest(fence=fence, seam="another home"):
+                other = self.c.fold(self.c.encode("/Users/other" + cwd[1:]))
+                self.assertTrue(self.c.stored_folder_fenced(c, other))
+
+    def test_unjoined_spellings_rescan(self):
+        groups = {}
+        for cp in range(0x41, 0x10000):
+            char = chr(cp)
+            if char.casefold() == char and char.upper() == char:
+                continue
+            for mark in ("", *(chr(mark) for mark in range(0x0300, 0x0370))):
+                text = char + mark
+                key = unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+                spelling = re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", text))
+                groups.setdefault(key, set()).add(spelling)
+        expected = {key: frozenset(values) for key, values in groups.items()
+                    if len(values) > 1 and all(set(value) == {"-"} for value in values)}
+        self.assertEqual(getattr(self.c, "UNJOINED_SPELLINGS", None), expected)
+
+    def test_unjoined_spellings_overmatch(self):
+        self.assertTrue(hasattr(self.c, "unjoined_spellings"), "unjoined_spellings is missing")
+        for fence in ("~/garden-club", "~/projects/work/notes"):
+            with self.subTest(fence=fence):
+                self.assertEqual(self.c.unjoined_spellings(fence), ())
+        fence = "~/projects/work/a\u0390x-lab"
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        self.assertEqual(self.c.unjoined_spellings(fence), (self.c.encode("~/projects/work/a--x-lab"),))
+        for name, expected in (("a-x-lab", True), ("a--x-lab", True), ("a---x-lab", True),
+                               ("a----x-lab", False), ("ab-x-lab", False)):
+            with self.subTest(name=name):
+                self.assertEqual(self.c.folder_compartment(c, self.c.encode("~/projects/work/" + name)) == "fenced",
+                                 expected)
+
+    def test_unjoined_spellings_leave_path_checks_unchanged(self):
+        with self.subTest(check="ASCII fence"):
+            self.assertFalse(self.c.matches_fence(Path("/tmp/a\u0390x"), [Path("/tmp/a--x")]))
+        with self.subTest(check="candidate expansion"):
+            with patch.object(self.c, "unjoined_spellings", side_effect=AssertionError("expanded a candidate path")):
+                self.assertFalse(self.c.matches_fence(Path("/tmp/" + "\u015ba" * 12), [Path("/tmp/notes")]))
+
+    def test_unjoined_spellings_cap(self):
+        fence = "~/projects/work/" + "\u015b" * 7
+        self.config["fenced"] = [fence]
+        expected = (f"compartments: the fenced folder {fence} has too many letters that can be typed more than one way; "
+                    "Voice can't fence it reliably. Rename the folder or fence the folder around it.")
+        with self.assertRaises(self.c.CompartmentConfigError) as caught:
+            self.c.check_compartments(self.config)
+        self.assertEqual(str(caught.exception), expected)
+        self.config["fenced"] = ["~/projects/work/" + "\u015b" * 6]
+        self.assertEqual(self.c.check_compartments(self.config)["fenced"], self.config["fenced"])
 
     def test_fence_encodings_share_a_spelling_for_every_equal_pair(self):
         groups = {}
