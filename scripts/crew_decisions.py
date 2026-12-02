@@ -11,6 +11,8 @@ Every command reads a member config: `crew_decisions.py --member crew/<name>/mem
 member and the principal, the state dir, the gate mark word (`(Recommended · <Name>)`), the
 principal's pronouns, and the privacy filters (excluded folders, personal topics, secrets, pasted prompts).
 A fenced folder that is itself a link refuses the whole compartment map (exit 2).
+"compartments": true in member.json says the map is on the computer that builds the assistant; there
+private.json's "compartments" path replaces it, and anywhere else every command refuses (exit 2).
 "follow" lists the folders whose links Voice may follow on a fenced folder's path; any other link
 outside the home folder's own path stops the load before Voice reads it.
 The optional `todo_command` (an argv list whose first element is an absolute or ~/ path) gets one
@@ -321,7 +323,13 @@ def check_compartments(c):
     return checked
 
 
+MAP_ELSEWHERE = ("compartments: this assistant's compartment map is on the computer that builds it, "
+                 "not this one, so nothing here reads its history. Run this command on that computer.")
+
+
 def read_compartments(value, base):
+    if value is True:
+        raise CompartmentConfigError(MAP_ELSEWHERE)
     if not isinstance(value, str) or not value:
         raise CompartmentConfigError("compartments: expected a file path")
     path = Path(value).expanduser()
@@ -1082,6 +1090,8 @@ def load_member(config):
     compartments = None
     if "compartments" in config:
         value = config["compartments"]
+        if value is True:
+            raise CompartmentConfigError(MAP_ELSEWHERE)
         if isinstance(value, str) and not value.startswith(("/", "~/")):
             raise Failed("compartments: a path given to load_member must be absolute or start with ~/")
         compartments = read_compartments(value, Path.cwd()) if isinstance(value, str) else check_compartments(value)

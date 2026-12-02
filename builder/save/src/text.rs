@@ -73,6 +73,16 @@ pub fn links_in_folder(rel: &str) -> String {
     let (prefix, suffix) = LINKS_IN_FOLDER;
     format!("{prefix}{rel}{suffix}")
 }
+pub const COMPARTMENTS_ONLY_HERE: &str = "This assistant's compartment map is set only in private.json on this computer, so your other computers would still send their history. Add \"compartments\": true to member.json, then save again.";
+pub const COMPARTMENTS_IN_MEMBER: &str = "member.json holds this assistant's compartment map itself, and saving it would put the names of its fenced folders in the saved copy, so Voice won't save this folder. Move the map into its own file outside the assistant's folder, point private.json at it, and put \"compartments\": true in member.json.";
+const COMPARTMENT_MAP_IN_FOLDER: (&str, &str) = (
+    "",
+    " is this assistant's compartment map, and saving it would put the names of its fenced folders in the saved copy, so Voice won't save this folder. Move it out of the assistant's folder, point private.json at it, then save again.",
+);
+pub fn compartment_map_in_folder(rel: &str) -> String {
+    let (prefix, suffix) = COMPARTMENT_MAP_IN_FOLDER;
+    format!("{prefix}{rel}{suffix}")
+}
 pub fn saved_github(full: &str) -> String {
     format!("Saved to {full} on GitHub.")
 }
@@ -135,6 +145,8 @@ pub fn is_said(message: &str) -> bool {
         NO_SAFE_STORE,
         KEYCHAIN_FAILED,
         GITHUB_UNREACHABLE,
+        COMPARTMENTS_ONLY_HERE,
+        COMPARTMENTS_IN_MEMBER,
     ]
     .contains(&message)
         || (message.starts_with("Voice saves ")
@@ -157,6 +169,7 @@ pub fn is_said(message: &str) -> bool {
             REPO_NAME_TAKEN,
             PRIVACY_HITS,
             LINKS_IN_FOLDER,
+            COMPARTMENT_MAP_IN_FOLDER,
             PUSH_FAILED,
             BRANCH_IN_USE,
         ]

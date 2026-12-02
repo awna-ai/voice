@@ -10,4 +10,5 @@ pub mod flow;
 pub mod git;
 pub mod record;
 
+mod compartments;
 pub mod computer;

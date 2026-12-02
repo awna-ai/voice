@@ -300,6 +300,7 @@ fn list(
 }
 
 pub fn folder_files(folder: &Path) -> Result<Vec<PathBuf>> {
+    crate::compartments::check(folder)?;
     let mut files = Vec::new();
     list(
         folder,
