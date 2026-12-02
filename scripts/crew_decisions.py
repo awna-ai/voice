@@ -1565,7 +1565,21 @@ def mining_filter(m, compartment, key):
     return m.compartments.filters.get(compartment, {}).get(key, fallback)
 
 
-def record_cwd_drop_reason(m, record, *, excluded=None):
+def cwd_resolution(c, spelling_path, cache):
+    """The folded spelling of a message's absolute cwd with its links followed, as `record` resolves work, and
+    whether that path is fenced. Nothing inside a fence is looked at (walk_resolve checks each part before
+    lstat). A cwd that can't be walked is fenced: a mined record fails closed."""
+    key = str(spelling_path)
+    if key not in cache:
+        try:
+            resolved, fenced = safe_resolve(c, spelling_path, "/")
+            cache[key] = (fold(encode(resolved)), fenced)
+        except (OSError, ValueError, RecursionError):
+            cache[key] = (None, True)
+    return cache[key]
+
+
+def record_cwd_drop_reason(m, record, *, excluded=None, resolutions=None):
     cwd = record.get("cwd")
     if not isinstance(cwd, str) or not cwd:
         return None
@@ -1574,6 +1588,10 @@ def record_cwd_drop_reason(m, record, *, excluded=None):
     if c is not None and (folder_compartment(c, cwd_folder) == "fenced" or
             matches_fence(Path(os.path.abspath(os.path.expanduser(cwd))), lexical_fences(c, os.getcwd()))):
         return "fenced"
+    if c is not None and resolutions is not None:
+        spelling_path = lexical_path(cwd, None)
+        if spelling_path is not None and cwd_resolution(c, spelling_path, resolutions)[1]:
+            return "fenced"
     if (m.excluded if excluded is None else excluded).search(cwd_folder):
         return "excluded"
     return None
@@ -1582,6 +1600,7 @@ def record_cwd_drop_reason(m, record, *, excluded=None):
 def cmd_mine(m, args):
     root = transcript_root(m, args.projects)
     kept, excluded, dropped, fenced, duplicates = {}, 0, Counter(), 0, 0
+    resolutions = {}
     for folder in sorted(root.iterdir()):
         compartment = transcript_compartment(m, folder)
         if compartment == "fenced":
@@ -1602,7 +1621,8 @@ def cmd_mine(m, args):
             records = read_session(path)
             allowed = []
             for record in records:
-                reason = record_cwd_drop_reason(m, record, excluded=override_excluded if admitted else None)
+                reason = record_cwd_drop_reason(m, record, excluded=override_excluded if admitted else None,
+                                                resolutions=resolutions)
                 if reason:
                     dropped[reason] += 1
                 else:
@@ -1626,6 +1646,10 @@ def cmd_mine(m, args):
                 spelling_path = lexical_path(cwd, None) if isinstance(cwd, str) and cwd else None
                 if spelling_path is not None:
                     h["fence_folder"] = fold(encode(spelling_path))
+                    if m.compartments is not None:
+                        resolved_spelling, _ = cwd_resolution(m.compartments, spelling_path, resolutions)
+                        if resolved_spelling is not None and resolved_spelling != h["fence_folder"]:
+                            h["fence_folder_resolved"] = resolved_spelling
                 if m.compartments is not None:
                     h["compartment"] = session_compartment
                 own_record = (session_compartment == compartment and

@@ -756,3 +756,14 @@ records from `similar` and drops live lines; `chunk`, `split`, `merge` and `shin
 (VF52). `chunk` leaves the spelling out of labeling files.
 Pre-VF48 records gain the spelling on re-mine; older relative-work live lines are dropped under any fence.
 The full path spelling, home included, stays in the member's private state. Rust writes the same spelling.
+
+## 2026-12-02: a mined message's cwd is resolved through its links, as `record`'s work is (VF51)
+
+Under a compartment map, `mine` follows the links on each message's cwd the way `record` follows them on
+`work`: each part is checked against the fences before it is looked at, so nothing inside a fence is read. A
+message whose resolved cwd is fenced is dropped as a fenced record, and the record keeps the resolved spelling
+as `fence_folder_resolved` beside `fence_folder` when the two differ, so a fence added later still hides it,
+whichever spelling the fence uses. A cwd whose links can't be followed (a part that is a file, a folder it may
+not read) is dropped too. Without a map nothing is resolved and no new field is written, as in Rust's `mine`;
+records mined before the member had a map keep only the written spelling until they are mined again under
+the map. `follow` limits the links a fence's own path may use when the map loads; it does not limit a cwd's.
