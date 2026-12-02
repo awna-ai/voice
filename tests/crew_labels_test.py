@@ -64,6 +64,36 @@ class Labels(unittest.TestCase):
             self.assertNotIn(answer, held)
         self.assertIn("3 train records in 2 chunks, 1 held-out questions in 1 chunks", proc.stdout)
 
+    def test_chunk_rerun_removes_only_earlier_regular_chunks(self):
+        self.ok(self.crew("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "1"))
+        chunks = self.h.root / "chunks"
+        # Make the upper-case sentinel a distinct entry on case-insensitive filesystems too.
+        (chunks / "train-02.jsonl").unlink()
+        keep = ("notes.jsonl", "train-01.jsonl.bak", "TRAIN-02.jsonl", "train-.jsonl", "train-١.jsonl")
+        for name in keep:
+            (chunks / name).write_text("keep")
+        (chunks / "train-09.jsonl").mkdir()
+        (chunks / "train-09.jsonl/nested.jsonl").write_text("nested")
+        target = self.h.root / "outside.jsonl"
+        target.write_text("outside stays unchanged")
+        link = chunks / "heldout-07.jsonl"
+        link.symlink_to(target)
+        self.ok(self.crew("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "300"))
+        self.assertEqual(sorted(p.name for p in chunks.iterdir()),
+                         sorted((*keep, "train-09.jsonl", "heldout-07.jsonl", "train-01.jsonl", "heldout-01.jsonl")))
+        for name in keep:
+            self.assertEqual((chunks / name).read_text(), "keep")
+        self.assertEqual((chunks / "train-09.jsonl/nested.jsonl").read_text(), "nested")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.readlink(), target)
+        self.assertEqual(target.read_text(), "outside stays unchanged")
+
+    def test_chunk_empty_rerun_removes_both_kinds(self):
+        self.ok(self.crew("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "1"))
+        (self.h.root / "empty.jsonl").write_text("")
+        self.ok(self.crew("chunk", "--corpus", "empty.jsonl", "--out-dir", "chunks"))
+        self.assertEqual(list((self.h.root / "chunks").iterdir()), [])
+
     def test_check_labels_accepts_a_codebook_match(self):
         self.crew("chunk", "--corpus", "d.jsonl", "--out-dir", "chunks", "--size", "10")
         self.h.write("train.json", self.train_labels())

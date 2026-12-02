@@ -306,6 +306,25 @@ def base_case(m, word, state):
     return runs
 
 
+def stale_case(m, word, state):
+    write_jsonl(state / 'decisions.jsonl', corpus(m, word))
+    target = state / 'outside.jsonl'
+    target.write_text('outside stays unchanged')
+    for folder in ('chunks', 'py-chunks'):
+        chunks = state / folder
+        chunks.mkdir(mode=0o700)
+        for name in ('train-05.jsonl', 'heldout-03.jsonl', 'notes.jsonl', 'train-01.jsonl.bak',
+                     'TRAIN-02.jsonl', 'train-.jsonl', 'train-١.jsonl'):
+            path = chunks / name
+            path.write_text('keep')
+            path.chmod(0o600)
+        (chunks / 'train-09.jsonl').mkdir(mode=0o700)
+        (chunks / 'train-09.jsonl/nested.jsonl').write_text('nested')
+        (chunks / 'heldout-07.jsonl').symlink_to(target)
+    return [{'cmd': 'chunk', 'args': ['--corpus', '@in:decisions.jsonl', '--out-dir', '@out:chunks',
+                                    '--size', '300']}]
+
+
 def empty_case(m, state):
     (state / 'decisions.jsonl').write_text('')
     (state / 'labels.json').write_text('{}')
@@ -339,6 +358,8 @@ def main(case, which, state):
         runs = empty_case(m, state)
     elif case == 'shares':
         runs = shares_case(m, state)
+    elif case == 'stale':
+        runs = stale_case(m, word, state)
     else:
         raise ValueError(case)
     print(json.dumps(runs, ensure_ascii=False))

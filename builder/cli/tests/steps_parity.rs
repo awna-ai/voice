@@ -45,16 +45,29 @@ fn mode(path: &Path) -> u32 {
         & 0o777
 }
 
-/// Every file under a folder, by its name, with its bytes.
-fn files(folder: &Path) -> Vec<(String, Vec<u8>)> {
+/// Every entry under a folder, with its kind and bytes, without following links.
+fn files(folder: &Path) -> Vec<(String, &'static str, Vec<u8>)> {
     let mut found: Vec<_> = fs::read_dir(folder)
         .unwrap()
         .map(|e| {
             let e = e.unwrap();
-            (
-                e.file_name().into_string().unwrap(),
-                fs::read(e.path()).unwrap(),
-            )
+            let kind = e.file_type().unwrap();
+            let (kind, bytes) = if kind.is_symlink() {
+                (
+                    "link",
+                    fs::read_link(e.path())
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .as_bytes()
+                        .to_vec(),
+                )
+            } else if kind.is_dir() {
+                ("directory", Vec::new())
+            } else {
+                ("file", fs::read(e.path()).unwrap())
+            };
+            (e.file_name().into_string().unwrap(), kind, bytes)
         })
         .collect();
     found.sort();
@@ -157,8 +170,31 @@ fn compare(case: &str, who: &str) {
             if theirs.is_dir() {
                 assert_eq!(mode(&ours), 0o700, "{what}: {out} folder mode");
                 assert_eq!(files(&ours), files(&theirs), "{what}: {out} files");
-                for (name, _) in files(&ours) {
-                    assert_eq!(mode(&ours.join(name)), 0o600, "{what}: {out} file mode");
+                for (name, kind, _) in files(&ours) {
+                    if kind == "file" {
+                        assert_eq!(mode(&ours.join(name)), 0o600, "{what}: {out} file mode");
+                    }
+                }
+                if case == "stale" {
+                    for folder in [&ours, &theirs] {
+                        assert!(
+                            !folder.join("train-05.jsonl").exists(),
+                            "{what}: stale train"
+                        );
+                        assert!(
+                            !folder.join("heldout-03.jsonl").exists(),
+                            "{what}: stale heldout"
+                        );
+                        assert!(folder.join("heldout-07.jsonl").is_symlink());
+                        assert_eq!(
+                            fs::read(folder.join("train-09.jsonl/nested.jsonl")).unwrap(),
+                            b"nested"
+                        );
+                    }
+                    assert_eq!(
+                        fs::read(state.join("outside.jsonl")).unwrap(),
+                        b"outside stays unchanged"
+                    );
                 }
             } else if theirs.exists() {
                 assert_eq!(mode(&ours), 0o600, "{what}: {out} mode");
@@ -182,7 +218,7 @@ fn every_step_matches_the_python() {
     if !python_available() {
         return;
     }
-    for case in ["base", "empty", "shares"] {
+    for case in ["base", "empty", "shares", "stale"] {
         for who in ["ada", "ari"] {
             compare(case, who);
         }
