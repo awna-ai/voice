@@ -3,7 +3,7 @@ use voice_save::secret::Secret;
 #[test]
 fn debug_hides_the_value() {
     let secret = Secret::new("invented-token".into());
-    assert_eq!(format!("{secret:?}"), "Secret(hidden)");
+    assert_eq!(format!("{secret:?}"), "Secret(<redacted>)");
 }
 
 #[test]

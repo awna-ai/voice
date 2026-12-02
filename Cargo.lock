@@ -275,6 +275,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "awna-keystore"
+version = "0.1.0"
+source = "git+https://github.com/awna-ai/kit?tag=awna-keystore-v0.1.0#20afd4ca7d0fb627af60ec39b4620530d3283998"
+dependencies = [
+ "keyring-core",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
+ "zeroize",
+]
+
+[[package]]
 name = "base64"
 version = "0.21.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2138,9 +2149,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.0.1"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29fbf4b551298c67925f38cf341a1ada797a75f1837bdf8ae1fc8e2ebc6efb59"
+checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
 dependencies = [
  "log",
 ]
@@ -4665,15 +4676,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "voice-keystore"
-version = "0.1.2"
-dependencies = [
- "keyring-core",
- "windows-native-keyring-store",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
 name = "voice-panel-runner"
 version = "0.1.2"
 dependencies = [
@@ -4692,14 +4694,13 @@ dependencies = [
 name = "voice-save"
 version = "0.1.2"
 dependencies = [
+ "awna-keystore",
  "base64 0.23.1",
  "libc",
  "serde",
  "serde_json",
  "ureq",
  "voice-core",
- "voice-keystore",
- "zeroize",
 ]
 
 [[package]]

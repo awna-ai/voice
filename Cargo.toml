@@ -1,5 +1,5 @@
 [workspace]
-members = ["builder/core", "builder/cli", "builder/save", "builder/ingest", "builder/agent", "builder/steps", "builder/build", "builder/keystore", "builder/grow", "builder/api", "builder/app", "builder/panel-runner"]
+members = ["builder/core", "builder/cli", "builder/save", "builder/ingest", "builder/agent", "builder/steps", "builder/build", "builder/grow", "builder/api", "builder/app", "builder/panel-runner"]
 resolver = "3"
 
 [workspace.package]

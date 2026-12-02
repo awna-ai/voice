@@ -2,11 +2,7 @@ pub mod common;
 
 use common::{FakeHttp, reply};
 use serde_json::json;
-use voice_save::{
-    github::{DeviceCode, Endpoints, Github},
-    keychain::store_line,
-    secret::Secret,
-};
+use voice_save::github::{DeviceCode, Endpoints, Github};
 
 // Invented token: a GitHub OAuth prefix followed by 36 base62 characters.
 const TOKEN: &str = "gho_0123456789abcdefghijklmnopqrstuvwxyz";
@@ -39,17 +35,6 @@ fn finish_sign_in_returns_github_oauth_token() {
         Some(TOKEN)
     );
     http.assert_drained();
-}
-
-#[test]
-fn store_line_builds_exact_github_oauth_line() {
-    let line = store_line("voice.test", &Secret::new(TOKEN.into()));
-    assert_eq!(
-        line.as_ref().map(|line| line.expose()).ok(),
-        Some(
-            "add-generic-password -U -s voice.test -a voice -w \"gho_0123456789abcdefghijklmnopqrstuvwxyz\"\n"
-        )
-    );
 }
 
 use common::{

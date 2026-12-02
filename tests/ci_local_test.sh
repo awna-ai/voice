@@ -124,7 +124,7 @@ if [ -n "$real_cargo" ]; then
     echo 'git diff --exit-code -- builder/ui/src/types/generated'
     for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
       if rustup target list --installed 2>/dev/null | grep -qx "$target"; then
-        echo "cargo check --locked -p voice-keystore --all-targets --target $target"
+        echo "cargo check --locked -p awna-keystore --lib --target $target"
       fi
     done
   } >> "$tmp/golden"
@@ -365,11 +365,11 @@ if [ -n "$real_cargo" ]; then
   has 'cargo clippy --locked -p voice-app -- -D warnings'
 fi
 reset
-change builder/keystore/src/lib.rs
+change builder/save/src/keychain.rs
 touched
 if [ -n "$real_cargo" ]; then
   for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
-    line="cargo check --locked -p voice-keystore --all-targets --target $target"
+    line="cargo check --locked -p awna-keystore --lib --target $target"
     if ! grep -Fx "$line" "$tmp/out" >/dev/null; then
       grep -Fx "ci-local: the $target target is missing, skipping its check (rustup target add $target)" "$tmp/err" >/dev/null || fail 'missing target check or skip'
     fi

@@ -91,7 +91,7 @@ keystore_steps() {
   local target
   for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
     if rustup target list --installed 2>/dev/null | grep -qx "$target"; then
-      add "cargo check --locked -p voice-keystore --all-targets --target $target"
+      add "cargo check --locked -p awna-keystore --lib --target $target"
     else
       note "ci-local: the $target target is missing, skipping its check (rustup target add $target)"
     fi
@@ -318,7 +318,7 @@ else
       add "cargo clippy --locked$all --all-targets -- -D warnings"
       if [ -n "$subscription" ]; then add "cargo clippy --locked$subscription --all-targets --features claude-subscription -- -D warnings"; fi
       if [ -n "$public" ]; then add "cargo clippy --locked$public -- -D warnings"; fi
-      if [[ " $all " == *' -p voice-keystore '* ]]; then keystore_steps; fi
+      if [[ " $all " == *' -p voice-save '* ]]; then keystore_steps; fi
     fi
     add 'git diff --exit-code -- builder/ui/src/types/generated' generated_types
   else
