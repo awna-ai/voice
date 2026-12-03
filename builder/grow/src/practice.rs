@@ -458,7 +458,7 @@ fn keep_answers_with(
         return Err(invalid(text::PRACTICE_ANSWERS));
     }
     let a = r.answer.as_ref().expect("answered round");
-    let mut records = None;
+    let mut records: Option<(Vec<Signal>, Vec<Case>)> = None;
     for q in &r.questions {
         if r.kept.contains(&q.n) || r.refused.contains(&q.n) {
             continue;
@@ -478,28 +478,30 @@ fn keep_answers_with(
         } else {
             continue;
         };
-        let (signals, cases) = records.get_or_insert_with(|| (store.signals(), store.case_lines()));
-        // Leave read failures to keep, which checks the answer before reading the store.
-        if let (Ok(signals), Ok(cases)) = (signals, cases)
-            && already_produced_case(signals, cases, q, &wanted, &r.drafted)
-        {
+        let signal = serde_json::to_vec(&json!({"kind":kind,"area":q.kind,"situation":q.question,"wanted":wanted,"source":"practice-round"})).expect("signal serializes");
+        match keep::check(store, member, filters, &signal, now) {
+            Err(Error::Invalid(_)) => {
+                r.refused.push(q.n);
+                result.refused += 1;
+                write(store, &r)?;
+                continue;
+            }
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
+        let (signals, cases) = match &mut records {
+            Some(records) => records,
+            None => records.insert((store.signals()?, store.case_lines()?)),
+        };
+        if already_produced_case(signals, cases, q, &wanted, &r.drafted) {
             r.kept.push(q.n);
             result.kept += 1;
             write(store, &r)?;
             continue;
         }
-        let signal = serde_json::to_vec(&json!({"kind":kind,"area":q.kind,"situation":q.question,"wanted":wanted,"source":"practice-round"})).expect("signal serializes");
-        match keep(store, member, filters, &signal, now) {
-            Ok(_) => {
-                r.kept.push(q.n);
-                result.kept += 1;
-            }
-            Err(Error::Invalid(_)) => {
-                r.refused.push(q.n);
-                result.refused += 1;
-            }
-            Err(e) => return Err(e),
-        }
+        keep(store, member, filters, &signal, now)?;
+        r.kept.push(q.n);
+        result.kept += 1;
         write(store, &r)?;
     }
     r.closed = Some(now.into());
@@ -516,6 +518,144 @@ mod tests {
     use super::*;
     use fixture::{Fixture, NOW};
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    fn answered(store: &Store, picks: BTreeMap<u8, char>, words: BTreeMap<u8, String>) -> Round {
+        let drafted = json!({"questions": [
+            {"n": 1, "header": "scope", "question": "Choose a first step.",
+             "options": [{"label": "Small"}, {"label": "Large"}]},
+            {"n": 2, "header": "communication", "question": "How should the plan be shared?",
+             "options": [{"label": "Brief"}, {"label": "Detailed"}]}
+        ]});
+        let mut round = open(
+            store,
+            drafted.as_object().unwrap(),
+            &["scope".into(), "communication".into()],
+            NOW,
+        )
+        .unwrap();
+        round.answer = Some(RoundAnswer {
+            via: Via::Command,
+            at: NOW.into(),
+            picks,
+            words,
+        });
+        write(store, &round).unwrap();
+        round
+    }
+
+    #[test]
+    fn a_damaged_case_file_leaves_the_round_open_and_refuses_nothing() {
+        let f = Fixture::new();
+        let store = Store::open(&f.home, &f.member).unwrap();
+        let filters = Filters::compile(&f.member.filters).unwrap();
+        let round = answered(
+            &store,
+            BTreeMap::from([(1, 'a'), (2, 'a')]),
+            BTreeMap::new(),
+        );
+        write_private_at(
+            &f.home,
+            &f.member.slug,
+            Some("growth"),
+            "cases.jsonl",
+            b"not a case\n",
+        )
+        .unwrap();
+
+        let error = keep_answers_locked(&store, &f.member, &filters, NOW).unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error}");
+        let pending = read(&store).unwrap().unwrap();
+        assert_eq!(pending.answer, round.answer);
+        assert!(pending.kept.is_empty());
+        assert!(pending.refused.is_empty());
+        assert!(pending.closed.is_none());
+        assert!(store.signals().unwrap().is_empty());
+
+        write_private_at(&f.home, &f.member.slug, Some("growth"), "cases.jsonl", b"").unwrap();
+        let result = keep_answers_locked(&store, &f.member, &filters, NOW).unwrap();
+        let done = read(&store).unwrap().unwrap();
+        assert_eq!(done.kept, [1, 2]);
+        assert!(done.refused.is_empty());
+        assert_eq!(done.closed.as_deref(), Some(NOW));
+        assert_eq!(result.kept, 2);
+        assert_eq!(result.refused, 0);
+        assert_eq!(store.cases().unwrap().iter().count(), 2);
+    }
+
+    #[test]
+    fn a_damaged_signal_file_still_refuses_a_refused_answer() {
+        let f = Fixture::new();
+        let store = Store::open(&f.home, &f.member).unwrap();
+        let filters = Filters::compile(&f.member.filters).unwrap();
+        let round = answered(
+            &store,
+            BTreeMap::from([(2, 'a')]),
+            BTreeMap::from([(1, "My password is a secret.".into())]),
+        );
+        write_private_at(
+            &f.home,
+            &f.member.slug,
+            Some("growth"),
+            "signals.jsonl",
+            b"not a signal\n",
+        )
+        .unwrap();
+
+        let error = keep_answers_locked(&store, &f.member, &filters, NOW).unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error}");
+        let pending = read(&store).unwrap().unwrap();
+        assert_eq!(pending.answer, round.answer);
+        assert_eq!(pending.refused, [1]);
+        assert!(pending.kept.is_empty());
+        assert!(pending.closed.is_none());
+
+        write_private_at(
+            &f.home,
+            &f.member.slug,
+            Some("growth"),
+            "signals.jsonl",
+            b"",
+        )
+        .unwrap();
+        let result = keep_answers_locked(&store, &f.member, &filters, NOW).unwrap();
+        let done = read(&store).unwrap().unwrap();
+        assert_eq!(done.refused, [1]);
+        assert_eq!(done.kept, [2]);
+        assert_eq!(done.closed.as_deref(), Some(NOW));
+        assert_eq!(result.kept, 1);
+        assert_eq!(result.refused, 0);
+    }
+
+    #[test]
+    fn a_store_error_from_keep_is_returned_not_refused() {
+        let f = Fixture::new();
+        let store = Store::open(&f.home, &f.member).unwrap();
+        let filters = Filters::compile(&f.member.filters).unwrap();
+        let round = answered(
+            &store,
+            BTreeMap::from([(1, 'a'), (2, 'a')]),
+            BTreeMap::new(),
+        );
+
+        let error = keep_answers_with(&store, &f.member, &filters, NOW, &mut |_, _, _, _, _| {
+            Err(Error::Invalid(text::already_kept("sig-2026-03-04-001")))
+        })
+        .unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error}");
+        let pending = read(&store).unwrap().unwrap();
+        assert_eq!(pending.answer, round.answer);
+        assert!(pending.kept.is_empty());
+        assert!(pending.refused.is_empty());
+        assert!(pending.closed.is_none());
+
+        let result = keep_answers_locked(&store, &f.member, &filters, NOW).unwrap();
+        let done = read(&store).unwrap().unwrap();
+        assert_eq!(done.kept, [1, 2]);
+        assert!(done.refused.is_empty());
+        assert_eq!(done.closed.as_deref(), Some(NOW));
+        assert_eq!(result.kept, 2);
+        assert_eq!(result.refused, 0);
+    }
 
     #[test]
     fn a_kept_answer_whose_progress_write_fails_is_not_kept_again() {

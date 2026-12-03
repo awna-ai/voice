@@ -19,7 +19,7 @@ pub struct Kept {
     pub case: Case,
 }
 
-fn check(
+pub(crate) fn check(
     store: &Store,
     member: &Member,
     filters: &Filters,
