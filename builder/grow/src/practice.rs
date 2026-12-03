@@ -340,9 +340,6 @@ pub fn answer(
     if r.closed.is_some() {
         return Err(invalid(text::PRACTICE_CLOSED));
     }
-    if r.answer.is_some() {
-        return Err(invalid(text::PRACTICE_ANSWERED));
-    }
     let a = RoundAnswer {
         via,
         at: now.into(),
@@ -352,15 +349,25 @@ pub fn answer(
             .map(|(n, s)| (n, s.trim().to_owned()))
             .collect(),
     };
+    let filters = Filters::compile(&store.member.filters)?;
+    if let Some(stored) = &r.answer {
+        if stored.picks == a.picks && stored.words == a.words {
+            keep_answers_locked(store, &store.member, &filters, now)?;
+            return read(store)?.ok_or_else(|| invalid(text::PRACTICE_MISSING));
+        }
+        return Err(invalid(text::PRACTICE_ANSWERED));
+    }
     if !check_answer(&r.questions, &a) {
         return Err(invalid(text::PRACTICE_ANSWERS));
     }
-    let filters = Filters::compile(&store.member.filters)?;
     let before = r.clone();
     r.answer = Some(a);
     write(store, &r)?;
     if let Err(error) = keep_answers_locked(store, &store.member, &filters, now) {
-        write(store, &before)?;
+        let progress = read(store)?.ok_or_else(|| invalid(text::PRACTICE_MISSING))?;
+        if progress.kept.is_empty() && progress.refused.is_empty() {
+            write(store, &before)?;
+        }
         return Err(error);
     }
     read(store)?.ok_or_else(|| invalid(text::PRACTICE_MISSING))

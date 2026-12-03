@@ -465,11 +465,34 @@ pub const PRACTICE_CLOSED: &str = "The practice round is already closed";
 pub const PRACTICE_ANSWERED: &str = "The practice round already has an answer";
 pub const PRACTICE_ANSWERS: &str = "Answer at least one question with either an offered letter or your own words, up to 2,000 characters with no hidden characters";
 pub fn practice_refused(check: &str) -> String {
-    format!("{check}, so Voice left the file as it is.")
+    if matches!(
+        check,
+        PRACTICE_LINK
+            | PRACTICE_REGULAR
+            | PRACTICE_MODE
+            | PRACTICE_OWNER
+            | PRACTICE_BIG
+            | PRACTICE_SHAPE
+            | PRACTICE_MEMBER
+    ) {
+        format!("{check}, so Voice left the file as it is.")
+    } else {
+        format!("{check}.")
+    }
 }
 pub fn practice_kept(kept: usize, refused: usize, unanswered: usize) -> String {
+    let answers = if kept == 1 {
+        "answer became a test"
+    } else {
+        "answers became tests"
+    };
+    let questions = if unanswered == 1 {
+        "question"
+    } else {
+        "questions"
+    };
     format!(
-        "{kept} answers became tests, Voice refused {refused}, and {unanswered} questions had no answer."
+        "{kept} {answers}, Voice refused {refused}, and {unanswered} {questions} had no answer."
     )
 }
 pub const PRACTICE_ANSWER_FILE: &str =
