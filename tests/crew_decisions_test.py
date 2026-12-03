@@ -3594,6 +3594,45 @@ class Compartments(unittest.TestCase):
         self.assertIn(home + "-x--e-", spellings)
         self.assertTrue(all(s.isascii() and s == s.lower() for s in spellings))
 
+    def test_cut_folder_name_of_a_mixed_or_raw_cwd_is_fenced(self):
+        for fence_part, cwd_part in (("café/résumé", "café/" + unicodedata.normalize("NFD", "résumé")),
+                                     ("\u01D8x", "\u00FC\u0301x"), ("\uD55Cx", "\uD558\u11ABx"),
+                                     ("\u4E3Dx", "\U0002F800x"), ("\u0915\u093Cx", "\u0958x"),
+                                     ("\u05E9\u05C1x", "\uFB2Ax")):
+            fence = "~/projects/" + fence_part + "a" * 230 + "/secret"
+            cwd = "~/projects/" + cwd_part + "a" * 230 + "/secret"
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for path in (cwd, cwd + "/x"):
+                folder = cut(claude_code_spelling(path, form=None))
+                self.assertGreater(len(folder), 200)
+                with self.subTest(check="folder", path=path):
+                    self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                with self.subTest(check="stored", path=path):
+                    self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_beside_a_mixed_fence_is_not_fenced(self):
+        self.config["fenced"] = ["~/projects/café/résumé" + "a" * 230 + "/secret"]
+        c = self.c.check_compartments(self.config)
+        beside = "~/projects/cafe/résumé"
+        cut_at_dash = beside + "b" * (199 - len(claude_code_spelling(beside, form=None))) + "/tail"
+        for path in ("~/projects/café/resume" + "b" * 230, "~/projects/cafe/résumé" + "b" * 230,
+                     cut_at_dash):
+            folder = cut(claude_code_spelling(path, form=None))
+            with self.subTest(check="folder", path=path):
+                self.assertNotEqual(self.c.folder_compartment(c, folder), "fenced")
+            with self.subTest(check="stored", path=path):
+                self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_key_in_prefix(self):
+        k = self.c.fence_key("~/w/café/x")
+        home = self.c.fold(claude_code_spelling("~/w"))
+        self.assertTrue(self.c.key_in(k, home + "-caf", anchored=True, prefix=True))
+        self.assertTrue(self.c.key_in(k, home + "-cafe-", anchored=True, prefix=True))
+        self.assertFalse(self.c.key_in(k, home + "-caf", anchored=True))
+        self.assertFalse(self.c.key_in(k, home + "-cab", anchored=True, prefix=True))
+        self.assertFalse(self.c.key_in(k, "-zz" + home + "-caf", anchored=True, prefix=True))
+
     def test_key_matcher_leaves_path_checks_unchanged(self):
         with self.subTest(check="ASCII fence"):
             self.assertFalse(self.c.matches_fence(Path("/tmp/aΐx"), [Path("/tmp/a--x")]))
