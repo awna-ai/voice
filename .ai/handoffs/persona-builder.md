@@ -2,6 +2,47 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF44b: a long fence with an emoji or a decomposed letter is fenced when its folder name is cut (2026-12-03, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached, by V-Q26). Gate: the security review
+  sub-task (no high or medium; four lows, below) and the Verifier (Fable, first pass: PASS-WITH-SHOULD-FIX; fix-up 1
+  answered both code should-fixes in 20 added lines, inside the 60-line allowance, so no repeat pass).
+- **The gap (measured on `main` `06df0eea`):** VF44's cut rule compared a cut folder name's 200-character head only
+  with spellings that have one dash per code point, built from the fence in NFC. Claude Code spells each UTF-16 unit of
+  the cwd as stored, so a long fence holding a character outside the BMP (two dashes), or a cwd stored decomposed
+  (`é` as `e` plus a mark, spelled `e-`), before character 200 read unfenced when cut: fence `~/projects/📁` + 230 `a`
+  + `/secret` gave `p:…` from `folder_compartment` and False from `stored_folder_fenced`, and so did the `café`
+  fence with an NFD cwd, and their child folders. The ASCII fence of the same length was fenced.
+- **The change:** `cut_spellings(path)` spells a fence one dash per UTF-16 unit (`unit_spelling`) from six texts: the
+  fence exactly as written (fix-up 1), the NFC fence, its non-ASCII case fold with and without NFC again (as `fence_encodings`), the fence written NFD with no
+  NFC step, and the decomposed case-folded key (a fence typed with `ſ` against a decomposed cwd typed `s`).
+  `fence_cut_spellings` and `stored_cut_spellings` add them to the existing sets, cached per map, and only the cut
+  branches of `folder_fenced` and `stored_folder_fenced` read them. The uncut checks and every other caller are
+  unchanged.
+- **Commits:** brief `e0a1762`; tests `5df14f9` and code `030fac7`; fix-up 1 brief `cb8133c`, tests `fae16eb`, code
+  `611ac72` (all code by Codex; Claude-direct: the not-fenced case gets a
+  decomposed fence of its own, a loop variable renamed, a comment on why the boundary pad measures with a letter on).
+- **Verified (measured):** `python3 tests/crew_decisions_test.py` 354 tests OK (skipped 1), `python3
+  tests/crew_extra_sources_test.py` 34 OK. Red against `main`'s `crew_decisions.py` (run by Claude): 16 failures and
+  1 error across the five new tests; the boundary pin (an emoji whose first unit is character 200) was already green
+  there, as expected. Mutations (Codex, restored with `cp` and `cmp`): one dash per character (8 failures), no NFD
+  texts (8), no case-folded key (4, the `ſ` subtests), the stored branch on the old set (4); fix-up 1: the raw-ideograph pair red before the code, and
+  dropping both folded texts fails the `ßé` pair (4). The Verifier re-ran all four mutations and one more (the folder
+  branch on the old set: 8 failures).
+- **Verifier findings left (filed or accepted):** a cwd that mixes composed and decomposed parts, or holds a partly
+  composed letter (`ê` plus U+0301, a Hangul LV syllable plus a trailing jamo), is still not fenced when cut (every
+  spelling is wholly NFC or wholly NFD; the key matcher fences it uncut): filed as **VF44c**, a per-cluster prefix
+  match. A character whose NFC form has a different UTF-16 length (U+2F800, U+0958, U+FB2A) is not fenced in an
+  **uncut** name, on `main` as here (the cut case is closed by fix-up 1): filed as **VF44d**. Nits left: dropping only
+  the NFD text or only `nfc` leaves the tests green (no input separates them from `_key(nfc)` and `folded`); no test
+  pins the `abspath`, `fence_cut_spellings`-inside-stored and `fenced_forms` sources (her symlink probe shows the roots
+  work); the NFD spelling also fences a cut sibling literally named `cafe `… (fails closed, VF44's accepted family).
+- **Security review lows (left as noted):** (1) the mixed-form cut miss above (VF44c); (2) a raw CJK compatibility
+  ideograph outside the BMP was unfenced cut and uncut (cut closed by fix-up 1; uncut is VF44d); (3)
+  `stored_cut_spellings` is never reached by a real cut name, since stored spellings are Python's `fold(encode(path))`
+  and never cut (fails closed, cost only); (4) cost: 20 mixed fences took the cut rule from 0.39 s to 1.29 s per 500
+  cut names (measured by the reviewer), linear in fences times names, a minority next to the uncut checks.
+
 ## VF44: a transcript folder name Claude Code cut at 200 characters is fenced (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached, by V-Q26). Gate: the security review
