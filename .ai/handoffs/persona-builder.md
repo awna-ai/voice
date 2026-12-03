@@ -2,6 +2,33 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF64: a damaged growth file stops a practice round instead of turning its answers into refusals (2026-12-03, lane: V1)
+
+- **Status: built and verified, landing.** Card `xbw12kbo`; branch `lane-v1/VF64`. Briefs
+  `plans/briefs/VF64-store-failure-not-refusal.md` and `plans/briefs/VF64-fixup-1.md`. Follow-up from VF63's
+  security review (low, pre-existing).
+- **The change:** `practice::keep_answers_with` now runs `keep`'s own answer check (`keep::check`, made `pub(crate)`)
+  on each answer before it reads the growth folder. Only that check's refusal records a question as refused. A
+  signals or cases file that can't be read, or any error from `keep` itself (a damaged line, clashing records, an id
+  already kept), is returned instead: nothing is marked refused, the round stays open, and the weekly check (every
+  300 s) or the person's repeat answer keeps it once the file is mended. An answer the check refuses is still refused
+  while the folder is damaged.
+- **Decided at pickup:** check the answer first rather than only reading the store up front, because `keep`'s save
+  can also fail with the same error kind on a store that reads fine (`CaseBook::new`, `already_kept`).
+- **Who wrote it:** Codex, from the brief and fix-up 1 (fix-up 1 added the test for an error from `keep` itself, after
+  Codex reported that the first brief's mutation survived); the runner committed it.
+- **Verified (measured, at 2 threads, load-throttled Mimi):** `cargo fmt --check` clean and
+  `cargo test --locked -p voice-grow` all passed, run by the runner; Codex reported clippy clean. Three new unit tests
+  in `practice.rs`. Mutations: the old refusal arm restored after `keep` (the new keep-error test fails; seen by Codex
+  and again by the runner); the up-front check removed (the damaged-signal-file test and the existing refusal test
+  fail; seen by Codex).
+- **Reviews:** security review (sub-agent, read-only): no high or medium. Three lows, none a regression, accepted: a
+  member config whose codebook can't be read still counts as a refusal through `check` (the member's settings, not the
+  growth folder; same as before); a store and member slug mismatch counts as a refusal (no production caller can
+  reach it); a store that stays damaged keeps the round open, logging one fixed line per check and drafting no new
+  round. Verifier: not required (card says no).
+- **Not verified:** a live weekly check on a damaged growth file.
+
 ## VF63: a practice answer is kept once even when saving the round's progress fails (2026-12-03, lane: V1)
 
 - **Status: built and verified, landing.** Card `0YIbXShr`; branch `lane-v1/VF63`. Brief
