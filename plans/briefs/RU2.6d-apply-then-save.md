@@ -52,11 +52,16 @@ points below, makes the brief decision-complete, and only then sends it to Codex
 6. **A failed apply keeps the approval.** A Claude Code, consent or measuring failure leaves the change approved and
    unapplied, so the next tick tries again; it is logged with one plain line, as the loop logs today.
 
+7. **The apply's outcome is read, not stored.** Kept or reverted comes from `store.measurements()` for the closed
+   change's id; whether the assistant has a save comes from `read_record`. The waiting file stays as it is: another app
+   writes it too, and every struct in it is `deny_unknown_fields`, so a new field there would break that app's reader.
+   `ScheduleLine` keeps its values for the same reason (an older Voice reads the same log).
+
 ## Open points the next pickup decides before Codex starts
 
-- **Where the apply's outcome is stored** so the Assistants page can say it once (kept and saved, kept and not saved,
-  reverted, failed). Candidates: new `schedule::Outcome` values on the tick's own line, or a field on the closed
-  waiting file. Check `ScheduleLine`'s `deny_unknown_fields` and older readers first.
+- **A failed save after a kept change:** how the page learns of it (decision 7 has no stored record of it), and
+  whether the next tick tries the save again. Leaning: no retry from the tick; the page says the change isn't saved and
+  points to the assistant's Save.
 - **The page's lines**, worded in plain language, and the app-side save call (how the app builds the git, GitHub and
   token-store arguments `save_push_in` takes).
 - **Tests:** api tests under `builder/api/tests/` (`weekly.rs`, `waiting.rs`) with a temp home, a fake drafter, a
