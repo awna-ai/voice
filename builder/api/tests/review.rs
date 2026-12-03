@@ -905,8 +905,8 @@ fn practice_maps_round_errors_after_the_model_call() {
             "A practice round is already waiting for answers, so Voice didn't draft another.",
         ),
         (
-            "invalid",
-            "Claude's practice questions didn't fit, twice, so no round was saved.",
+            "damaged",
+            "Voice couldn't save the new practice round, so none is waiting.",
         ),
         (
             "save",
@@ -928,7 +928,7 @@ fn practice_maps_round_errors_after_the_model_call() {
             let bytes = fs::read(&round_path).unwrap();
             fs::remove_file(&round_path).unwrap();
             Some(bytes)
-        } else if mode == "invalid" {
+        } else if mode == "damaged" {
             Some(b"damaged".to_vec())
         } else {
             None
@@ -944,6 +944,8 @@ fn practice_maps_round_errors_after_the_model_call() {
             };
             include_str!("../../grow/tests/fixtures/practice_stub.py").replace("    questions =", &format!("{action}    questions ="))
         });
+        fs::create_dir_all(h.state("growth")).unwrap();
+        fs::set_permissions(h.state("growth"), fs::Permissions::from_mode(0o700)).unwrap();
         let result = h.practice();
         fs::set_permissions(h.state("growth"), fs::Permissions::from_mode(0o700)).unwrap();
         safe(&h, result, expected);

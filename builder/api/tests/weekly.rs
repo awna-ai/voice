@@ -1664,6 +1664,21 @@ fn practice_drafted_five_days_after_the_slot_blocks_a_change_retry() {
     );
 }
 #[test]
+fn practice_drafted_fifteen_days_after_the_slot_does_not_block_a_new_round() {
+    let h = Home::new(0);
+    h.round(slot() + Duration::from_secs(15 * 86400), true, true);
+    let mut calls = 0;
+    h.practice_tick(slot(), Some("Studio"), Ok(None), &mut |_| {
+        calls += 1;
+        Ok(Some("new-round".into()))
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(
+        h.lines()[0].practice,
+        Some(voice_grow::schedule::Practice::Drafted)
+    );
+}
+#[test]
 fn practice_log_drafted_this_week_blocks_a_round_stamped_before_the_slot() {
     let h = Home::new(20);
     h.round(slot() - Duration::from_secs(4 * 86400), true, true);
