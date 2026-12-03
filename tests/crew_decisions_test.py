@@ -52,6 +52,11 @@ def claude_code_spelling(path):
                    for unit in units)
 
 
+def cut(name):
+    """Cut a spelling as Claude Code cuts a folder name over 200 characters; the hash is invented."""
+    return name if len(name) <= 200 else name[:200] + "-1a2b3c"
+
+
 def marked(when, question, labels, answer):
     """A question whose labels already carry their gate marks."""
     return ask(when, question, labels, answer, recommended=None)
@@ -3402,6 +3407,75 @@ class Compartments(unittest.TestCase):
         c = self.c.check_compartments(self.config)
         self.assertEqual(self.c.folder_compartment(c, claude_code_spelling(cwd)), "fenced")
         self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(claude_code_spelling(cwd))))
+
+    def test_cut_folder_name_is_fenced(self):
+        fence = "~/projects/work/" + "a" * 230 + "/secret"
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        for cwd in (fence, fence + "/x"):
+            with self.subTest(cwd=cwd):
+                folder = cut(claude_code_spelling(cwd))
+                with self.subTest(check="folder"):
+                    self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                with self.subTest(check="stored"):
+                    self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_crossing_the_cut_is_fenced(self):
+        prefix = "~/projects/work/x"
+        fence = prefix + "a" * (205 - len(claude_code_spelling(prefix)))
+        self.assertEqual(len(claude_code_spelling(fence)), 205)
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        folder = cut(claude_code_spelling(fence))
+        with self.subTest(check="folder"):
+            self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+        with self.subTest(check="stored"):
+            self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_elsewhere_is_not_fenced(self):
+        self.config["fenced"] = ["~/projects/work/" + "a" * 230 + "/secret"]
+        c = self.c.check_compartments(self.config)
+        elsewhere = "~/projects/play/" + "a" * 230
+        prefix = claude_code_spelling("~/projects/play/")
+        uncut = prefix + "a" * (260 - len(prefix))
+        self.assertEqual(len(uncut), 260)
+        for folder in (cut(claude_code_spelling(elsewhere)), uncut):
+            with self.subTest(folder=folder):
+                self.assertNotEqual(self.c.folder_compartment(c, folder), "fenced")
+                self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_with_a_folded_letter(self):
+        fence = "~/projects/work/s" + "a" * 230 + "/secret"
+        cwd = "~/projects/work/ſ" + "a" * 230 + "/secret"
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        folder = cut(claude_code_spelling(cwd))
+        with self.subTest(check="folder"):
+            self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+        with self.subTest(check="stored"):
+            self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_vf44_spellings_already_fenced(self):
+        fence = "~/café-notes"
+        raw = unicodedata.normalize("NFD", str(Path(fence).expanduser())).encode("utf-16-le")
+        units = (int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2))
+        nfd_folder = "".join(chr(unit) if 65 <= unit <= 90 or 97 <= unit <= 122 or 48 <= unit <= 57 else "-"
+                             for unit in units)
+        for fence, folder in (("~/\U0001f4c1private", claude_code_spelling("~/\U0001f4c1private")),
+                              (fence, nfd_folder)):
+            with self.subTest(fence=fence):
+                self.config["fenced"] = [fence]
+                c = self.c.check_compartments(self.config)
+                self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_head(self):
+        self.assertTrue(hasattr(self.c, "cut_head"), "cut_head is missing")
+        head = "a" * 200
+        for name in (head, head + "a", head + "-HASH", head + "-a_b"):
+            with self.subTest(name=name):
+                self.assertIsNone(self.c.cut_head(name))
+        self.assertEqual(self.c.cut_head(head + "-1a2b3c"), head)
 
     def test_key_matcher_leaves_path_checks_unchanged(self):
         with self.subTest(check="ASCII fence"):
