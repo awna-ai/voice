@@ -44,9 +44,9 @@ def tearDownModule():
     TEST_HOME_DIR.cleanup()
 
 
-def claude_code_spelling(path):
-    """Spell an NFC path as Claude Code does, replacing each non-ASCII UTF-16 unit."""
-    raw = unicodedata.normalize("NFC", str(Path(path).expanduser())).encode("utf-16-le")
+def claude_code_spelling(path, *, form="NFC"):
+    """Spell a path as Claude Code does, normalized to form first, replacing each non-ASCII UTF-16 unit."""
+    raw = unicodedata.normalize(form, str(Path(path).expanduser())).encode("utf-16-le")
     units = (int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2))
     return "".join(chr(unit) if 65 <= unit <= 90 or 97 <= unit <= 122 or 48 <= unit <= 57 else "-"
                    for unit in units)
@@ -3457,10 +3457,7 @@ class Compartments(unittest.TestCase):
 
     def test_vf44_spellings_already_fenced(self):
         fence = "~/café-notes"
-        raw = unicodedata.normalize("NFD", str(Path(fence).expanduser())).encode("utf-16-le")
-        units = (int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2))
-        nfd_folder = "".join(chr(unit) if 65 <= unit <= 90 or 97 <= unit <= 122 or 48 <= unit <= 57 else "-"
-                             for unit in units)
+        nfd_folder = claude_code_spelling(fence, form="NFD")
         for fence, folder in (("~/\U0001f4c1private", claude_code_spelling("~/\U0001f4c1private")),
                               (fence, nfd_folder)):
             with self.subTest(fence=fence):
@@ -3476,6 +3473,71 @@ class Compartments(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(self.c.cut_head(name))
         self.assertEqual(self.c.cut_head(head + "-1a2b3c"), head)
+
+    def test_cut_folder_name_outside_the_bmp_is_fenced(self):
+        for fence, cwd in (("~/projects/\U0001F4C1" + "a" * 230 + "/secret",
+                            "~/projects/\U0001F4C1" + "a" * 230 + "/secret"),
+                           ("~/projects/\u017F\U0001F4C1" + "a" * 230 + "/secret",
+                            "~/projects/s\U0001F4C1" + "a" * 230 + "/secret")):
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for path in (cwd, cwd + "/x"):
+                with self.subTest(fence=fence, cwd=path):
+                    folder = cut(claude_code_spelling(path))
+                    with self.subTest(check="folder"):
+                        self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                    with self.subTest(check="stored"):
+                        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_outside_the_bmp_at_the_cut_is_fenced(self):
+        prefix = "~/projects/work/"
+        # Path drops a trailing slash, so measure with the first letter on.
+        prefix += "a" * (199 - len(claude_code_spelling(prefix + "a")) + 1)
+        self.assertEqual(len(claude_code_spelling(prefix)), 199)
+        fence = prefix + "\U0001F4C1" + "b" * 20
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        for cwd in (fence, fence + "/x"):
+            with self.subTest(cwd=cwd):
+                folder = cut(claude_code_spelling(cwd))
+                with self.subTest(check="folder"):
+                    self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                with self.subTest(check="stored"):
+                    self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_written_decomposed_is_fenced(self):
+        for fence, cwd in (("~/projects/café" + "a" * 230 + "/secret",
+                            "~/projects/café" + "a" * 230 + "/secret"),
+                           ("~/projects/\u017Fafé" + "a" * 230 + "/secret",
+                            "~/projects/safé" + "a" * 230 + "/secret")):
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for path in (cwd, cwd + "/x"):
+                with self.subTest(fence=fence, cwd=path):
+                    folder = cut(claude_code_spelling(path, form="NFD"))
+                    with self.subTest(check="folder"):
+                        self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                    with self.subTest(check="stored"):
+                        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_folder_name_beside_a_unit_fence_is_not_fenced(self):
+        self.config["fenced"] = ["~/projects/\U0001F4C1" + "a" * 230 + "/secret",
+                                 "~/projects/café" + "a" * 230 + "/secret"]
+        c = self.c.check_compartments(self.config)
+        for folder in (cut(claude_code_spelling("~/projects/\U0001F4C1" + "b" * 230)),
+                       cut(claude_code_spelling("~/projects/café" + "b" * 230, form="NFD"))):
+            with self.subTest(folder=folder):
+                with self.subTest(check="folder"):
+                    self.assertNotEqual(self.c.folder_compartment(c, folder), "fenced")
+                with self.subTest(check="stored"):
+                    self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_cut_spellings(self):
+        spellings = self.c.cut_spellings("~/x\U0001F4C1é")
+        home = self.c.fold(claude_code_spelling(Path.home()))
+        self.assertIn(home + "-x---", spellings)
+        self.assertIn(home + "-x--e-", spellings)
+        self.assertTrue(all(s.isascii() and s == s.lower() for s in spellings))
 
     def test_key_matcher_leaves_path_checks_unchanged(self):
         with self.subTest(check="ASCII fence"):
