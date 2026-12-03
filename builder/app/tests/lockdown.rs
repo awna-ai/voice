@@ -106,6 +106,8 @@ fn lockdown_1_command_lists_agree_in_order() {
             "keep_answer",
             "draft_refresh",
             "answer_refresh",
+            "waiting_change",
+            "answer_waiting_change",
             "apply_refresh",
             "convene_panel",
             "resume_panel",

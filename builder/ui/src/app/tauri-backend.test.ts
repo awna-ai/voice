@@ -129,6 +129,8 @@ it.each([
   ['keepAnswer', 'keep_answer', { slug: 'example', area: 'Planning', situation: 'Choose a path', wanted: 'Keep it simple', assistantSaid: '' }],
   ['draftRefresh', 'draft_refresh', { slug: 'example' }],
   ['answerRefresh', 'answer_refresh', { slug: 'example', id: 'change-1', approve: true }],
+  ['waitingChange', 'waiting_change', { slug: 'example' }],
+  ['answerWaitingChange', 'answer_waiting_change', { slug: 'example', id: 'change-1', approve: true }],
 ] as const)('maps review method %s with a request', async (method, command, request) => {
   vi.mocked(invoke).mockClear().mockResolvedValue('answer')
   expect(tauriBackend[method]).toBeTypeOf('function')

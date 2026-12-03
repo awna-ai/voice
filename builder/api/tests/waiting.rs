@@ -1,0 +1,276 @@
+//! Waiting changes against invented assistants and isolated Claude Code stubs.
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use voice_api::{dto::*, *};
+use voice_grow::store::Store;
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+struct Home {
+    path: PathBuf,
+    bin: PathBuf,
+}
+impl Home {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "pb-waiting-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        let path = path.canonicalize().unwrap();
+        new_assistant_in(
+            &path,
+            &path.join(".claude"),
+            NewAssistantRequest {
+                name: "Wren".into(),
+                pronouns: "she/her".into(),
+                principal: "Robin".into(),
+                principal_pronouns: "they/them".into(),
+            },
+        )
+        .unwrap();
+        agree_consent_in(&path, slug()).unwrap();
+        fs::remove_file(path.join(".claude/crew/wren/decisions.md")).unwrap();
+        let bin = path.join("bin");
+        fs::create_dir(&bin).unwrap();
+        Self { path, bin }
+    }
+    fn dir(&self) -> PathBuf {
+        self.path.join(".claude/crew/wren")
+    }
+    fn state(&self, name: &str) -> PathBuf {
+        self.path.join(".claude/state/wren").join(name)
+    }
+    fn store(&self) -> Store {
+        Store::open(
+            &self.path,
+            &voice_core::member::read_member(&self.dir().join("member.json")).unwrap(),
+        )
+        .unwrap()
+    }
+    fn built(&self) {
+        fs::write(self.dir().join("decisions.md"),"# Decisions\n\n## By kind of question\n\n### scope\n\n- Keep each step reversible.\n\n### sequencing\n\n- Start with a small task.\n").unwrap();
+    }
+    fn stub(&self) {
+        let out = Command::new("python3")
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let source = include_str!("../../grow/tests/fixtures/refresh_stub.py");
+        let p = self.bin.join("claude");
+        fs::write(
+            &p,
+            format!(
+                "#!{} -I\n{}",
+                String::from_utf8(out.stdout).unwrap().trim(),
+                source
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fn prepared(&self) -> RefreshChange {
+        self.built();
+        keep_answer_in(
+            &self.path,
+            KeepAnswerRequest {
+                slug: "wren".into(),
+                area: "scope".into(),
+                situation: "Choose the next classroom activity.".into(),
+                wanted: "Begin quietly before the group work.".into(),
+                assistant_said: "".into(),
+            },
+        )
+        .unwrap();
+        self.stub();
+        draft_refresh_in(&self.path, Some(self.bin.as_os_str()), &[], slug())
+            .unwrap()
+            .change
+            .unwrap()
+    }
+    fn show(&self) -> WaitingChangeView {
+        waiting_change_in(&self.path, slug()).unwrap()
+    }
+    fn answer(&self, id: &str, approve: bool) -> Result<WaitingChangeView, Failure> {
+        answer_waiting_change_in(
+            &self.path,
+            WaitingAnswerRequest {
+                slug: "wren".into(),
+                id: id.into(),
+                approve,
+            },
+        )
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+fn slug() -> SlugRequest {
+    SlugRequest {
+        slug: "wren".into(),
+    }
+}
+fn closed(view: WaitingChangeView, id: &str, decision: WaitingDecision, elsewhere: bool) {
+    assert_eq!(
+        view,
+        WaitingChangeView {
+            change: None,
+            refused: None,
+            closed: Some(WaitingClosed {
+                id: id.into(),
+                decision,
+                elsewhere
+            }),
+        }
+    );
+}
+#[test]
+fn nothing_drafted_is_empty_even_before_the_first_build() {
+    let h = Home::new();
+    assert_eq!(
+        h.show(),
+        WaitingChangeView {
+            change: None,
+            closed: None,
+            refused: None
+        }
+    );
+    h.built();
+    assert_eq!(
+        h.show(),
+        WaitingChangeView {
+            change: None,
+            closed: None,
+            refused: None
+        }
+    );
+}
+#[test]
+fn drafted_change_matches_reviews_id_summary_and_points() {
+    let h = Home::new();
+    let change = h.prepared();
+    assert!(!change.points.is_empty());
+    assert_eq!(
+        h.show(),
+        WaitingChangeView {
+            change: Some(change),
+            closed: None,
+            refused: None
+        }
+    );
+}
+#[test]
+fn app_approval_closes_here_and_approves_the_proposal() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    closed(
+        h.answer(&change.id, true).unwrap(),
+        &change.id,
+        WaitingDecision::Approved,
+        false,
+    );
+    let (proposal, approved) = voice_grow::refresh::waiting(&h.store(), &h.dir())
+        .unwrap()
+        .unwrap();
+    assert_eq!(proposal.id, change.id);
+    assert!(approved);
+}
+#[test]
+fn app_decline_closes_here() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    closed(
+        h.answer(&change.id, false).unwrap(),
+        &change.id,
+        WaitingDecision::Declined,
+        false,
+    );
+    assert!(
+        voice_grow::refresh::waiting(&h.store(), &h.dir())
+            .unwrap()
+            .is_none()
+    );
+}
+#[test]
+fn command_answer_is_elsewhere() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    voice_grow::waiting::answer(
+        &h.store(),
+        &h.dir(),
+        &change.id,
+        voice_grow::waiting::Choice::Approve,
+        voice_grow::waiting::Via::Command,
+        None,
+        &voice_grow::store::utc_now(),
+    )
+    .unwrap();
+    closed(h.show(), &change.id, WaitingDecision::Approved, true);
+}
+#[test]
+fn review_approval_is_elsewhere() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    answer_refresh_in(
+        &h.path,
+        RefreshAnswerRequest {
+            slug: "wren".into(),
+            id: change.id.clone(),
+            approve: true,
+        },
+    )
+    .unwrap();
+    closed(h.show(), &change.id, WaitingDecision::Approved, true);
+}
+#[test]
+fn public_waiting_file_is_refused_without_changing_the_proposal() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    let file = h.state("growth/waiting-change.json");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let before = fs::read(&file).unwrap();
+    let view = h.show();
+    assert!(view.change.is_none());
+    assert!(view.closed.is_none());
+    let refused = view.refused.unwrap();
+    assert!(refused.contains("0600"), "{refused}");
+    assert_eq!(h.answer(&change.id, true).unwrap_err().message, refused);
+    assert_eq!(fs::read(file).unwrap(), before);
+    assert!(
+        !voice_grow::refresh::waiting(&h.store(), &h.dir())
+            .unwrap()
+            .unwrap()
+            .1
+    );
+}
+#[test]
+fn wrong_change_id_fails_and_changes_nothing() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    let before = fs::read(h.state("growth/waiting-change.json")).unwrap();
+    assert!(h.answer("prop-other", true).is_err());
+    assert_eq!(
+        fs::read(h.state("growth/waiting-change.json")).unwrap(),
+        before
+    );
+    assert_eq!(h.show().change, Some(change));
+    assert!(
+        !voice_grow::refresh::waiting(&h.store(), &h.dir())
+            .unwrap()
+            .unwrap()
+            .1
+    );
+}
