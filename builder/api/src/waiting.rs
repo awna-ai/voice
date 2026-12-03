@@ -8,6 +8,7 @@ use crate::{
 use std::path::Path;
 use voice_core::{assistants, error::Error};
 use voice_grow::{
+    record::Decision,
     refresh,
     store::{self, Store},
     text,
@@ -81,9 +82,27 @@ pub fn answer_waiting_change_in(
         None,
         &store::utc_now(),
     ) {
-        Ok(Outcome::Settled { .. } | Outcome::Superseded { .. }) => {
-            waiting_change_in(home, SlugRequest { slug: request.slug })
-        }
+        Ok(Outcome::Settled { change, decision }) => Ok(WaitingChangeView {
+            change: None,
+            closed: Some(WaitingClosed {
+                id: change,
+                decision: match decision {
+                    Decision::Approved => WaitingDecision::Approved,
+                    Decision::Rejected => WaitingDecision::Declined,
+                },
+                elsewhere: false,
+            }),
+            refused: None,
+        }),
+        Ok(Outcome::Superseded { change }) => Ok(WaitingChangeView {
+            change: None,
+            closed: Some(WaitingClosed {
+                id: change,
+                decision: WaitingDecision::Superseded,
+                elsewhere: false,
+            }),
+            refused: None,
+        }),
         Ok(outcome) => Err(failure(&text::waiting_outcome(&outcome, &dir))),
         Err(Error::Invalid(message)) => Err(failure(&message)),
         Err(_) => Err(failure(ANSWER_SAVE)),

@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import type { Assistant } from '../types/generated/Assistant'
+import type { WaitingDecision } from '../types/generated/WaitingDecision'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
 import ChangePoints from './review/ChangePoints.vue'
 
@@ -23,23 +24,43 @@ const waiting = ref<Record<string, {
   read: number
 }>>({})
 
-async function readWaiting() {
-  await Promise.allSettled(assistants.value.map(async assistant => {
-    const state = waiting.value[assistant.slug]!
-    if (state.busy) return
-    const read = ++state.read
-    const view = await backend.waitingChange({ slug: assistant.slug })
-    if (state.busy || state.read !== read) return
-    state.view = view
-    state.error = ''
-    if (view.change) {
-      state.shownId = view.change.id
-      state.line = ''
-    } else if (state.shownId && !state.line && !view.refused) {
+function decisionLine(name: string, decision: WaitingDecision) {
+  const lineClass = decision === 'approved' ? 'alert alert-success' : 'alert alert-info'
+  switch (decision) {
+    case 'approved':
+      return { lineClass, line: `Approved. Open ${name} and test the change on Review to put it to use.` }
+    case 'declined':
+      return { lineClass, line: 'Declined. Nothing changed; your answers stay saved for the next change.' }
+    case 'superseded':
+      return { lineClass, line: `${name}'s decisions changed since this change was drafted, so it no longer applies. Your answers stay saved for the next change.` }
+    default: {
+      const unhandled: never = decision
+      return unhandled
+    }
+  }
+}
+async function readWaitingFor(assistant: Assistant, clearError = true) {
+  const state = waiting.value[assistant.slug]!
+  if (state.busy) return
+  const read = ++state.read
+  const view = await backend.waitingChange({ slug: assistant.slug })
+  if (state.busy || state.read !== read) return
+  state.view = view
+  if (clearError) state.error = ''
+  if (view.change) {
+    state.shownId = view.change.id
+    state.line = ''
+  } else if (state.shownId && !state.line && !view.refused && view.closed?.id === state.shownId) {
+    if (view.closed.decision === 'superseded' || !view.closed.elsewhere) {
+      Object.assign(state, decisionLine(assistant.name, view.closed.decision))
+    } else {
       state.line = `The change to ${assistant.name} was answered elsewhere.`
       state.lineClass = 'text-secondary'
     }
-  }))
+  }
+}
+async function readWaiting() {
+  await Promise.allSettled(assistants.value.map(assistant => readWaitingFor(assistant)))
 }
 function onFocus() {
   void readWaiting()
@@ -57,24 +78,14 @@ async function answer(assistant: Assistant, approve: boolean) {
     const view = await backend.answerWaitingChange({ slug: assistant.slug, id: state.view.change.id, approve })
     state.view = view
     if (view.closed) {
-      state.lineClass = view.closed.decision === 'approved' ? 'alert alert-success' : 'alert alert-info'
-      switch (view.closed.decision) {
-        case 'approved':
-          state.line = `Approved. Open ${assistant.name} and test the change on Review to put it to use.`
-          break
-        case 'declined':
-          state.line = 'Declined. Nothing changed; your answers stay saved for the next change.'
-          break
-        case 'superseded':
-          state.line = `${assistant.name}'s decisions changed since this change was drafted, so it no longer applies. Your answers stay saved for the next change.`
-          break
-      }
+      Object.assign(state, decisionLine(assistant.name, view.closed.decision))
     }
   } catch (failure) {
     state.error = failureMessage(failure, "Voice couldn't save your answer. Try again.")
   } finally {
     state.busy = false
   }
+  if (state.error) await Promise.allSettled([readWaitingFor(assistant, false)])
 }
 
 onMounted(async () => {
