@@ -824,6 +824,27 @@ fn approved_tick_settles_external_answer_and_reports_apply_then_save() {
 }
 #[test]
 fn failed_apply_retries_after_one_hour_and_preserves_approval() {
+    if std::env::var_os("VOICE_TEST_FAILED_APPLY_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "failed_apply_retries_after_one_hour_and_preserves_approval",
+                "--nocapture",
+                "--test-threads=2",
+            ])
+            .env("VOICE_TEST_FAILED_APPLY_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.matches("so it will try again in an hour").count(), 2);
+        assert_eq!(stderr.matches("Voice couldn't test an approved change after three tries, so it stopped trying. Open the assistant's Review page to test it.").count(), 1);
+        return;
+    }
     let h = Home::new(1);
     let id = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
     let mut calls = 0;
@@ -850,6 +871,74 @@ fn failed_apply_retries_after_one_hour_and_preserves_approval() {
             .unwrap();
         assert_eq!(proposal.id, id);
         assert!(approved);
+    }
+}
+#[test]
+fn failed_apply_with_unreadable_waiting_file_preserves_backoff() {
+    if std::env::var_os("VOICE_TEST_UNREADABLE_APPLY_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "failed_apply_with_unreadable_waiting_file_preserves_backoff",
+                "--nocapture",
+                "--test-threads=2",
+            ])
+            .env("VOICE_TEST_UNREADABLE_APPLY_CHILD", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(
+            stderr
+                .matches("Voice couldn't test an approved change, so it will try again in an hour.")
+                .count(),
+            1
+        );
+        assert!(!stderr.contains("Voice tested an approved change but couldn't finish it. Open the assistant's Review page to check it."));
+        return;
+    }
+    let h = Home::new(1);
+    let id = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let path = h
+        .path
+        .join(".claude/state/wren/growth")
+        .join(format!("{id}.json"));
+    let mut calls = 0;
+    let mut reread_failed = false;
+    for (minutes, expected_calls) in [(0, 1), (10, 1), (61, 2)] {
+        let saved = fs::read(&path).unwrap();
+        let ran = apply_approved_in(
+            &h.path,
+            slot() + Duration::from_secs(minutes * 60),
+            Some("Studio"),
+            &mut |_, _| {
+                calls += 1;
+                if calls == 1 {
+                    fs::write(&path, b"invalid waiting file").unwrap();
+                    reread_failed = voice_grow::refresh::waiting(&h.store(), &h.dir()).is_err();
+                    Err(Failure {
+                        message: "Could not test.".into(),
+                    })
+                } else {
+                    Ok(applied(false))
+                }
+            },
+            &mut |_| panic!("A failed or reverted apply must not save."),
+        );
+        fs::write(&path, saved).unwrap();
+        assert!(reread_failed);
+        assert_eq!(calls, expected_calls, "tick at +{minutes} minutes");
+        assert_eq!(ran.len(), usize::from(minutes != 10));
+        if let Some(result) = ran.first() {
+            assert_eq!(
+                result.after,
+                if minutes == 0 {
+                    AfterApply::Failed
+                } else {
+                    AfterApply::Reverted
+                }
+            );
+        }
     }
 }
 #[test]
