@@ -332,6 +332,19 @@ pub fn answer(
     via: Via,
     now: &str,
 ) -> Result<Round> {
+    answer_with(store, round, picks, words, via, now, &mut keep::keep_locked)
+}
+type Keep<'a> = dyn FnMut(&Store, &Member, &Filters, &[u8], &str) -> Result<keep::Kept> + 'a;
+
+fn answer_with(
+    store: &Store,
+    round: &str,
+    picks: BTreeMap<u8, char>,
+    words: BTreeMap<u8, String>,
+    via: Via,
+    now: &str,
+    keep: &mut Keep<'_>,
+) -> Result<Round> {
     let _lock = store.lock()?;
     let mut r = read(store)?.ok_or_else(|| invalid(text::PRACTICE_MISSING))?;
     if r.round != round {
@@ -352,7 +365,7 @@ pub fn answer(
     let filters = Filters::compile(&store.member.filters)?;
     if let Some(stored) = &r.answer {
         if stored.picks == a.picks && stored.words == a.words {
-            keep_answers_locked(store, &store.member, &filters, now)?;
+            keep_answers_with(store, &store.member, &filters, now, keep)?;
             return read(store)?.ok_or_else(|| invalid(text::PRACTICE_MISSING));
         }
         return Err(invalid(text::PRACTICE_ANSWERED));
@@ -363,7 +376,7 @@ pub fn answer(
     let before = r.clone();
     r.answer = Some(a);
     write(store, &r)?;
-    if let Err(error) = keep_answers_locked(store, &store.member, &filters, now) {
+    if let Err(error) = keep_answers_with(store, &store.member, &filters, now, keep) {
         let progress = read(store)?.ok_or_else(|| invalid(text::PRACTICE_MISSING))?;
         if progress.kept.is_empty() && progress.refused.is_empty() {
             write(store, &before)?;
@@ -382,6 +395,15 @@ pub fn keep_answers_locked(
     member: &Member,
     filters: &Filters,
     now: &str,
+) -> Result<Kept> {
+    keep_answers_with(store, member, filters, now, &mut keep::keep_locked)
+}
+fn keep_answers_with(
+    store: &Store,
+    member: &Member,
+    filters: &Filters,
+    now: &str,
+    keep: &mut Keep<'_>,
 ) -> Result<Kept> {
     let Some(mut r) = read(store)? else {
         return Ok(Kept::default());
@@ -421,7 +443,7 @@ pub fn keep_answers_locked(
             continue;
         };
         let signal = serde_json::to_vec(&json!({"kind":kind,"area":q.kind,"situation":q.question,"wanted":wanted,"source":"practice-round"})).expect("signal serializes");
-        match keep::keep_locked(store, member, filters, &signal, now) {
+        match keep(store, member, filters, &signal, now) {
             Ok(_) => {
                 r.kept.push(q.n);
                 result.kept += 1;
@@ -437,4 +459,90 @@ pub fn keep_answers_locked(
     r.closed = Some(now.into());
     write(store, &r)?;
     Ok(result)
+}
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod fixture;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fixture::{Fixture, NOW};
+
+    #[test]
+    fn first_answer_preserves_kept_progress_on_second_keep_io_failure() {
+        let f = Fixture::new();
+        let store = Store::open(&f.home, &f.member).unwrap();
+        let drafted = json!({"questions": [
+            {"n": 1, "header": "scope", "question": "Choose a first step.",
+             "options": [{"label": "Small"}, {"label": "Large"}]},
+            {"n": 2, "header": "communication", "question": "How should the plan be shared?",
+             "options": [{"label": "Brief"}, {"label": "Detailed"}]}
+        ]});
+        let round = open(
+            &store,
+            drafted.as_object().unwrap(),
+            &["scope".into(), "communication".into()],
+            NOW,
+        )
+        .unwrap();
+        let picks = BTreeMap::from([(1, 'a'), (2, 'a')]);
+        let mut calls = 0;
+        let error = answer_with(
+            &store,
+            &round.round,
+            picks.clone(),
+            BTreeMap::new(),
+            Via::Command,
+            NOW,
+            &mut |store, member, filters, signal, now| {
+                calls += 1;
+                if calls == 2 {
+                    return Err(Error::Io {
+                        path: f.growth().join("signals.jsonl"),
+                        source: std::io::Error::other("The second keep failed."),
+                    });
+                }
+                keep::keep_locked(store, member, filters, signal, now)
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, Error::Io { .. }), "{error}");
+        assert_eq!(calls, 2);
+        let pending = read(&store).unwrap().unwrap();
+        assert_eq!(pending.kept, [1]);
+        assert!(pending.refused.is_empty());
+        assert!(pending.closed.is_none());
+        let saved_answer = pending.answer.as_ref().expect("The answer must be saved.");
+        assert_eq!(saved_answer.picks, picks);
+        assert!(saved_answer.words.is_empty());
+        assert_eq!(store.cases().unwrap().iter().count(), 1);
+
+        let done = answer(
+            &store,
+            &round.round,
+            picks,
+            BTreeMap::new(),
+            Via::Command,
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(done.kept, [1, 2]);
+        assert!(done.refused.is_empty());
+        assert_eq!(done.closed.as_deref(), Some(NOW));
+        assert_eq!(done.answer, pending.answer);
+        let cases = store.cases().unwrap();
+        assert_eq!(cases.iter().count(), 2);
+        for question in &round.questions {
+            assert_eq!(
+                cases
+                    .iter()
+                    .filter(|c| c.situation == question.question)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(store.signals().unwrap().len(), 2);
+    }
 }
