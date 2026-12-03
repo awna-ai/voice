@@ -179,3 +179,154 @@ fn resume_weekly_learning_removes_an_existing_pause() {
     );
     assert!(!path.exists());
 }
+
+fn practice_round(f: &Fixture) -> voice_grow::practice::Round {
+    voice_grow::practice::open(&f.store(), serde_json::json!({"questions":[
+        {"n":1,"header":"scope","question":"Choose a first step.","options":[{"label":"Small","description":"Try a quiet exercise."},{"label":"Large"}]},
+        {"n":2,"header":"communication","question":"How should the plan be shared?","options":[{"label":"Brief"},{"label":"Detailed"}]}]}).as_object().unwrap(), &["scope".into(),"communication".into()], NOW).unwrap()
+}
+#[test]
+fn show_prints_waiting_practice_questions_and_command() {
+    let f = Fixture::new();
+    let r = practice_round(&f);
+    let out = run(&f, &["growth", "show", f.dir.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let shown = text(&out.stdout);
+    for expected in [
+        "Practice round drafted 2026-03-04",
+        "Q1 Choose a first step. (scope)",
+        "a) Small: Try a quiet exercise.",
+        "b) Large\n",
+        "voice growth practice",
+        &r.round,
+        "--answers-file",
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+}
+fn practice_command(f: &Fixture, round: &str, file: &str) -> Output {
+    run(
+        f,
+        &[
+            "growth",
+            "practice",
+            f.dir.to_str().unwrap(),
+            round,
+            "--answers-file",
+            file,
+        ],
+    )
+}
+#[test]
+fn practice_answers_from_private_file_and_reports_counts() {
+    for (words, exit, sentence) in [
+        (
+            "Share a short note.",
+            0,
+            "2 answers became tests, Voice refused 0, and 0 questions had no answer.\n",
+        ),
+        (
+            "My password is secret.",
+            1,
+            "1 answers became tests, Voice refused 1, and 0 questions had no answer.\n",
+        ),
+    ] {
+        let f = Fixture::new();
+        let r = practice_round(&f);
+        voice_ingest::private::write_private_at(
+            &f.home,
+            "wren",
+            Some("notes"),
+            "answers.json",
+            &serde_json::to_vec(&serde_json::json!({"picks":{"1":"a"},"words":{"2":words}}))
+                .unwrap(),
+        )
+        .unwrap();
+        let out = practice_command(&f, &r.round, "notes/answers.json");
+        assert_eq!(out.status.code(), Some(exit), "{}", text(&out.stderr));
+        assert_eq!(
+            text(if exit == 0 { &out.stdout } else { &out.stderr }),
+            sentence
+        );
+        assert_eq!(
+            f.store().signals().unwrap().len(),
+            if exit == 0 { 3 } else { 2 }
+        );
+        assert!(
+            voice_grow::practice::read(&f.store())
+                .unwrap()
+                .unwrap()
+                .closed
+                .is_some()
+        );
+    }
+}
+#[test]
+fn practice_refuses_link_outside_file_and_bad_objects() {
+    for problem in ["link", "outside", "unknown", "array", "big"] {
+        let f = Fixture::new();
+        let r = practice_round(&f);
+        let outside = f.home.join("outside.json");
+        fs::write(&outside, br#"{"picks":{"1":"a"}}"#).unwrap();
+        let p = voice_ingest::private::write_private_at(
+            &f.home,
+            "wren",
+            None,
+            "answers.json",
+            br#"{"picks":{"1":"a"}}"#,
+        )
+        .unwrap();
+        match problem {
+            "link" => {
+                fs::remove_file(&p).unwrap();
+                std::os::unix::fs::symlink(&outside, &p).unwrap();
+            }
+            "unknown" => fs::write(&p, br#"{"extra":true,"picks":{"1":"a"}}"#).unwrap(),
+            "array" => fs::write(&p, br#"[{"1":"a"},{}]"#).unwrap(),
+            "big" => {
+                let mut bytes = fs::read(&p).unwrap();
+                bytes.resize(16385, b' ');
+                fs::write(&p, bytes).unwrap();
+            }
+            _ => {}
+        }
+        let round_path = f.path().with_file_name("practice-round.json");
+        let before = fs::read(&round_path).unwrap();
+        let out = practice_command(
+            &f,
+            &r.round,
+            if problem == "outside" {
+                outside.to_str().unwrap()
+            } else {
+                "answers.json"
+            },
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{problem}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(fs::read(round_path).unwrap(), before);
+        assert_eq!(f.store().signals().unwrap().len(), 1);
+    }
+}
+#[test]
+fn practice_words_only_reports_unanswered_and_missing_maps_default() {
+    let f = Fixture::new();
+    let r = practice_round(&f);
+    voice_ingest::private::write_private_at(
+        &f.home,
+        "wren",
+        None,
+        "answers.json",
+        br#"{"words":{"1":"Try a small step."}}"#,
+    )
+    .unwrap();
+    let out = practice_command(&f, &r.round, "answers.json");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "1 answers became tests, Voice refused 0, and 1 questions had no answer.\n"
+    );
+}
