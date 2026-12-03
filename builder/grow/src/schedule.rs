@@ -301,6 +301,8 @@ mod tests {
         for outcome in [
             Outcome::Drafted,
             Outcome::NothingNew,
+            Outcome::Backtested,
+            Outcome::BacktestedNothing,
             Outcome::TooFew,
             Outcome::Waiting,
             Outcome::OtherComputer,

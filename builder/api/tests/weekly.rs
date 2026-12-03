@@ -1206,6 +1206,72 @@ fn monthly_waiting_or_approved_change_leaves_month_missing() {
     }
 }
 #[test]
+fn unsaved_log_holds_backtesting_and_drafting_for_the_rest_of_the_week() {
+    let h = Home::fresh(20);
+    // Only this test uses this slug; the process-wide unsaved map cannot share its key.
+    let slug = "unsaved-backtest-wren";
+    let dir = h.path.join(".claude/crew").join(slug);
+    fs::rename(h.dir(), &dir).unwrap();
+    let path = dir.join("member.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["slug"] = json!(slug);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::rename(
+        h.path.join(".claude/state/wren"),
+        h.path.join(".claude/state").join(slug),
+    )
+    .unwrap();
+    let log = h
+        .path
+        .join(".claude/state")
+        .join(slug)
+        .join("growth/schedule.jsonl");
+    write_private_at(&h.path, slug, Some("growth"), "schedule.jsonl", b"").unwrap();
+    let mut calls = 0;
+    let ran = run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |_| panic!("unexpected draft"),
+        &mut |called| {
+            assert_eq!(called, slug);
+            calls += 1;
+            fs::remove_file(&log).unwrap();
+            fs::create_dir(&log).unwrap();
+            Ok(None)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert!(ran.is_empty());
+    // Restore a readable empty log so read failure alone cannot block the next check.
+    fs::remove_dir(&log).unwrap();
+    write_private_at(&h.path, slug, Some("growth"), "schedule.jsonl", b"").unwrap();
+    let ran = run_due_in(
+        &h.path,
+        slot() + Duration::from_secs(5 * 60),
+        wall(1, 9, 35),
+        Some("Studio"),
+        &mut |_| panic!("draft ran after an unsaved backtest"),
+        &mut |_| panic!("backtest ran after an unsaved backtest"),
+    );
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].outcome, Outcome::Failed);
+    let member = voice_core::member::read_member(&path).unwrap();
+    let lines = Store::open(&h.path, &member)
+        .unwrap()
+        .schedule_lines()
+        .unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].outcome, Outcome::Failed);
+    assert_eq!(
+        lines[0].detail.as_deref(),
+        Some(
+            "Voice couldn't save this assistant's weekly learning log, so it won't draft again this week."
+        )
+    );
+}
+#[test]
 fn monthly_error_records_month_then_retry_proposes() {
     let h = Home::fresh(20);
     assert_eq!(
@@ -1246,13 +1312,19 @@ fn monthly_unsafe_records_are_never_overwritten() {
         let path = h.month_path();
         match kind {
             "link" => {
+                let record = fs::read(&path).unwrap();
                 fs::remove_file(&path).unwrap();
                 let target = h.path.join("outside-month");
-                fs::write(&target, b"unchanged").unwrap();
+                fs::write(&target, record).unwrap();
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
                 symlink(target, &path).unwrap();
             }
             "mode" => fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap(),
-            "oversized" => fs::write(&path, vec![b' '; 4097]).unwrap(),
+            "oversized" => {
+                let mut record = fs::read(&path).unwrap();
+                record.resize(4097, b' ');
+                fs::write(&path, record).unwrap();
+            }
             "damaged" => fs::write(&path, b"broken").unwrap(),
             "directory" => {
                 fs::remove_file(&path).unwrap();
@@ -1326,4 +1398,43 @@ fn monthly_uses_utc_even_when_local_wall_is_in_the_next_month() {
     let value: serde_json::Value =
         serde_json::from_slice(&fs::read(h.month_path()).unwrap()).unwrap();
     assert_eq!(value["month"], "2026-03");
+
+    // 2026-04-01 00:01 UTC, with a local clock still on Tuesday in March.
+    let now = now + Duration::from_secs(2 * 60);
+    assert_eq!(utc_stamp(now), "2026-04-01T00:01:00Z");
+    let h = Home::new(20);
+    h.month("2026-04");
+    let mut calls = 0;
+    run_due_in(
+        &h.path,
+        now,
+        wall(2, 20, 1),
+        Some("Studio"),
+        &mut |_| {
+            calls += 1;
+            Ok(None)
+        },
+        &mut |_| panic!("March backtest ran in April"),
+    );
+    assert_eq!(calls, 1);
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(h.month_path()).unwrap()).unwrap();
+    assert_eq!(value["month"], "2026-04");
+    let h = Home::new(20);
+    let mut calls = 0;
+    run_due_in(
+        &h.path,
+        now,
+        wall(2, 20, 1),
+        Some("Studio"),
+        &mut |_| panic!("unexpected draft"),
+        &mut |_| {
+            calls += 1;
+            Ok(None)
+        },
+    );
+    assert_eq!(calls, 1);
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(h.month_path()).unwrap()).unwrap();
+    assert_eq!(value["month"], "2026-04");
 }
