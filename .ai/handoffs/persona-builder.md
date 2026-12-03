@@ -2,6 +2,48 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF44d: a fence holding a character NFC changes is fenced in an uncut folder name (2026-12-03, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached). Gate: the security review sub-task
+  (no findings) and the Verifier (Fable, first pass: PASS-WITH-SHOULD-FIX; the one should-fix is outside this diff and went into VF44c's scope, below).
+- **The gap (measured on `main` `34e67019`):** Claude Code spells each UTF-16 unit of the cwd as stored, with no
+  normalization. Some characters change length under NFC: the CJK compatibility ideographs U+2F800 to U+2FA1D are
+  outside the BMP (two dashes) and become one BMP character; composition exclusions such as U+0958 and U+FB2A are one
+  character and become two. `key_producers()` skipped every character NFC changes, so the key matcher never expected
+  those dash counts. Five invented fence and cwd pairs (U+2F800 both ways, U+4E3D fence with a U+2F800 cwd, U+0958
+  both ways, U+0915 U+093C fence with a U+0958 cwd, U+FB2A both ways), each with a child folder: all ten read `p:…`
+  from `folder_compartment` and False from `stored_folder_fenced`. `record_cwd_drop_reason` still dropped such
+  records, since it spells the cwd with `encode` (NFC); unchanged.
+- **The change:** `key_producers()` no longer skips characters NFC changes, and keeps a character whose key is one
+  non-ASCII character when its UTF-16 length differs from its key's. This works for a fence written either way, which
+  spelling the fence as written (VF44b's cut fix) could not: APFS opens U+2F800 and U+4E3D as one folder. 522 producer
+  entries added, none removed (11,758 to 12,280); the largest span stays 3; the scan stays near 0.15 s. Every caller of
+  `key_in` reads a match as fenced, so the change only fences more.
+- **Commits:** brief `0a28af6`; tests `9517d77` and code `c7a726f` (code by Codex; Claude-direct: one docstring line
+  wrapped).
+- **Verified (measured):** `python3 tests/crew_decisions_test.py` 357 tests OK (skipped 1), `python3
+  tests/crew_extra_sources_test.py` 34 OK. Red against `main`'s `crew_decisions.py` (run by Claude): 21 failures (the
+  20 fence subtests and the sweep of 1,120 characters); the marks-first pin was green there, as a pin should be.
+  Mutations (Codex, restored with `cp` and `cmp`): the NFC skip put back turns the sweep and the U+0958 subtests red;
+  the old single-character skip turns the sweep and the U+2F800 subtests red while U+0958 stays green.
+- **Security review** (sub-agent, read-only): no findings. Informational: the 440 compatibility ideographs now also
+  match two dashes for their BMP form, so a sibling folder with two non-ASCII characters in that place is fenced too
+  (fails closed); a 12-mark fence against 300 dashes takes about 1 s per call, already so on `main` and not worse.
+- **Not verified:** a real transcript folder written by Claude Code from a cwd holding one of these characters (the
+  spelling rule is VF44b's measured one); the cut path, which this slice does not touch.
+- **Verifier** (Fable, first pass, read-only, scratch copy): PASS-WITH-SHOULD-FIX. Measured: the new table is a strict
+  superset of `main`'s, with no (key, name) pair `main` fenced and HEAD does not across 371,254 pairs; every one of the
+  1,120 characters NFC changes, with the fence written raw, NFC or NFD, with no mark, U+0301 or U+093C, for the cwd
+  and its child, is fenced by `folder_compartment` and by `stored_folder_fenced` under this home and another's (13,548
+  of 13,548; `main` missed 888 of a 1,932 sample); a 2-unit entry needs exactly two dashes; three more mutations
+  killed. **Should-fix, outside this diff:** a cut folder name whose fence is written NFC while the cwd is stored raw
+  (fence U+4E3D with a U+2F800 cwd, U+0915 U+093C with U+0958, U+05E9 U+05C1 with U+FB2A) is still not fenced, since
+  `cut_spellings` spells only the fence's own texts. VF44c's planned per-cluster prefix form of the key matcher closes
+  it with this slice's producers, so it went into VF44c's spec entry and card. NITs left: the marks-first branch of
+  `key_in` is live for the first time (U+0344, U+0F73, U+0F75, U+0F81) and only the sweep covers it; the not-fenced
+  siblings differ only by an ASCII letter; a sweep failure names the code point and not the fence text; a 12-mark
+  fence against 3,000 dashes costs about 36% more (1.0 s to 1.35 s); the `key_in` comment is 126 characters.
+
 ## VF44b: a long fence with an emoji or a decomposed letter is fenced when its folder name is cut (2026-12-03, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached, by V-Q26). Gate: the security review
