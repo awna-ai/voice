@@ -2,6 +2,40 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF44: a transcript folder name Claude Code cut at 200 characters is fenced (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached, by V-Q26). Gate: the security review
+  sub-task (no high or medium; four lows, below) and the Verifier (Fable, first pass: PASS, nits only).
+- **Two of VF44's three spellings were already fenced on `main`** (measured at `89023938` with the test helper
+  `claude_code_spelling`): a fence holding a character outside the BMP (`~/📁private`, two dashes per emoji) and a cwd
+  stored decomposed (`~/café-notes` in NFD) both read `fenced` through the key matcher VF48 and VF50b added. This slice
+  pins both with a regression test and closes the third.
+- **The change:** Claude Code 2.1.331 names a transcript folder `path.replace(/[^a-zA-Z0-9]/g, "-")` and, when that is
+  over 200 UTF-16 units, keeps the first 200 and adds `-` and a base-36 hash (function `t$`, read from the binary). The
+  hash can't be recomputed, so the check fails closed: `cut_head` recognises a folded name of that shape, and
+  `folder_fenced` and `stored_folder_fenced` fence it when its 200-character head starts any fence spelling
+  (`dashed_prefix`, anchored at the start, with `dashed_in`'s rule that a `-` may stand for a folded run).
+- **Commits:** brief `c925309`; tests `311db33` and code `6903af3` (Codex; Claude-direct: the test file's four copies
+  of the `cut` helper hoisted into one, a docstring wrapped); records (this one).
+- **Verified (measured):** `python3 tests/crew_decisions_test.py` 349 tests OK (skipped 1), `python3
+  tests/crew_extra_sources_test.py` OK; Codex's red run on `Compartments`: 9 failures before the code. Mutations
+  killed: the cut branch removed from `folder_fenced` (2 failures, Codex), from `stored_folder_fenced` (4 failures)
+  and `dashed_prefix` ignoring folded runs (2 failures).
+- **Not covered (accepted limits):** a stored name from another computer whose home spelling differs is matched from
+  the start only, so a cut name there is fenced only when its head starts a fence spelling as written; a fence that
+  only the decomposed-key matcher matches (no spelling match) is not covered by the cut rule. A folder that shares its
+  first 200 characters with a fence spelling but lies outside it is fenced too (fails closed).
+- **Security review lows (left as noted):** (1) the cut rule misses a long fence holding a character outside the BMP
+  or written NFD before character 200, since every fence spelling has one dash per code point and Claude Code writes
+  one per UTF-16 unit (records with their own cwd are still dropped by `record_cwd_drop_reason`; filed as **VF44b**);
+  (2) `stored_folder_fenced`'s callers pass Python spellings that are never cut, so its cut branch only adds fenced
+  results for an uncut spelling over 200 characters with a `-` at character 200 (fails closed); (3) an unverified guess
+  that `folder_fenced` never uses the resolved fence root (existing code, not this diff); (4) the hash is a 32-bit
+  Java-style string hash over the whole cwd, so it still can't be checked from a 200-character head.
+- **Verifier nits (left):** `dashed_prefix` skips `dashed_in`'s "a run-dash must end the name or meet a `-`" rule, so a
+  cut sibling named the fence minus its last run letters is fenced (fails closed); the uncut 260-character case in
+  `test_cut_folder_name_elsewhere_is_not_fenced` doesn't really pin "checked as today".
+
 ## RU2.6c: the Assistants page shows a waiting change with Approve and Decline (2026-12-02, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached, by V-Q26). Third of RU2.6's slices.
