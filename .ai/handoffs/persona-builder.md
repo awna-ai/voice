@@ -2,6 +2,43 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF44c: a cut folder name is fenced when its head starts a typed spelling of a fence's key (2026-12-03, lane: V1)
+
+- **Status: built and verified; land owed** (the run's end at 06:54Z left no room for a gate slot plus the full
+  `ci-local.sh`; the branch `lane-v1/VF44c` is pushed and the card is In Review). Gate: the security review sub-task
+  (no findings) and the Verifier (Fable, first pass: PASS-WITH-SHOULD-FIX; the should-fix is an older gap, filed as VF44e).
+- **The gap (measured on `main` `25ff8b3b`):** the cut rule compared a cut name's 200-character head only with
+  whole-path spellings (all NFC, all NFD, or the fence as written). Six invented cases, each fence
+  `~/projects/<part>` + 230 `a` + `/secret`, the cwd stored as shown and its child: a cwd mixing composed and
+  decomposed parts (`café/` plus `résumé` written NFD); a partly composed letter (U+01D8 against U+00FC U+0301); a
+  Hangul LV syllable plus a trailing jamo (U+D55C against U+D558 U+11AB); and a fence written NFC with the cwd storing
+  raw a character NFC changes (U+4E3D against U+2F800, U+0915 U+093C against U+0958, U+05E9 U+05C1 against U+FB2A;
+  VF44d's Verifier should-fix). All twelve folders read unfenced by `folder_compartment` and `stored_folder_fenced`.
+- **The change:** `key_in` takes `prefix`: a name that ends part way through the key also matches. The cut branches
+  of `folder_fenced` and `stored_folder_fenced` also call `key_in(k, head, anchored=True, prefix=True)` over
+  `fence_folder_keys` and `stored_fence_keys`. No other caller passes `prefix`.
+- **Commits:** brief `d664ac0`; tests `7361fc8` and code `5b28fd0` (code by Codex; Claude-direct: the test's
+  look-alike character pairs written as `\u` escapes, so an editor that normalizes the file can't make them equal).
+- **Verified (measured):** `python3 tests/crew_decisions_test.py` 360 tests OK (skipped 1), `python3
+  tests/crew_extra_sources_test.py` 34 OK. Red against `main`'s `crew_decisions.py` (run by Claude): 24 failures and 1
+  error (the unknown `prefix` keyword). Mutations (Codex, restored with `cp` and `cmp`): dropping the prefix clause
+  fails 24; dropping the stored key clause fails the 12 `stored` subtests and leaves every `folder` subtest green; an
+  unanchored call survived at first, so Codex added a sibling cut at a dash that catches it.
+- **Security review** (sub-agent, read-only): no findings. The new clause only turns False into True and reaches only
+  the two cut branches, whose callers all read True as fenced; the anchored call runs on a head of at most 200
+  characters after the unanchored call has already scanned the whole name (5 to 13 ms per call on pathological
+  fences, measured).
+- **Verifier** (Fable, first pass, read-only, scratch copies): PASS-WITH-SHOULD-FIX. Measured: a differential fuzz of
+  17,892 cut names of APFS-equivalent cwds (mixed forms, partly composed letters, case variants, ß, ſ, the Kelvin
+  sign, ﬁ, İ, U+0390, Hangul, U+2F800, U+0958, characters outside the BMP, cuts landing inside the Unicode part) is
+  fenced 17,892 of 17,892 on HEAD by both checks (13,770 on `main`), with 0 regressions; the half state, a mid-key
+  ß/ss producer and the cache key behave; all four mutations killed (one more than the brief). Over-fencing: none of
+  400 one-character siblings is fenced; newly fenced when cut are `cafe-/`, `cafe /` and `cafè/`, which spell the
+  same as the decomposed fence and cannot be told apart. **Should-fix, older than this slice (same on `main`):** a cut
+  name stored beneath another computer's home is not fenced when the fence's own spelling crosses the cut, even all
+  ASCII, since both prefix forms start at position 0 and the home-less tails start at `/projects`. Filed as **VF44e**.
+  NIT left: the half state and a mid-key ß producer are measured but not pinned by a named test.
+
 ## VF44d: a fence holding a character NFC changes is fenced in an uncut folder name (2026-12-03, lane: V1)
 
 - **Status: built and verified; land started** (full `ci-local.sh`, detached). Gate: the security review sub-task
