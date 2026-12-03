@@ -3328,6 +3328,8 @@ class Compartments(unittest.TestCase):
         with self.subTest(check="producer span bound"):
             self.assertLessEqual(max(len(clusters) for entries in self.c.key_producers().values()
                                      for clusters, _, _ in entries), self.c.MAX_PRODUCER_SPAN)
+        with self.subTest(check="no marks-first producer spans clusters"):
+            self.assertTrue(all(len(clusters) == 1 for clusters, _, _ in self.c.key_producers().get("", ())))
 
     def test_key_matcher_equal_pairs_sweep(self):
         self.assertTrue(hasattr(self.c, "key_in"), "key_in is missing")
@@ -3410,6 +3412,52 @@ class Compartments(unittest.TestCase):
         c = self.c.check_compartments(self.config)
         self.assertEqual(self.c.folder_compartment(c, claude_code_spelling(cwd)), "fenced")
         self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(claude_code_spelling(cwd))))
+
+    def test_uncut_folder_name_of_a_character_nfc_changes_is_fenced(self):
+        for fence_char, cwd_char in (("\U0002f800", "\U0002f800"), ("\u4e3d", "\U0002f800"),
+                                    ("\u0958", "\u0958"), ("\u0915\u093c", "\u0958"), ("\ufb2a", "\ufb2a")):
+            fence = "~/projects/" + fence_char + "x/secret"
+            cwd = "~/projects/" + cwd_char + "x/secret"
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for path in (cwd, cwd + "/x"):
+                folder = claude_code_spelling(path, form=None)
+                with self.subTest(fence=fence, cwd=path, check="folder"):
+                    self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
+                with self.subTest(fence=fence, cwd=path, check="stored"):
+                    self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_uncut_folder_name_beside_a_character_nfc_changes_is_not_fenced(self):
+        self.config["fenced"] = ["~/projects/\U0002f800x/secret"]
+        c = self.c.check_compartments(self.config)
+        for cwd in ("~/projects/\U0002f800y/secret", "~/projects/\u0958y/secret"):
+            folder = claude_code_spelling(cwd, form=None)
+            with self.subTest(cwd=cwd, check="folder"):
+                self.assertNotEqual(self.c.folder_compartment(c, folder), "fenced")
+            with self.subTest(cwd=cwd, check="stored"):
+                self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
+
+    def test_key_matcher_sweeps_characters_nfc_changes(self):
+        started = time.perf_counter()
+        failures = []
+        swept = 0
+        for cp in range(0x110000):
+            if 0xd800 <= cp <= 0xdfff:
+                continue
+            char = chr(cp)
+            normalized = unicodedata.normalize("NFC", char)
+            if normalized == char:
+                continue
+            swept += 1
+            spelling = self.c.fold(claude_code_spelling("~/w/" + char + "x", form=None))
+            for text in (char, normalized):
+                key = self.c.fence_key("~/w/" + text + "x")
+                if not self.c.key_in(key, spelling):
+                    failures.append(hex(cp))
+        elapsed = time.perf_counter() - started
+        print(f"NFC changes sweep: {swept} characters; {elapsed:.3f}s measured", flush=True)
+        self.assertEqual(failures, [])
+        self.assertLess(elapsed, 30)
 
     def test_cut_folder_name_is_fenced(self):
         fence = "~/projects/work/" + "a" * 230 + "/secret"
