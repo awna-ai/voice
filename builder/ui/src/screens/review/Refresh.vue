@@ -5,6 +5,7 @@ import { failureMessage } from '../../failure'
 import type { ReviewStatus } from '../../types/generated/ReviewStatus'
 import type { Spend } from '../../types/generated/Spend'
 import ReadProgress from '../sources/ReadProgress.vue'
+import ChangePoints from './ChangePoints.vue'
 
 const props = defineProps<{ slug: string, status: ReviewStatus }>()
 const emit = defineEmits<{ changed: [ReviewStatus], running: [boolean] }>()
@@ -107,21 +108,7 @@ async function test() {
         <p><strong>{{ status.change.summary }}</strong></p>
         <p class="text-secondary">Learned from {{ status.change.learnedFrom.toLocaleString() }} of your answers.</p>
         <p v-if="status.change.approved">You approved this change. Next, Voice tests it on all your answers: it keeps the change only if every new test passes and none of the others gets worse. It uses a little of your Claude plan.</p>
-        <div v-for="(point, index) in status.change.points" :key="index" class="mb-3">
-          <h4>{{ (index + 1).toLocaleString() }}. {{ point.why }}</h4>
-          <div class="row">
-            <div class="col-6">
-              <small class="text-secondary">Before</small>
-              <ul v-if="point.before.length" class="list-unstyled"><li v-for="(line, n) in point.before" :key="n">{{ line }}</li></ul>
-              <p v-else class="text-secondary">Nothing: this is new.</p>
-            </div>
-            <div class="col-6">
-              <small class="text-secondary">After</small>
-              <ul v-if="point.after.length" class="list-unstyled"><li v-for="(line, n) in point.after" :key="n">{{ line }}</li></ul>
-              <p v-else class="text-secondary">Taken out.</p>
-            </div>
-          </div>
-        </div>
+        <ChangePoints :points="status.change.points" />
         <template v-if="status.change.approved">
           <ReadProgress v-if="testing" :progress="null" label="Testing" />
           <button type="button" class="btn btn-primary" :disabled="busy" @click="test">{{ testing ? 'Testing the change…' : 'Test it' }}</button>

@@ -433,6 +433,20 @@ pub fn answer_refresh(
 }
 
 #[tauri::command(async)]
+pub fn waiting_change(
+    request: voice_api::dto::SlugRequest,
+) -> Result<voice_api::dto::WaitingChangeView, voice_api::dto::Failure> {
+    voice_api::waiting_change(request)
+}
+
+#[tauri::command(async)]
+pub fn answer_waiting_change(
+    request: voice_api::dto::WaitingAnswerRequest,
+) -> Result<voice_api::dto::WaitingChangeView, voice_api::dto::Failure> {
+    voice_api::answer_waiting_change(request)
+}
+
+#[tauri::command(async)]
 pub fn apply_refresh(
     request: voice_api::dto::RefreshApplyRequest,
     on_progress: tauri::ipc::Channel<voice_api::dto::BuildProgress>,

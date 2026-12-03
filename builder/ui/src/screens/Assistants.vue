@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import type { Assistant } from '../types/generated/Assistant'
+import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
+import ChangePoints from './review/ChangePoints.vue'
 
 const emit = defineEmits<{ open: [assistant: Assistant]; make: [] }>()
 const backend = useBackend()
@@ -11,6 +13,69 @@ const loading = ref(true)
 const error = ref('')
 const folderErrors = ref<Record<string, string>>({})
 const keepsRunningInBackground = ref(false)
+const waiting = ref<Record<string, {
+  view: WaitingChangeView
+  shownId: string | null
+  line: string
+  lineClass: string
+  error: string
+  busy: boolean
+  read: number
+}>>({})
+
+async function readWaiting() {
+  await Promise.allSettled(assistants.value.map(async assistant => {
+    const state = waiting.value[assistant.slug]!
+    if (state.busy) return
+    const read = ++state.read
+    const view = await backend.waitingChange({ slug: assistant.slug })
+    if (state.busy || state.read !== read) return
+    state.view = view
+    state.error = ''
+    if (view.change) {
+      state.shownId = view.change.id
+      state.line = ''
+    } else if (state.shownId && !state.line && !view.refused) {
+      state.line = `The change to ${assistant.name} was answered elsewhere.`
+      state.lineClass = 'text-secondary'
+    }
+  }))
+}
+function onFocus() {
+  void readWaiting()
+}
+onMounted(() => window.addEventListener('focus', onFocus))
+onUnmounted(() => window.removeEventListener('focus', onFocus))
+
+async function answer(assistant: Assistant, approve: boolean) {
+  const state = waiting.value[assistant.slug]!
+  if (state.busy || !state.view.change) return
+  state.busy = true
+  state.read++
+  state.error = ''
+  try {
+    const view = await backend.answerWaitingChange({ slug: assistant.slug, id: state.view.change.id, approve })
+    state.view = view
+    if (view.closed) {
+      state.lineClass = view.closed.decision === 'approved' ? 'alert alert-success' : 'alert alert-info'
+      switch (view.closed.decision) {
+        case 'approved':
+          state.line = `Approved. Open ${assistant.name} and test the change on Review to put it to use.`
+          break
+        case 'declined':
+          state.line = 'Declined. Nothing changed; your answers stay saved for the next change.'
+          break
+        case 'superseded':
+          state.line = `${assistant.name}'s decisions changed since this change was drafted, so it no longer applies. Your answers stay saved for the next change.`
+          break
+      }
+    }
+  } catch (failure) {
+    state.error = failureMessage(failure, "Voice couldn't save your answer. Try again.")
+  } finally {
+    state.busy = false
+  }
+}
 
 onMounted(async () => {
   try {
@@ -22,6 +87,13 @@ onMounted(async () => {
 onMounted(async () => {
   try {
     assistants.value = await backend.listAssistants()
+    for (const assistant of assistants.value) {
+      waiting.value[assistant.slug] = {
+        view: { change: null, closed: null, refused: null }, shownId: null,
+        line: '', lineClass: '', error: '', busy: false, read: 0,
+      }
+    }
+    void readWaiting()
   } catch (failure) {
     error.value = failureMessage(failure, "Voice couldn't look for your assistants. Close it and open it again.")
   } finally {
@@ -54,6 +126,24 @@ async function showFolder(assistant: Assistant) {
             <strong>{{ assistant.name }}</strong>
             <p class="mb-1">Learns from {{ assistant.principal }}</p>
             <p class="text-secondary">{{ assistant.consent.agreed ? 'Permission given' : 'Needs your permission' }}</p>
+            <div v-if="waiting[assistant.slug] && (waiting[assistant.slug]!.view.change || waiting[assistant.slug]!.view.refused || waiting[assistant.slug]!.line || waiting[assistant.slug]!.error)" class="mb-3" aria-live="polite">
+              <div v-if="waiting[assistant.slug]!.view.refused" class="alert alert-warning small" role="alert">{{ waiting[assistant.slug]!.view.refused }}</div>
+              <p v-else-if="waiting[assistant.slug]!.line" :class="waiting[assistant.slug]!.lineClass">{{ waiting[assistant.slug]!.line }}</p>
+              <template v-else-if="waiting[assistant.slug]!.view.change">
+                <p><strong>A change to {{ assistant.name }} waits for you</strong></p>
+                <p>{{ waiting[assistant.slug]!.view.change!.summary }}</p>
+                <details class="mb-3">
+                  <summary>See the change</summary>
+                  <ChangePoints :points="waiting[assistant.slug]!.view.change!.points" />
+                </details>
+                <div class="btn-list">
+                  <button type="button" class="btn btn-primary" :disabled="waiting[assistant.slug]!.busy" @click="answer(assistant, true)">Approve</button>
+                  <button type="button" class="btn btn-secondary" :disabled="waiting[assistant.slug]!.busy" @click="answer(assistant, false)">Decline</button>
+                </div>
+                <p class="text-secondary mt-2 mb-0">Approve: {{ assistant.name }} changes only after the change is tested on all your answers and nothing gets worse. Decline: nothing changes, and your answers stay saved for the next change.</p>
+              </template>
+              <div v-if="waiting[assistant.slug]!.error" class="alert alert-danger small mt-2" role="alert">{{ waiting[assistant.slug]!.error }}</div>
+            </div>
             <div class="btn-list">
               <button type="button" class="btn btn-outline-primary" @click="emit('open', assistant)">Open</button>
               <button type="button" class="btn btn-outline-secondary" @click="showFolder(assistant)">Show the folder</button>

@@ -30,7 +30,7 @@ use voice_steps::book::book;
 type Result<T> = std::result::Result<T, Failure>;
 const REVIEW_SETTINGS: &str =
     "Something in this assistant's settings stops the review. Use the voice command to see what.";
-const GROWTH_DAMAGED: &str = "Your assistant's kept answers can't be read, so nothing was changed. Use the voice command to see what's wrong.";
+pub(crate) const GROWTH_DAMAGED: &str = "Your assistant's kept answers can't be read, so nothing was changed. Use the voice command to see what's wrong.";
 const KEEP_EMPTY: &str = "Say what was being decided and what you'd want, then keep it.";
 const KEEP_BAD: &str = "Voice couldn't keep that answer. Check it and try again.";
 const KEEP_PRIVATE: &str = "That looked personal or secret, so it wasn't kept. Leave out names and private details, then try again.";
@@ -54,7 +54,7 @@ fn level(value: report::Level) -> ReportLevel {
         report::Level::Thin => ReportLevel::Thin,
     }
 }
-fn change(p: Proposal, approved: bool) -> RefreshChange {
+pub(crate) fn change(p: Proposal, approved: bool) -> RefreshChange {
     RefreshChange {
         id: p.id,
         drafted: p.created.chars().take(10).collect(),

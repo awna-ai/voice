@@ -66,6 +66,8 @@
     "allow-keep-answer",
     "allow-draft-refresh",
     "allow-answer-refresh",
+    "allow-waiting-change",
+    "allow-answer-waiting-change",
     "allow-apply-refresh",
     "allow-convene-panel",
     "allow-resume-panel",

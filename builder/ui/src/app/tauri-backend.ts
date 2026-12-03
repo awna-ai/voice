@@ -1,3 +1,4 @@
+import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
 import type { Sent } from '../types/generated/Sent'
 import type { Taken } from '../types/generated/Taken'
 import type { HistoryStatus } from '../types/generated/HistoryStatus'
@@ -84,6 +85,8 @@ export const tauriBackend: Backend = {
   keepAnswer: request => invoke<ReviewStatus>('keep_answer', { request }),
   draftRefresh: request => invoke<RefreshDrafted>('draft_refresh', { request }),
   answerRefresh: request => invoke<ReviewStatus>('answer_refresh', { request }),
+  waitingChange: request => invoke<WaitingChangeView>('waiting_change', { request }),
+  answerWaitingChange: request => invoke<WaitingChangeView>('answer_waiting_change', { request }),
   applyRefresh: (request, onProgress) => {
     const channel = new Channel<BuildProgress>()
     channel.onmessage = onProgress

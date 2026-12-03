@@ -686,6 +686,46 @@ pub struct RefreshChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct WaitingChangeView {
+    /// The change waiting for the person's answer, shaped as Review shows it.
+    pub change: Option<RefreshChange>,
+    /// The file names a change that has been answered or no longer applies.
+    pub closed: Option<WaitingClosed>,
+    /// A plain sentence when the waiting file failed a check; nothing can be answered then.
+    pub refused: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitingClosed {
+    pub id: String,
+    pub decision: WaitingDecision,
+    /// True unless the answer that closed it was given in Voice's app.
+    pub elsewhere: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum WaitingDecision {
+    Approved,
+    Declined,
+    Superseded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct WaitingAnswerRequest {
+    pub slug: String,
+    pub id: String,
+    pub approve: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct ReviewStatus {
     pub built: bool,
     pub areas: Vec<String>,

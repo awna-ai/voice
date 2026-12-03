@@ -1,3 +1,5 @@
+import type { WaitingChangeView } from './types/generated/WaitingChangeView'
+import type { WaitingAnswerRequest } from './types/generated/WaitingAnswerRequest'
 import type { Sent } from './types/generated/Sent'
 import type { Taken } from './types/generated/Taken'
 import type { HistoryStatus } from './types/generated/HistoryStatus'
@@ -112,6 +114,8 @@ export interface Backend {
   keepAnswer(request: KeepAnswerRequest): Promise<ReviewStatus>
   draftRefresh(request: SlugRequest): Promise<RefreshDrafted>
   answerRefresh(request: RefreshAnswerRequest): Promise<ReviewStatus>
+  waitingChange(request: SlugRequest): Promise<WaitingChangeView>
+  answerWaitingChange(request: WaitingAnswerRequest): Promise<WaitingChangeView>
   applyRefresh(request: RefreshApplyRequest, onProgress: (progress: BuildProgress) => void): Promise<RefreshApplied>
   buildAssistant(request: BuildRequest, onProgress: (progress: BuildProgress) => void): Promise<BuildDone>
   stopBuild(request: SlugRequest): Promise<void>

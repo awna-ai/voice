@@ -38,6 +38,8 @@ pub use building::*;
 
 pub mod review;
 pub use review::*;
+pub mod waiting;
+pub use waiting::*;
 
 pub mod panels;
 pub use panels::*;

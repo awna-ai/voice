@@ -108,6 +108,8 @@ fn main() {
             commands::keep_answer,
             commands::draft_refresh,
             commands::answer_refresh,
+            commands::waiting_change,
+            commands::answer_waiting_change,
             commands::apply_refresh,
             commands::convene_panel,
             commands::resume_panel,

@@ -253,6 +253,14 @@ pub const PARITY: &[Parity] = &[
         cli: &[&["refresh", "approve"], &["refresh", "reject"]],
     },
     Parity {
+        app: "waiting_change",
+        cli: &[&["growth", "show"]],
+    },
+    Parity {
+        app: "answer_waiting_change",
+        cli: &[&["growth", "answer"]],
+    },
+    Parity {
         app: "apply_refresh",
         cli: &[&["refresh", "apply"]],
     },

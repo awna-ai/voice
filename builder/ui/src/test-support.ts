@@ -52,6 +52,8 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     keepAnswer: vi.fn().mockResolvedValue(reviewStatus),
     draftRefresh: vi.fn().mockResolvedValue({ change: null, spend: { spentUsd: 0, dailyCapUsd: 50, usage: null } }),
     answerRefresh: vi.fn().mockResolvedValue(reviewStatus),
+    waitingChange: vi.fn().mockResolvedValue({ change: null, closed: null, refused: null }),
+    answerWaitingChange: vi.fn().mockResolvedValue({ change: null, closed: null, refused: null }),
     applyRefresh: vi.fn().mockResolvedValue({ kept: true, reason: 'Every test passed.', spend: { spentUsd: 0, dailyCapUsd: 50, usage: null } }),
     appInfo: vi.fn().mockResolvedValue({ version: '1.2.3', agents: [], keepsRunningInBackground: false }),
     listAssistants: vi.fn().mockResolvedValue([]),

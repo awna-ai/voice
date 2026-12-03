@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-waiting-change"
+description = "Enables the waiting_change command without any pre-configured scope."
+commands.allow = ["waiting_change"]
+
+[[permission]]
+identifier = "deny-waiting-change"
+description = "Denies the waiting_change command without any pre-configured scope."
+commands.deny = ["waiting_change"]
