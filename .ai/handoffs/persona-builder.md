@@ -2,6 +2,36 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6f1: the weekly tick runs the monthly backtest (2026-12-03, lane: V1)
+
+- **Status: built and verified; landing** (`direct-to-main.sh land`, full `ci-local.sh`). Card `WgrAUfI8`; parent
+  RU2.6f `JrzsbIw1` split into RU2.6f1 to RU2.6f5 (the rest: the practice round's private file and command, the
+  Assistants page's practice form, the member-repo script's cut-over, and the old job's retirement, which waits on an
+  owner's question). Brief `plans/briefs/RU2.6f1-monthly-backtest.md`, fix-up `plans/briefs/RU2.6f1-fixup-1.md`.
+- **The change:** once a UTC calendar month, in the first weekly run in which no change waits, Voice's weekly tick
+  backtests the assistant instead of proposing. A private record (`growth/backtest-month.json`, 0600, read strictly
+  and never overwritten when unsafe) is written before the backtest, so a failed backtest is not tried again that
+  month and the retry an hour later proposes. The log gains two outcomes, `backtested` and `backtested_nothing`. The
+  app gains `backtest_refresh_in`, with every check the draft path has. A backtested change waits for an answer
+  exactly as a proposed one does.
+- **Decided at pickup:** "the last change has landed" means only the existing waiting check inside Voice (a change
+  waiting for an answer, or approved and not yet applied). An applied change is in the assistant's folder, so the
+  backtest measures it whether or not it is saved yet.
+- **Who wrote it:** Codex, in one pass and a test-only fix-up; her sandbox can't bind sockets, so the runner ran the
+  crate tests outside it.
+- **Verified (measured):** `cargo test --locked -p voice-api -p voice-grow` at 2 threads, every suite passed, before
+  the fix-up; the weekly suite (36 passed) after it; fmt and clippy clean in Codex's sandbox. Mutations each caught by
+  a targeted test run (Codex): the month compared in local time, on both sides of midnight; the backtest closure's
+  unsaved-log guard dropped; the 4,096-byte cap raised; the link refusal dropped.
+- **Reviews:** the security review found no high or medium; its low (an unattended backtest's model-call count grows
+  with the tests since the last kept change) is follow-up VF62 `LvskMYsv`. The Verifier (Fable) passed with three
+  test should-fixes, all fixed in fix-up 1; a repeat Verifier (Opus) passed the fix-up at `724ed626`.
+- **Known behaviour:** an assistant with no Calibration section, or a failed check before the backtest (no Claude
+  Code, no consent), uses up the month and logs one failed line, then proposes an hour later, as the member-repo
+  script did. Until RU2.6f4, the member-repo script also backtests an assistant with `weekly_learning` once a month;
+  no assistant uses that setting yet.
+- **Not verified:** a live monthly backtest in the running app (owed with the RU2.6 walks).
+
 ## RU2.6d1: the weekly tick applies an approved change, and saves only an assistant with a save (2026-12-03, lane: V1)
 
 - **Status: built and verified; landing** (`direct-to-main.sh land`, full `ci-local.sh`). Card `ZzJfsj8e`; parent
