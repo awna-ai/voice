@@ -40,7 +40,10 @@ const ALREADY_OPEN: &str =
 const REFRESH_FAILED: &str = "Claude's draft didn't fit, twice, so nothing was saved. Try again.";
 const PRACTICE_OPEN: &str =
     "A practice round is already waiting for answers, so Voice didn't draft another.";
-const PRACTICE_FAILED: &str = "Claude's practice questions didn't fit, twice, so no round was saved. Voice tries again next week.";
+const PRACTICE_FAILED: &str =
+    "Claude's practice questions didn't fit, twice, so no round was saved.";
+const PRACTICE_SAVE: &str = "Voice couldn't save the new practice round, so none is waiting.";
+const PRACTICE_NOT_BUILT: &str = "Build the assistant first: there's nothing to practise yet.";
 const CHANGE_GONE: &str =
     "That change isn't waiting for your answer any more. Close it and open it again.";
 const CHANGE_OLD: &str = "Your assistant or your answers changed since this was drafted, so it can't be approved. Reject it, then draft a new one.";
@@ -387,7 +390,7 @@ pub fn practice_draft_in(
         voice_grow::version::DECISIONS_MOST,
     )
     .map_err(growth_error)?
-    .ok_or_else(|| failure(NOT_BUILT_YET))?;
+    .ok_or_else(|| failure(PRACTICE_NOT_BUILT))?;
     let kinds: Vec<String> = practice::kinds(&text)
         .into_iter()
         .filter(|kind| book.categories.contains(kind))
@@ -417,9 +420,22 @@ pub fn practice_draft_in(
                 .to_owned()
         })
         .collect();
+    let mut sorted_order = order.clone();
+    let mut sorted_kinds = kinds.clone();
+    sorted_order.sort();
+    sorted_kinds.sort();
+    if order.len() != kinds.len() || sorted_order != sorted_kinds {
+        return Err(failure(PRACTICE_FAILED));
+    }
     // The session holds the assistant's state lock.
     let round =
-        practice::open_locked(&store, &drafted, &order, &store::utc_now()).map_err(growth_error)?;
+        practice::open_locked(&store, &drafted, &order, &store::utc_now()).map_err(|e| {
+            failure(match e {
+                Error::Invalid(message) if message == text::PRACTICE_OPEN => PRACTICE_OPEN,
+                Error::Invalid(_) => PRACTICE_FAILED,
+                _ => PRACTICE_SAVE,
+            })
+        })?;
     Ok(Some(round.round))
 }
 

@@ -365,7 +365,7 @@ pub fn run_due_in(
             })();
             if kept.is_err() {
                 eprintln!(
-                    "Voice couldn't keep the answers to an assistant's practice round. It tries again at the next check."
+                    "Voice couldn't read or keep an assistant's practice round. It tries again at the next check."
                 );
             }
         }
@@ -433,18 +433,20 @@ pub fn run_due_in(
                     backtest(slug)
                 },
             );
-            practise(&store, slot, &mut line, &mut |slug| {
-                let blocked = UNSAVED.lock().map_or(true, |unsaved| {
-                    unsaved
-                        .get(&key)
-                        .is_some_and(|stored_slot| schedule::same_week(*stored_slot, slot))
+            if !paused_in(home) {
+                practise(&store, slot, &lines, &mut line, &mut |slug| {
+                    let blocked = UNSAVED.lock().map_or(true, |unsaved| {
+                        unsaved
+                            .get(&key)
+                            .is_some_and(|stored_slot| schedule::same_week(*stored_slot, slot))
+                    });
+                    if blocked {
+                        return Err(failure(UNSAVED_LOG));
+                    }
+                    called_drafter.set(true);
+                    practice(slug)
                 });
-                if blocked {
-                    return Err(failure(UNSAVED_LOG));
-                }
-                called_drafter.set(true);
-                practice(slug)
-            });
+            }
         }
         match store.append_schedule_line(&line) {
             Ok(()) => ran.push(Ran {
@@ -467,6 +469,7 @@ pub fn run_due_in(
 fn practise(
     store: &Store,
     slot: SystemTime,
+    lines: &[ScheduleLine],
     line: &mut ScheduleLine,
     practice: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
 ) {
@@ -485,12 +488,17 @@ fn practise(
             return;
         }
         Ok(Some(round))
-            if schedule::parse_stamp(&round.drafted)
-                .is_some_and(|drafted| schedule::same_week(drafted, slot)) =>
+            if schedule::parse_stamp(&round.drafted).is_some_and(|drafted| drafted >= slot) =>
         {
             return;
         }
         Ok(_) => {}
+    }
+    if lines.iter().any(|line| {
+        line.practice == Some(Practice::Drafted)
+            && schedule::parse_stamp(&line.week).is_some_and(|week| schedule::same_week(week, slot))
+    }) {
+        return;
     }
     match practice(store.slug()) {
         Ok(Some(id)) => {
