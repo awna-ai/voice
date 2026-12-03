@@ -209,13 +209,15 @@ def unit_spelling(text):
 
 
 def cut_spellings(path):
-    """Fence spellings only the cut rule needs: one dash per UTF-16 unit, from the texts fence_encodings spells,
-    and from the fence written NFD without the NFC step (a cwd stored decomposed spells each mark). An uncut name
-    gets these from the key matcher, which has no prefix form. Folded; reads no file or folder."""
+    """Fence spellings only the cut rule needs: one dash per UTF-16 unit, from the fence as written,
+    the texts fence_encodings spells, and the fence written NFD without the NFC step (a cwd stored decomposed
+    spells each mark). An uncut name gets these from the key matcher, which has no prefix form.
+    Folded; reads no file or folder."""
     expanded = str(Path(path).expanduser())
     nfc = unicodedata.normalize("NFC", expanded)
     folded = "".join(ch if ch.isascii() else ch.casefold() for ch in nfc)
-    texts = (nfc, folded, unicodedata.normalize("NFC", folded), unicodedata.normalize("NFD", expanded), _key(nfc))
+    texts = (expanded, nfc, folded, unicodedata.normalize("NFC", folded),
+             unicodedata.normalize("NFD", expanded), _key(nfc))
     return tuple(dict.fromkeys(fold(unit_spelling(text)) for text in texts))
 
 
