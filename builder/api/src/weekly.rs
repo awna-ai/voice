@@ -5,6 +5,7 @@ use crate::{
     review,
 };
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs::{self, File, OpenOptions},
     os::{
@@ -305,6 +306,7 @@ pub fn run_due_in(
     wall: LocalWall,
     this_computer: Option<&str>,
     draft: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
+    backtest: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
 ) -> Vec<Ran> {
     if paused_in(home) {
         return vec![];
@@ -368,7 +370,7 @@ pub fn run_due_in(
             detail: None,
         };
         let key = (home.to_path_buf(), listed.member.slug.clone());
-        let mut called_drafter = false;
+        let called_drafter = Cell::new(false);
         if !voice_save::computer::valid_computer_name(computer) {
             line.detail = Some("The computer named for weekly learning isn't a valid computer name. Check the assistant's settings.".into());
         } else if this_computer != Some(computer) {
@@ -392,8 +394,20 @@ pub fn run_due_in(
                     if blocked {
                         return Err(failure(UNSAVED_LOG));
                     }
-                    called_drafter = true;
+                    called_drafter.set(true);
                     draft(slug)
+                },
+                &mut |slug| {
+                    let blocked = UNSAVED.lock().map_or(true, |unsaved| {
+                        unsaved
+                            .get(&key)
+                            .is_some_and(|stored_slot| schedule::same_week(*stored_slot, slot))
+                    });
+                    if blocked {
+                        return Err(failure(UNSAVED_LOG));
+                    }
+                    called_drafter.set(true);
+                    backtest(slug)
                 },
             );
         }
@@ -403,7 +417,9 @@ pub fn run_due_in(
                 outcome: line.outcome,
             }),
             Err(_) => {
-                if called_drafter && let Ok(mut unsaved) = UNSAVED.lock() {
+                if called_drafter.get()
+                    && let Ok(mut unsaved) = UNSAVED.lock()
+                {
                     unsaved.insert(key, slot);
                 }
                 eprintln!("{LOG}");
@@ -419,6 +435,7 @@ fn decide(
     slug: &str,
     line: &mut ScheduleLine,
     draft: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
+    backtest: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
 ) {
     match refresh::waiting(store, member_dir) {
         Ok(Some((proposal, _))) => {
@@ -431,6 +448,40 @@ fn decide(
             line.detail = Some("Voice couldn't read the assistant's waiting change.".into());
             return;
         }
+    }
+    let month = &line.at[..7];
+    let recorded = match schedule::backtested_month(store) {
+        Ok(recorded) => recorded,
+        Err(_) => {
+            line.detail = Some("Voice couldn't read the assistant's monthly backtest record, so it didn't backtest or draft this time.".into());
+            return;
+        }
+    };
+    if recorded.as_deref() != Some(month) {
+        if schedule::record_backtested_month(store, month).is_err() {
+            line.detail = Some("Voice couldn't save the assistant's monthly backtest record, so it didn't backtest.".into());
+            return;
+        }
+        match backtest(slug) {
+            Ok(Some(id)) => match store.cases() {
+                Ok(cases) => {
+                    line.outcome = Outcome::Backtested;
+                    line.change = Some(id);
+                    line.new_cases = Some(
+                        cases
+                            .iter()
+                            .filter(|case| case.status == Status::New)
+                            .count(),
+                    );
+                }
+                Err(_) => {
+                    line.detail = Some("Voice couldn't read the assistant's kept cases.".into())
+                }
+            },
+            Ok(None) => line.outcome = Outcome::BacktestedNothing,
+            Err(error) => line.detail = Some(error.message),
+        }
+        return;
     }
     let count = match store.cases() {
         Ok(cases) => cases
@@ -492,15 +543,30 @@ pub fn run_due() -> Vec<Ran> {
         },
         &mut |slug| crate::save::save_if_set_up(SlugRequest { slug: slug.into() }),
     );
-    run_due_in(&home, now, wall, computer.as_deref(), &mut |slug| {
-        review::draft_refresh_in(
-            &home,
-            std::env::var_os("PATH").as_deref(),
-            &claude::fallbacks(&home),
-            SlugRequest { slug: slug.into() },
-        )
-        .map(|drafted| drafted.change.map(|change| change.id))
-    })
+    run_due_in(
+        &home,
+        now,
+        wall,
+        computer.as_deref(),
+        &mut |slug| {
+            review::draft_refresh_in(
+                &home,
+                std::env::var_os("PATH").as_deref(),
+                &claude::fallbacks(&home),
+                SlugRequest { slug: slug.into() },
+            )
+            .map(|drafted| drafted.change.map(|change| change.id))
+        },
+        &mut |slug| {
+            review::backtest_refresh_in(
+                &home,
+                std::env::var_os("PATH").as_deref(),
+                &claude::fallbacks(&home),
+                SlugRequest { slug: slug.into() },
+            )
+            .map(|drafted| drafted.change.map(|change| change.id))
+        },
+    )
 }
 
 pub fn start_on_launch() {
@@ -538,5 +604,55 @@ mod tests {
             assert!(wall.second < 60);
         }
         assert_eq!(b.weekday, (a.weekday + 1) % 7);
+    }
+    #[test]
+    fn monthly_record_write_failure_sets_failed_detail() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("voice-month-write-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        crate::new_assistant_in(
+            &home,
+            &home.join(".claude"),
+            crate::dto::NewAssistantRequest {
+                name: "Wren".into(),
+                pronouns: "she/her".into(),
+                principal: "Robin".into(),
+                principal_pronouns: "they/them".into(),
+            },
+        )
+        .unwrap();
+        let dir = home.join(".claude/crew/wren");
+        let member = voice_core::member::read_member(&dir.join("member.json")).unwrap();
+        let store = Store::open(&home, &member).unwrap();
+        let folder = voice_ingest::private::private_folder(&home, "wren", "growth").unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        let mut line = ScheduleLine {
+            schema: schedule::SCHEMA.into(),
+            at: "2026-03-02T09:30:00Z".into(),
+            week: "2026-03-02T09:30:00Z".into(),
+            outcome: Outcome::Failed,
+            change: None,
+            new_cases: None,
+            computer: None,
+            detail: None,
+        };
+        decide(
+            &store,
+            &dir,
+            "wren",
+            &mut line,
+            &mut |_| panic!("unexpected draft"),
+            &mut |_| panic!("unexpected backtest"),
+        );
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(home).unwrap();
+        assert_eq!(line.outcome, Outcome::Failed);
+        assert_eq!(
+            line.detail.as_deref(),
+            Some(
+                "Voice couldn't save the assistant's monthly backtest record, so it didn't backtest."
+            )
+        );
     }
 }

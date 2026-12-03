@@ -19,7 +19,7 @@ use voice_build::{interview, report};
 use voice_core::ceilings::Ceilings;
 use voice_core::{assistants, error::Error, member::Member};
 use voice_grow::{
-    apply, diff, keep,
+    apply, backtest, diff, keep,
     record::{Decision, KeepOrRevert, Proposal, Status},
     refresh,
     store::{self, Store},
@@ -295,6 +295,59 @@ pub fn draft_refresh_in(
         change: match proposed {
             refresh::Proposed::Nothing => None,
             refresh::Proposed::Drafted(p) => Some(change(p, false)),
+        },
+        spend: spend(&session, ready.subscription)?,
+    })
+}
+pub fn backtest_refresh_in(
+    home: &Path,
+    path: Option<&OsStr>,
+    fallbacks: &[PathBuf],
+    request: SlugRequest,
+) -> Result<RefreshDrafted> {
+    let member = readable(home, &request.slug)?;
+    let filters = Filters::compile(&member.filters).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
+    let ready = claude
+        .check(home)
+        .map_err(|e| failure(&claude_message(e)))?;
+    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let guard = Guard::new(
+        guard::providers(&claude, server.as_ref()),
+        Ceilings::for_member(&member).map_err(|_| failure(REVIEW_SETTINGS))?,
+    );
+    let session = open(home, &request.slug, ready.subscription)?;
+    if !crate::read_consent(home, &request.slug).agreed {
+        return Err(failure(PERMISSION));
+    }
+    let store = Store::open(home, &member).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let dir = assistants::assistant_dir(home, &request.slug).map_err(|_| failure(FIND))?;
+    if refresh::waiting(&store, &dir)
+        .map_err(growth_error)?
+        .is_some()
+    {
+        return Err(failure(ALREADY_OPEN));
+    }
+    let proposed = backtest::backtest(
+        &guard,
+        &session,
+        home,
+        &store,
+        &member,
+        &dir,
+        &filters,
+        claude::DEFAULT_MODEL,
+        &store::utc_now(),
+        &mut |_| {},
+    )
+    .map_err(|e| call_failure(e, &session, REFRESH_FAILED))?;
+    Ok(RefreshDrafted {
+        change: match proposed {
+            backtest::Backtested::Drafted(p) => Some(change(p, false)),
+            backtest::Backtested::TooFew(_)
+            | backtest::Backtested::NoneRight
+            | backtest::Backtested::Unchanged
+            | backtest::Backtested::Declined => None,
         },
         spend: spend(&session, ready.subscription)?,
     })

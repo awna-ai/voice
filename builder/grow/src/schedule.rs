@@ -1,5 +1,8 @@
 //! The weekly learning slot and its private decision log.
-use crate::{record::Record, store::utc_stamp};
+use crate::{
+    record::Record,
+    store::{Store, utc_stamp},
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,6 +13,61 @@ use voice_core::error::{Error, Result};
 
 pub const MIN_NEW_CASES: usize = 20;
 pub const SCHEMA: &str = "voice.weekly-learning/v1";
+
+const MONTH_FILE: &str = "backtest-month.json";
+const MONTH_SCHEMA: &str = "voice.weekly-backtest/v1";
+const MONTH_DAMAGED: &str =
+    "The assistant's monthly backtest record is damaged. Voice left it unchanged.";
+static MONTH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{4}-(0[1-9]|1[0-2])$").expect("month pattern"));
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacktestMonth {
+    schema: String,
+    month: String,
+}
+
+pub fn backtested_month(store: &Store) -> std::result::Result<Option<String>, String> {
+    use voice_ingest::private::{Strict, read_private_strict_at_max};
+    let bytes = match read_private_strict_at_max(
+        store.home(),
+        store.slug(),
+        Some("growth"),
+        MONTH_FILE,
+        4096,
+    )
+    .map_err(|_| MONTH_DAMAGED.to_owned())?
+    {
+        Strict::Missing => return Ok(None),
+        Strict::Bytes(bytes) => bytes,
+        _ => return Err(MONTH_DAMAGED.into()),
+    };
+    let record: BacktestMonth =
+        serde_json::from_slice(&bytes).map_err(|_| MONTH_DAMAGED.to_owned())?;
+    if record.schema != MONTH_SCHEMA || !MONTH.is_match(&record.month) {
+        return Err(MONTH_DAMAGED.into());
+    }
+    Ok(Some(record.month))
+}
+
+pub fn record_backtested_month(store: &Store, month: &str) -> Result<()> {
+    if !MONTH.is_match(month) {
+        return Err(Error::Invalid(MONTH_DAMAGED.into()));
+    }
+    let record = BacktestMonth {
+        schema: MONTH_SCHEMA.into(),
+        month: month.into(),
+    };
+    voice_ingest::private::write_private_at(
+        store.home(),
+        store.slug(),
+        Some("growth"),
+        MONTH_FILE,
+        &serde_json::to_vec(&record).map_err(|_| Error::Invalid(MONTH_DAMAGED.into()))?,
+    )?;
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct LocalWall {
@@ -23,6 +81,8 @@ pub struct LocalWall {
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Drafted,
+    Backtested,
+    BacktestedNothing,
     NothingNew,
     TooFew,
     Waiting,
@@ -575,5 +635,52 @@ mod tests {
                 .is_err()
         );
         assert_eq!(fs::read(target).unwrap(), b"unchanged");
+    }
+    #[test]
+    fn monthly_record_round_trip_is_private() {
+        let home = Home::new();
+        let store = home.store();
+        assert_eq!(backtested_month(&store).unwrap(), None);
+        record_backtested_month(&store, "2026-03").unwrap();
+        assert_eq!(
+            backtested_month(&store).unwrap().as_deref(),
+            Some("2026-03")
+        );
+        let path = home.log().with_file_name("backtest-month.json");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"schema":"voice.weekly-backtest/v1","month":"2026-03"})
+        );
+    }
+    #[test]
+    fn monthly_record_refuses_wrong_schema_bad_month_and_unknown_fields() {
+        let home = Home::new();
+        let store = home.store();
+        for value in [
+            json!({"schema":"voice.weekly-backtest/v2","month":"2026-03"}),
+            json!({"schema":"voice.weekly-backtest/v1","month":"2026-00"}),
+            json!({"schema":"voice.weekly-backtest/v1","month":"2026-13"}),
+            json!({"schema":"voice.weekly-backtest/v1","month":"2026-3"}),
+            json!({"schema":"voice.weekly-backtest/v1","month":"2026-03\n"}),
+            json!({"schema":"voice.weekly-backtest/v1","month":"2026-03","extra":true}),
+        ] {
+            write_private_at(
+                &home.0,
+                store.slug(),
+                Some("growth"),
+                "backtest-month.json",
+                &serde_json::to_vec(&value).unwrap(),
+            )
+            .unwrap();
+            assert!(backtested_month(&store).is_err(), "accepted {value}");
+        }
+        for month in ["2026-00", "2026-13", "2026-3", "x026-03", "2026-03\n"] {
+            assert!(record_backtested_month(&store, month).is_err());
+        }
     }
 }
