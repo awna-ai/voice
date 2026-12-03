@@ -235,6 +235,8 @@ def too_many_marks(clusters):
 def key_producers():
     """Return entries keyed by the first starter: clusters, UTF-16 units, and whether the key holds ASCII letters or digits.
     Scan only on first use; ordinary code points are handled directly by the matcher.
+    Characters NFC changes count too: Claude Code spells a cwd as stored, so U+2F800 takes two dashes though its key
+    is one BMP character, and U+0958 takes one though its key is two.
     """
     producers = defaultdict(set)
     for cp in range(0x110000):
@@ -245,10 +247,8 @@ def key_producers():
             continue
         if unicodedata.normalize("NFD", char) == char and char.casefold() == char:
             continue
-        if unicodedata.normalize("NFC", char) != char:
-            continue
         key = _key(char)
-        if key == char or (len(key) == 1 and not key.isascii()):
+        if key == char or (len(key) == 1 and not key.isascii() and utf16_units(char) == utf16_units(key)):
             continue
         clusters = key_clusters(key)
         covers_ascii = any(ch.isascii() and ch.isalnum() for ch in key)
@@ -306,7 +306,7 @@ def key_in(key, name, *, anchored=False):
                 cover(state(i, True, subtract(marks, (mark,))), utf16_units(mark))
         for produced, units, covers_ascii in producers.get("" if done else starter, ()):
             if done:
-                # Keep the marks-only rule: no NFC character's key starts with a mark and holds a starter today.
+                # Keep the marks-only rule: no producer's key starts with a mark and holds a starter today (the test pins it).
                 if len(produced) != 1:
                     continue
                 remaining = subtract(marks, produced[0][1])
