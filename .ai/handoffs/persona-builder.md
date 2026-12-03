@@ -2,6 +2,38 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6d1: the weekly tick applies an approved change, and saves only an assistant with a save (2026-12-03, lane: V1)
+
+- **Status: built and verified; landing** (`direct-to-main.sh land`, full `ci-local.sh`). Card `ZzJfsj8e`; parent
+  RU2.6d `h02rQ75l` split into this and RU2.6d2 `0z1j486v` (ai-personas). Decided by V-Q37 and V-Q38.
+- **The change:** the weekly loop's five-minute tick settles the waiting file, then, for each assistant whose
+  weekly-learning computer is this one, applies an approved change and saves it only through an Existing-repo or
+  GitHub save; with no save the changed files stay in the assistant's folder. A failed apply keeps the approval and is
+  tried again after an hour, three times at most per launch of Voice, then says once that it stopped; a panic in the
+  apply counts as a failure. A change measured before its finish step failed is not retried and says to check Review.
+  After Approve, the Assistants page says what happens next: tested here (saved, or left in the folder), or test it on
+  Review (another computer, no weekly computer, an unreadable name, or a paused loop).
+- **Commits:** briefs `964340f`, `ad85284`, `152c686` (drafts), `8833d26`, fix-ups `aaf45bd`, `2933bed`; tests
+  `a5cdd5e`, `06fb564`, `b66cbc4`; code `98fe66a`, `e210524`, `8e08788` (code and tests by Codex; Claude committed
+  them, since her sandbox can't write this worktree's git metadata).
+- **Verified (measured, outside the sandbox):** `cargo fmt --check`; `cargo clippy -p voice-api --all-targets --locked
+  -- -D warnings`; `cargo test --locked -p voice-api --test weekly --test waiting --test save` (27, 17 and 36 passed);
+  `vitest Assistants.test.ts` 29 passed. Mutations (Codex, restored with `cp` and `cmp`): the cap at 4 fails a test; a
+  failed re-read sent back to the unfinished branch fails a test. The waiting test that failed outside the sandbox had
+  a wrong fixture: an Existing save on branch `main`, which `read_record` refuses (it needs `persona/<slug>`).
+- **Security review** (sub-agents, read-only): first pass medium (an uncapped hourly retry spends the plan unattended),
+  fixed in fix-up 1; second pass two lows: a failed re-read reset the cap (fixed in fix-up 2), and the count lives in
+  memory, so each launch of Voice gives a still-failing change three more tries (by design; the Guard ceilings and the
+  daily session cap bound it; a lifetime cap is a follow-up).
+- **Verifier:** Fable at `98fe66a` PASS-WITH-SHOULD-FIX (finish failing after the measurement; a false line for
+  another computer and while paused; the failing test), fixed in fix-up 1; Opus at `e210524` PASS-WITH-SHOULD-FIX
+  (the re-read error), fixed in fix-up 2; Opus delta at `8e08788` PASS. NITs left: the unreadable test corrupts the
+  proposal file rather than the waiting file (the same read fails); a poisoned retry lock blocks applies for good.
+- **Not verified:** the live tick on a real assistant; the walk is owed (the first weekly run on the named computer,
+  answered once in Voice and once in Needs You).
+- **Follow-ups:** an Existing save runs that repo's own pre-push hook and pushes the whole branch, now unattended (the
+  Save button's behaviour on `main`); a lifetime retry cap kept in the assistant's private growth state.
+
 ## VF44c: a cut folder name is fenced when its head starts a typed spelling of a fence's key (2026-12-03, lane: V1)
 
 - **Status: built and verified; land owed** (the run's end at 06:54Z left no room for a gate slot plus the full
