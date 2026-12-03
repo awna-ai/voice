@@ -19,7 +19,7 @@ use voice_build::{interview, report};
 use voice_core::ceilings::Ceilings;
 use voice_core::{assistants, error::Error, member::Member};
 use voice_grow::{
-    apply, backtest, diff, keep,
+    apply, backtest, diff, keep, practice,
     record::{Decision, KeepOrRevert, Proposal, Status},
     refresh,
     store::{self, Store},
@@ -38,6 +38,9 @@ const NOT_BUILT_YET: &str = "Build your assistant first: there's nothing to refr
 const ALREADY_OPEN: &str =
     "A change is already waiting for your answer. Approve or reject it first.";
 const REFRESH_FAILED: &str = "Claude's draft didn't fit, twice, so nothing was saved. Try again.";
+const PRACTICE_OPEN: &str =
+    "A practice round is already waiting for answers, so Voice didn't draft another.";
+const PRACTICE_FAILED: &str = "Claude's practice questions didn't fit, twice, so no round was saved. Voice tries again next week.";
 const CHANGE_GONE: &str =
     "That change isn't waiting for your answer any more. Close it and open it again.";
 const CHANGE_OLD: &str = "Your assistant or your answers changed since this was drafted, so it can't be approved. Reject it, then draft a new one.";
@@ -352,6 +355,74 @@ pub fn backtest_refresh_in(
         spend: spend(&session, ready.subscription)?,
     })
 }
+pub fn practice_draft_in(
+    home: &Path,
+    path: Option<&OsStr>,
+    fallbacks: &[PathBuf],
+    request: SlugRequest,
+) -> Result<Option<String>> {
+    let member = readable(home, &request.slug)?;
+    let _filters = Filters::compile(&member.filters).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
+    let ready = claude
+        .check(home)
+        .map_err(|e| failure(&claude_message(e)))?;
+    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let guard = Guard::new(
+        guard::providers(&claude, server.as_ref()),
+        Ceilings::for_member(&member).map_err(|_| failure(REVIEW_SETTINGS))?,
+    );
+    let session = open(home, &request.slug, ready.subscription)?;
+    if !crate::read_consent(home, &request.slug).agreed {
+        return Err(failure(PERMISSION));
+    }
+    let store = Store::open(home, &member).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let dir = assistants::assistant_dir(home, &request.slug).map_err(|_| failure(FIND))?;
+    let book = book(&member).map_err(|_| failure(REVIEW_SETTINGS))?;
+    if practice::waiting(&store).map_err(growth_error)?.is_some() {
+        return Err(failure(PRACTICE_OPEN));
+    }
+    let text = voice_build::draft::read_text(
+        &dir.join("decisions.md"),
+        voice_grow::version::DECISIONS_MOST,
+    )
+    .map_err(growth_error)?
+    .ok_or_else(|| failure(NOT_BUILT_YET))?;
+    let kinds: Vec<String> = practice::kinds(&text)
+        .into_iter()
+        .filter(|kind| book.categories.contains(kind))
+        .collect();
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    let weights: Vec<_> = kinds.iter().map(|kind| (kind.clone(), None)).collect();
+    let drafted = interview::draft(
+        interview::Form::Practice { per_kind: 1 },
+        &guard,
+        &session,
+        claude::DEFAULT_MODEL,
+        &book,
+        &weights,
+    )
+    .map_err(|e| call_failure(e, &session, PRACTICE_FAILED))?;
+    // The checked draft has one question per kind, in the order Claude returned.
+    let order: Vec<String> = drafted["questions"]
+        .as_array()
+        .expect("checked practice questions")
+        .iter()
+        .map(|q| {
+            q["header"]
+                .as_str()
+                .expect("checked practice kind")
+                .to_owned()
+        })
+        .collect();
+    // The session holds the assistant's state lock.
+    let round =
+        practice::open_locked(&store, &drafted, &order, &store::utc_now()).map_err(growth_error)?;
+    Ok(Some(round.round))
+}
+
 pub fn answer_refresh_in(home: &Path, request: RefreshAnswerRequest) -> Result<ReviewStatus> {
     let (member, _lock) = locked(home, &request.slug)?;
     let store = Store::open(home, &member).map_err(|_| failure(REVIEW_SETTINGS))?;

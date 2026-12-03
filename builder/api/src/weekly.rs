@@ -20,12 +20,14 @@ use std::{
 use voice_agent::claude;
 use voice_core::{assistants, error::Error, member::weekly_learning_computer};
 use voice_grow::{
+    practice,
     record::Status,
     refresh,
-    schedule::{self, LocalWall, Outcome, ScheduleLine},
+    schedule::{self, LocalWall, Outcome, Practice, ScheduleLine},
     store::{Store, utc_stamp},
     text,
 };
+use voice_ingest::filters::Filters;
 
 const PAUSE: &str =
     "Voice couldn't pause weekly learning. Its pause file must be a regular file in a real folder.";
@@ -307,6 +309,7 @@ pub fn run_due_in(
     this_computer: Option<&str>,
     draft: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
     backtest: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
+    practice: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
 ) -> Vec<Ran> {
     if paused_in(home) {
         return vec![];
@@ -349,6 +352,23 @@ pub fn run_due_in(
             eprintln!("{LOG}");
             continue;
         };
+        if voice_save::computer::valid_computer_name(computer) && this_computer == Some(computer) {
+            let kept = (|| {
+                if let Some(round) = practice::read(&store)?
+                    && round.answer.is_some()
+                    && round.closed.is_none()
+                {
+                    let filters = Filters::compile(&listed.member.filters)?;
+                    practice::keep_answers(&store, &listed.member, &filters, &utc_stamp(now))?;
+                }
+                Ok::<(), Error>(())
+            })();
+            if kept.is_err() {
+                eprintln!(
+                    "Voice couldn't keep the answers to an assistant's practice round. It tries again at the next check."
+                );
+            }
+        }
         let lines = match store.schedule_lines() {
             Ok(lines) => lines,
             Err(_) => {
@@ -368,6 +388,9 @@ pub fn run_due_in(
             new_cases: None,
             computer: None,
             detail: None,
+            practice: None,
+            practice_round: None,
+            practice_detail: None,
         };
         let key = (home.to_path_buf(), listed.member.slug.clone());
         let called_drafter = Cell::new(false);
@@ -410,6 +433,18 @@ pub fn run_due_in(
                     backtest(slug)
                 },
             );
+            practise(&store, slot, &mut line, &mut |slug| {
+                let blocked = UNSAVED.lock().map_or(true, |unsaved| {
+                    unsaved
+                        .get(&key)
+                        .is_some_and(|stored_slot| schedule::same_week(*stored_slot, slot))
+                });
+                if blocked {
+                    return Err(failure(UNSAVED_LOG));
+                }
+                called_drafter.set(true);
+                practice(slug)
+            });
         }
         match store.append_schedule_line(&line) {
             Ok(()) => ran.push(Ran {
@@ -427,6 +462,47 @@ pub fn run_due_in(
         }
     }
     ran
+}
+
+fn practise(
+    store: &Store,
+    slot: SystemTime,
+    line: &mut ScheduleLine,
+    practice: &mut dyn FnMut(&str) -> Result<Option<String>, Failure>,
+) {
+    match practice::read(store) {
+        Err(_) => {
+            line.practice = Some(Practice::Failed);
+            line.practice_detail = Some(
+                "Voice couldn't read the assistant's practice round, so it didn't draft a new one."
+                    .into(),
+            );
+            return;
+        }
+        Ok(Some(round)) if round.closed.is_none() => {
+            line.practice = Some(Practice::Waiting);
+            line.practice_round = Some(round.round);
+            return;
+        }
+        Ok(Some(round))
+            if schedule::parse_stamp(&round.drafted)
+                .is_some_and(|drafted| schedule::same_week(drafted, slot)) =>
+        {
+            return;
+        }
+        Ok(_) => {}
+    }
+    match practice(store.slug()) {
+        Ok(Some(id)) => {
+            line.practice = Some(Practice::Drafted);
+            line.practice_round = Some(id);
+        }
+        Ok(None) => line.practice = Some(Practice::NothingToPractise),
+        Err(error) => {
+            line.practice = Some(Practice::Failed);
+            line.practice_detail = Some(error.message);
+        }
+    }
 }
 
 fn decide(
@@ -566,6 +642,14 @@ pub fn run_due() -> Vec<Ran> {
             )
             .map(|drafted| drafted.change.map(|change| change.id))
         },
+        &mut |slug| {
+            review::practice_draft_in(
+                &home,
+                std::env::var_os("PATH").as_deref(),
+                &claude::fallbacks(&home),
+                SlugRequest { slug: slug.into() },
+            )
+        },
     )
 }
 
@@ -636,6 +720,9 @@ mod tests {
             new_cases: None,
             computer: None,
             detail: None,
+            practice: None,
+            practice_round: None,
+            practice_detail: None,
         };
         decide(
             &store,

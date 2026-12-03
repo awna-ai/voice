@@ -256,6 +256,15 @@ pub fn open(
     now: &str,
 ) -> Result<Round> {
     let _lock = store.lock()?;
+    open_locked(store, drafted, kinds, now)
+}
+/// The caller holds the assistant's state lock.
+pub fn open_locked(
+    store: &Store,
+    drafted: &Map<String, Value>,
+    kinds: &[String],
+    now: &str,
+) -> Result<Round> {
     if waiting(store)?.is_some() {
         return Err(invalid(text::PRACTICE_OPEN));
     }

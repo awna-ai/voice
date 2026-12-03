@@ -398,14 +398,24 @@ mode 0600. Each line is a JSON object, for example:
 ```
 
 `at` is the decision's UTC time. `week` is the week's slot in UTC when the line was
-written. `outcome` is `drafted`, `nothing_new`, `too_few`,
+written. `outcome` is `drafted`, `backtested`, `backtested_nothing`, `nothing_new`, `too_few`,
 `waiting`, `other_computer` or `failed`. Optional fields are omitted when unused:
-`change` holds the id for `drafted` or `waiting`; `new_cases` holds the count for
-`drafted` or `too_few`; `computer` names the assigned computer for `other_computer`;
+`change` holds the id for `drafted`, `backtested` or `waiting`; `new_cases` holds the count for
+`drafted`, `backtested` or `too_few`; `computer` names the assigned computer for `other_computer`;
 `detail` explains a failure or an unreadable computer name. If the log is damaged
 or unreadable, Voice leaves it untouched, skips that assistant for this check and
 prints one sentence to standard error. When Voice can't save a line after drafting,
 it doesn't draft for that assistant again that week while it keeps running.
+
+The optional `practice` field is `drafted` when Voice saved a new practice round,
+`nothing_to_practise` when there were no kinds to practise, `waiting` when a round
+still waits for answers, or `failed` when Voice couldn't read or draft a round.
+`practice_round` holds the round's id for `drafted` or `waiting`; `practice_detail`
+explains a practice failure. Voice drafts at most one round a week and never drafts
+another while one waits. Answers given anywhere are kept as tests at the next check
+on the assigned computer, even when the week's learning is already done. Keeping
+answers writes no weekly log line. A practice failure doesn't make the week's
+`outcome` become `failed`.
 
 Run `voice growth pause` to pause weekly learning for all assistants on this
 computer. A pause stops the assistants not yet checked; a draft already running

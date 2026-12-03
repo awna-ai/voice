@@ -90,6 +90,15 @@ pub enum Outcome {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Practice {
+    Drafted,
+    NothingToPractise,
+    Waiting,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleLine {
@@ -105,6 +114,12 @@ pub struct ScheduleLine {
     pub computer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub practice: Option<Practice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub practice_round: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub practice_detail: Option<String>,
 }
 
 static UTC_STAMP: LazyLock<Regex> = LazyLock::new(|| {
@@ -179,7 +194,7 @@ pub fn due(lines: &[ScheduleLine], week_start: SystemTime, now: SystemTime) -> b
 }
 
 // Gregorian civil days since the Unix epoch, inverse of store::utc_from_seconds.
-fn parse_stamp(stamp: &str) -> Option<SystemTime> {
+pub fn parse_stamp(stamp: &str) -> Option<SystemTime> {
     if !UTC_STAMP.is_match(stamp) {
         return None;
     }
@@ -259,6 +274,9 @@ mod tests {
             new_cases: None,
             computer: None,
             detail: None,
+            practice: None,
+            practice_round: None,
+            practice_detail: None,
         }
     }
     #[test]
