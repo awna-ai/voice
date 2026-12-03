@@ -254,8 +254,12 @@ pub fn apply_approved_in(
             apply(&listed.member.slug, &proposal.id)
         })) {
             Err(_) | Ok(Err(_)) => {
-                if matches!(refresh::waiting(&store, &listed.dir), Ok(Some((ref waiting, true))) if waiting.id == proposal.id)
-                {
+                let count_failure = match refresh::waiting(&store, &listed.dir) {
+                    Ok(Some((waiting, true))) => waiting.id == proposal.id,
+                    Err(_) => true,
+                    Ok(_) => false,
+                };
+                if count_failure {
                     let stopped = if let Ok(mut failed) = FAILED_APPLY.lock() {
                         let failure = failed.entry(key).or_insert(FailedApply {
                             at: now,
