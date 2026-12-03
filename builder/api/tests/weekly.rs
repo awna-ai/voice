@@ -827,7 +827,7 @@ fn failed_apply_retries_after_one_hour_and_preserves_approval() {
     let h = Home::new(1);
     let id = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
     let mut calls = 0;
-    for (minutes, expected_calls) in [(0, 1), (10, 1), (61, 2)] {
+    for (minutes, expected_calls) in [(0, 1), (10, 1), (61, 2), (122, 3), (183, 3)] {
         let ran = apply_approved_in(
             &h.path,
             slot() + Duration::from_secs(minutes * 60),
@@ -841,7 +841,7 @@ fn failed_apply_retries_after_one_hour_and_preserves_approval() {
             &mut |_| panic!("A failed apply must not save."),
         );
         assert_eq!(calls, expected_calls);
-        assert_eq!(ran.len(), usize::from(minutes != 10));
+        assert_eq!(ran.len(), usize::from(matches!(minutes, 0 | 61 | 122)));
         if let Some(result) = ran.first() {
             assert_eq!(result.after, AfterApply::Failed);
         }
@@ -901,5 +901,107 @@ fn approved_tick_requires_this_computer_an_approval_and_the_run_lock() {
         );
         drop(lock);
         assert!(h.lines().is_empty());
+    }
+}
+
+#[test]
+fn panicking_apply_counts_toward_the_retry_cap_and_returns_normally() {
+    let h = Home::new(1);
+    h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let mut calls = 0;
+    for (minutes, expected_calls) in [(0, 1), (10, 1), (61, 2), (122, 3), (183, 3)] {
+        let ran = apply_approved_in(
+            &h.path,
+            slot() + Duration::from_secs(minutes * 60),
+            Some("Studio"),
+            &mut |_, _| {
+                calls += 1;
+                panic!("The injected apply failed.");
+            },
+            &mut |_| panic!("A panicking apply must not save."),
+        );
+        assert_eq!(calls, expected_calls);
+        assert_eq!(ran.len(), usize::from(matches!(minutes, 0 | 61 | 122)));
+        if let Some(result) = ran.first() {
+            assert_eq!(result.after, AfterApply::Failed);
+        }
+    }
+}
+
+#[test]
+fn measured_change_is_not_retried_when_finishing_fails() {
+    // Run the same test in isolation to check the public log without changing global stderr.
+    if std::env::var_os("VOICE_TEST_MEASURED_APPLY_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "measured_change_is_not_retried_when_finishing_fails",
+                "--nocapture",
+                "--test-threads=2",
+            ])
+            .env("VOICE_TEST_MEASURED_APPLY_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.matches("Voice tested an approved change but couldn't finish it. Open the assistant's Review page to check it.").count(), 1);
+        assert!(!stderr.contains("try again in an hour"));
+        return;
+    }
+    let h = Home::new(1);
+    let id = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let mut calls = 0;
+    for minutes in [0, 61] {
+        let ran = apply_approved_in(
+            &h.path,
+            slot() + Duration::from_secs(minutes * 60),
+            Some("Studio"),
+            &mut |_, change| {
+                calls += 1;
+                let store = h.store();
+                let approval = store.approvals().unwrap().pop().unwrap();
+                let proposal = store.proposal(change).unwrap().unwrap();
+                store
+                    .save_measurement(&Measurement {
+                        schema: MEASUREMENT_V1.into(),
+                        id: "meas-2026-03-02-001".into(),
+                        proposal: change.into(),
+                        approval: approval.id,
+                        at: utc_stamp(slot()),
+                        base: proposal.base,
+                        candidate: "measured-candidate".into(),
+                        results: vec![CaseResult {
+                            case: proposal.cases[0].clone(),
+                            new: true,
+                            before: Grade::Pass,
+                            after: Grade::Pass,
+                        }],
+                        outcome: KeepOrRevert::Keep,
+                        reason: "The answers passed.".into(),
+                    })
+                    .unwrap();
+                Err(Failure {
+                    message: "Could not finish.".into(),
+                })
+            },
+            &mut |_| panic!("An unfinished apply must not save."),
+        );
+        assert_eq!(calls, 1);
+        if minutes == 0 {
+            assert_eq!(ran.len(), 1);
+            assert_eq!(ran[0].change, id);
+            assert_eq!(ran[0].after, AfterApply::Failed);
+        } else {
+            assert!(ran.is_empty());
+        }
+        assert!(
+            voice_grow::refresh::waiting(&h.store(), &h.dir())
+                .unwrap()
+                .is_none()
+        );
     }
 }

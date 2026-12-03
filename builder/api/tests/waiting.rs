@@ -354,6 +354,7 @@ fn check_next(
     record: Option<voice_save::record::SaveRecord>,
     expected: ApprovedNext,
     damaged: bool,
+    paused: bool,
 ) {
     let h = Home::new();
     let change = h.prepared();
@@ -369,6 +370,9 @@ fn check_next(
     }
     if damaged {
         fs::write(h.state("save.json"), "broken").unwrap();
+    }
+    if paused {
+        voice_api::weekly::pause_in(&h.path).unwrap();
     }
     let answer = answer_waiting_change_in(
         &h.path,
@@ -399,7 +403,7 @@ fn approved_next_tests_here_and_saves_only_repo_records() {
         Some(SaveRecord::Existing {
             repo: "/example/repo".into(),
             remote: "origin".into(),
-            branch: "main".into(),
+            branch: "persona/wren".into(),
         }),
         Some(SaveRecord::Github {
             owner: "example-owner".into(),
@@ -419,6 +423,7 @@ fn approved_next_tests_here_and_saves_only_repo_records() {
             record,
             ApprovedNext::TestsHere { saves },
             false,
+            false,
         );
     }
     check_next(
@@ -427,18 +432,18 @@ fn approved_next_tests_here_and_saves_only_repo_records() {
         None,
         ApprovedNext::TestsHere { saves: false },
         true,
+        false,
     );
 }
 #[test]
-fn approved_next_tests_on_the_named_other_or_unknown_computer() {
+fn approved_next_requires_review_on_other_or_unknown_computer() {
     for here in [Some("Attic"), None] {
         check_next(
             Some("Studio"),
             here,
             None,
-            ApprovedNext::TestsOn {
-                computer: "Studio".into(),
-            },
+            ApprovedNext::TestOnReview,
+            false,
             false,
         );
     }
@@ -452,6 +457,34 @@ fn approved_next_requires_review_without_a_valid_weekly_computer() {
             None,
             ApprovedNext::TestOnReview,
             false,
+            false,
         );
     }
+}
+
+#[test]
+fn approved_next_requires_review_while_weekly_learning_is_paused() {
+    check_next(
+        Some("Studio"),
+        Some("Studio"),
+        None,
+        ApprovedNext::TestOnReview,
+        false,
+        true,
+    );
+}
+#[test]
+fn approved_next_does_not_promise_a_save_for_an_invalid_existing_record() {
+    check_next(
+        Some("Studio"),
+        Some("Studio"),
+        Some(voice_save::record::SaveRecord::Existing {
+            repo: "/example/repo".into(),
+            remote: "origin".into(),
+            branch: "main".into(),
+        }),
+        ApprovedNext::TestsHere { saves: false },
+        false,
+        false,
+    );
 }

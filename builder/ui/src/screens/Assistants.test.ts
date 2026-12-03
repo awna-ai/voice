@@ -314,7 +314,6 @@ it('re-reads only the failed answers assistant, preserves its error, then clears
 it.each([
   [{ kind: 'testsHere', saves: true }, 'Approved. Within five minutes Voice tests the change on all your answers, keeps it only if nothing gets worse, and saves Example.'],
   [{ kind: 'testsHere', saves: false }, "Approved. Within five minutes Voice tests the change on all your answers and keeps it only if nothing gets worse. Example isn't saved anywhere yet, so a kept change stays in Example's folder on this computer."],
-  [{ kind: 'testsOn', computer: 'Studio' }, 'Approved. Voice on Studio tests the change on all your answers and keeps it only if nothing gets worse.'],
   [{ kind: 'testOnReview' }, 'Approved. Open Example and test the change on Review to put it to use.'],
   [null, 'Approved. Open Example and test the change on Review to put it to use.'],
 ])('explains the next step for an approved change: %j', async (next, line) => {
