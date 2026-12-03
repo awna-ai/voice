@@ -274,3 +274,70 @@ fn wrong_change_id_fails_and_changes_nothing() {
             .1
     );
 }
+
+#[test]
+fn app_answer_reports_superseded_here_when_decisions_changed() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    fs::write(
+        h.dir().join("decisions.md"),
+        "# Decisions\n\n- Try a different first step.\n",
+    )
+    .unwrap();
+    closed(
+        h.answer(&change.id, true).unwrap(),
+        &change.id,
+        WaitingDecision::Superseded,
+        false,
+    );
+}
+#[test]
+fn unanswered_change_superseded_by_decisions_is_elsewhere() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    fs::write(
+        h.dir().join("decisions.md"),
+        "# Decisions\n\n- Try a different first step.\n",
+    )
+    .unwrap();
+    closed(h.show(), &change.id, WaitingDecision::Superseded, true);
+}
+#[test]
+fn command_decline_is_elsewhere() {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    voice_grow::waiting::answer(
+        &h.store(),
+        &h.dir(),
+        &change.id,
+        voice_grow::waiting::Choice::Decline,
+        voice_grow::waiting::Via::Command,
+        None,
+        &voice_grow::store::utc_now(),
+    )
+    .unwrap();
+    closed(h.show(), &change.id, WaitingDecision::Declined, true);
+}
+#[test]
+fn new_draft_replaces_a_closed_change() {
+    let h = Home::new();
+    let old = h.prepared();
+    h.show();
+    h.answer(&old.id, false).unwrap();
+    let new = draft_refresh_in(&h.path, Some(h.bin.as_os_str()), &[], slug())
+        .unwrap()
+        .change
+        .unwrap();
+    assert_ne!(new.id, old.id);
+    assert_eq!(
+        h.show(),
+        WaitingChangeView {
+            change: Some(new),
+            closed: None,
+            refused: None
+        }
+    );
+}

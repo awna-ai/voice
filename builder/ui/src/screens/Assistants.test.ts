@@ -201,7 +201,7 @@ it('isolates a failed waiting read while reading other assistants in parallel', 
 
 it('replaces an earlier answer error when focus discovers an outside answer', async () => {
   const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]),
-    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValue(emptyWaiting),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValue({ ...emptyWaiting, closed: { id: waitingChange.id, decision: 'approved', elsewhere: true } }),
     answerWaitingChange: vi.fn().mockRejectedValue({ message: 'The answer could not be saved.' }),
   })
   const wrapper = screen(Assistants, backend)
@@ -212,5 +212,101 @@ it('replaces an earlier answer error when focus discovers an outside answer', as
   window.dispatchEvent(new Event('focus'))
   await flushPromises()
   expect(wrapper.text()).toContain('The change to Example was answered elsewhere.')
+  expect(wrapper.find('.alert-danger').exists()).toBe(false)
+})
+
+it.each(['approved', 'declined'] as const)('uses the backend %s decision for an answer given here but missed by the page', async decision => {
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValue({ ...emptyWaiting, closed: { id: waitingChange.id, decision, elsewhere: false } }),
+  })
+  const wrapper = screen(Assistants, backend)
+  await flushPromises()
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(wrapper.get(decision === 'approved' ? '.alert-success' : '.alert-info').text()).toBe(decision === 'approved'
+    ? 'Approved. Open Example and test the change on Review to put it to use.'
+    : 'Declined. Nothing changed; your answers stay saved for the next change.')
+  expect(wrapper.text()).not.toContain('answered elsewhere')
+  expect(wrapper.find('details').exists()).toBe(false)
+})
+it('reports a superseded change on re-read even without an answer', async () => {
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValue({ ...emptyWaiting, closed: { id: waitingChange.id, decision: 'superseded', elsewhere: true } }),
+  })
+  const wrapper = screen(Assistants, backend)
+  await flushPromises()
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(wrapper.get('.alert-info').text()).toBe("Example's decisions changed since this change was drafted, so it no longer applies. Your answers stay saved for the next change.")
+  expect(wrapper.text()).not.toContain('answered elsewhere')
+})
+it.each([null, 'The waiting file failed a check.'])('makes no elsewhere claim when a re-read returns refused=%s', async refused => {
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValue({ ...emptyWaiting, refused }),
+  })
+  const wrapper = screen(Assistants, backend)
+  await flushPromises()
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('answered elsewhere')
+  expect(wrapper.find('details').exists()).toBe(false)
+  expect(wrapper.find('.alert-warning').exists()).toBe(refused !== null)
+  if (refused) expect(wrapper.get('.alert-warning').text()).toBe(refused)
+})
+it('discards a focus read started before a completed answer', async () => {
+  const read = deferred<typeof waits>()
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockReturnValueOnce(read.promise),
+    answerWaitingChange: vi.fn().mockResolvedValue({ ...emptyWaiting, closed: { id: waitingChange.id, decision: 'approved', elsewhere: false } }),
+  })
+  const wrapper = screen(Assistants, backend)
+  await flushPromises()
+  window.dispatchEvent(new Event('focus'))
+  expect(backend.waitingChange).toHaveBeenCalledTimes(2)
+  await button(wrapper, 'Approve').trigger('click')
+  await flushPromises()
+  read.resolve(waits)
+  await flushPromises()
+  expect(wrapper.get('.alert-success').text()).toBe('Approved. Open Example and test the change on Review to put it to use.')
+  expect(wrapper.find('details').exists()).toBe(false)
+  expect(wrapper.findAll('button').map(item => item.text())).not.toContain('Approve')
+  expect(wrapper.findAll('button').map(item => item.text())).not.toContain('Decline')
+})
+it('replaces the old answer line when a later read finds a new change', async () => {
+  const newChange = { ...waitingChange, id: 'prop-two', summary: 'Try another first step.' }
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValue({ ...emptyWaiting, change: newChange }),
+    answerWaitingChange: vi.fn().mockResolvedValue({ ...emptyWaiting, closed: { id: waitingChange.id, decision: 'approved', elsewhere: false } }),
+  })
+  const wrapper = screen(Assistants, backend)
+  await flushPromises()
+  await button(wrapper, 'Approve').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('.alert-success').exists()).toBe(true)
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(wrapper.find('.alert-success').exists()).toBe(false)
+  expect(wrapper.text()).toContain(newChange.summary)
+  expect(button(wrapper, 'Approve').exists()).toBe(true)
+  await button(wrapper, 'Decline').trigger('click')
+  await flushPromises()
+  expect(backend.answerWaitingChange).toHaveBeenLastCalledWith({ slug: 'example', id: 'prop-two', approve: false })
+})
+it('re-reads only the failed answers assistant, preserves its error, then clears it on focus', async () => {
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant, { ...assistant, slug: 'another', name: 'Another' }]),
+    waitingChange: vi.fn().mockResolvedValueOnce(waits).mockResolvedValueOnce(emptyWaiting)
+      .mockResolvedValue({ ...emptyWaiting, closed: { id: waitingChange.id, decision: 'approved', elsewhere: false } }),
+    answerWaitingChange: vi.fn().mockRejectedValue({ message: 'The answer could not be saved.' }),
+  })
+  const wrapper = screen(Assistants, backend)
+  await flushPromises()
+  await button(wrapper, 'Approve').trigger('click')
+  await flushPromises()
+  expect(backend.waitingChange).toHaveBeenCalledTimes(3)
+  expect(backend.waitingChange).toHaveBeenNthCalledWith(3, { slug: 'example' })
+  expect(wrapper.get('.alert-danger.small').text()).toBe('The answer could not be saved.')
+  expect(wrapper.get('.alert-success').text()).toBe('Approved. Open Example and test the change on Review to put it to use.')
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
   expect(wrapper.find('.alert-danger').exists()).toBe(false)
 })
