@@ -62,11 +62,52 @@ impl Home {
         )
         .unwrap();
         h.setting(Some("Studio"));
+        h.month("2026-03");
         let member = voice_core::member::read_member(&h.dir().join("member.json")).unwrap();
         for _ in 0..count {
             keep::keep(&h.store(), &member, &Filters::compile(&member.filters).unwrap(), &serde_json::to_vec(&json!({"kind":"instruction","area":"scope","situation":"Choose the next classroom activity.","wanted":"Start with a quiet exercise before a group task."})).unwrap(), &utc_stamp(slot())).unwrap();
         }
         h
+    }
+    fn month_path(&self) -> PathBuf {
+        self.path
+            .join(".claude/state/wren/growth/backtest-month.json")
+    }
+    fn month(&self, month: &str) {
+        write_private_at(
+            &self.path,
+            "wren",
+            Some("growth"),
+            "backtest-month.json",
+            &serde_json::to_vec(&json!({"schema":"voice.weekly-backtest/v1","month":month}))
+                .unwrap(),
+        )
+        .unwrap();
+    }
+    fn fresh(count: usize) -> Self {
+        let h = Self::new(count);
+        fs::remove_file(h.month_path()).unwrap();
+        h
+    }
+    fn monthly(&self, result: Result<Option<String>, Failure>) -> usize {
+        let mut calls = 0;
+        run_due_in(
+            &self.path,
+            slot(),
+            wall(1, 9, 30),
+            Some("Studio"),
+            &mut |_| panic!("unexpected draft"),
+            &mut |slug| {
+                assert_eq!(slug, "wren");
+                calls += 1;
+                // The record must already be durable when the backtest starts.
+                let value: serde_json::Value =
+                    serde_json::from_slice(&fs::read(self.month_path()).unwrap()).unwrap();
+                assert_eq!(value["month"], "2026-03");
+                result.clone()
+            },
+        );
+        calls
     }
     fn dir(&self) -> PathBuf {
         self.path.join(".claude/crew/wren")
@@ -101,11 +142,18 @@ impl Home {
         result: Result<Option<String>, Failure>,
     ) -> (Vec<Ran>, usize) {
         let mut calls = 0;
-        let ran = run_due_in(&self.path, now, wall, computer, &mut |slug| {
-            assert_eq!(slug, "wren");
-            calls += 1;
-            result.clone()
-        });
+        let ran = run_due_in(
+            &self.path,
+            now,
+            wall,
+            computer,
+            &mut |slug| {
+                assert_eq!(slug, "wren");
+                calls += 1;
+                result.clone()
+            },
+            &mut |_| panic!("unexpected backtest"),
+        );
         (ran, calls)
     }
     fn draft(&self) -> (Vec<Ran>, usize) {
@@ -447,15 +495,29 @@ fn unreadable_cases_or_decisions_records_failed() {
 fn interleaved_checks_cannot_draft_twice() {
     let h = Home::new(20);
     let mut calls = 0;
-    let ran = run_due_in(&h.path, slot(), wall(1, 9, 30), Some("Studio"), &mut |_| {
-        calls += 1;
-        let nested = run_due_in(&h.path, slot(), wall(1, 9, 30), Some("Studio"), &mut |_| {
+    let ran = run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |_| {
             calls += 1;
+            let nested = run_due_in(
+                &h.path,
+                slot(),
+                wall(1, 9, 30),
+                Some("Studio"),
+                &mut |_| {
+                    calls += 1;
+                    Ok(None)
+                },
+                &mut |_| panic!("unexpected backtest"),
+            );
+            assert!(nested.is_empty());
             Ok(None)
-        });
-        assert!(nested.is_empty());
-        Ok(None)
-    });
+        },
+        &mut |_| panic!("unexpected backtest"),
+    );
     assert_eq!(calls, 1);
     assert_eq!(ran.len(), 1);
     assert_eq!(h.lines().len(), 1);
@@ -510,6 +572,14 @@ fn add_second(h: &Home) -> Store {
     fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     let member = voice_core::member::read_member(&path).unwrap();
     let store = Store::open(&h.path, &member).unwrap();
+    write_private_at(
+        &h.path,
+        "yarrow",
+        Some("growth"),
+        "backtest-month.json",
+        br#"{"schema":"voice.weekly-backtest/v1","month":"2026-03"}"#,
+    )
+    .unwrap();
     for _ in 0..20 {
         keep::keep(&store, &member, &Filters::compile(&member.filters).unwrap(), &serde_json::to_vec(&json!({"kind":"instruction","area":"scope","situation":"Choose the next classroom activity.","wanted":"Start with a quiet exercise before a group task."})).unwrap(), &utc_stamp(slot())).unwrap();
     }
@@ -538,6 +608,7 @@ fn damaged_first_log_does_not_stop_second_assistant() {
             calls += 1;
             Ok(None)
         },
+        &mut |_| panic!("unexpected backtest"),
     );
     assert_eq!(calls, 1);
     assert_eq!(ran.len(), 1);
@@ -550,11 +621,18 @@ fn pause_between_assistants_stops_the_second() {
     let h = Home::new(20);
     let second = add_second(&h);
     let mut calls = 0;
-    let ran = run_due_in(&h.path, slot(), wall(1, 9, 30), Some("Studio"), &mut |_| {
-        calls += 1;
-        pause_in(&h.path).unwrap();
-        Ok(None)
-    });
+    let ran = run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |_| {
+            calls += 1;
+            pause_in(&h.path).unwrap();
+            Ok(None)
+        },
+        &mut |_| panic!("unexpected backtest"),
+    );
     assert_eq!(calls, 1);
     assert_eq!(ran.len(), 1);
     assert_eq!(h.lines().len(), 1);
@@ -611,6 +689,7 @@ fn unsaved_log_holds_drafting_for_the_rest_of_the_week() {
                 }
                 Ok(None)
             },
+            &mut |_| panic!("unexpected backtest"),
         );
         observed.push(calls);
         if minutes == 5 {
@@ -682,6 +761,7 @@ fn unsaved_log_holds_drafting_for_the_rest_of_the_week() {
                 }
                 Ok(None)
             },
+            &mut |_| panic!("unexpected backtest"),
         );
         assert_eq!(calls, if hours < 7 * 24 { 1 } else { 2 });
     }
@@ -1093,4 +1173,157 @@ fn measured_change_is_not_retried_when_finishing_fails() {
                 .is_none()
         );
     }
+}
+
+#[test]
+fn monthly_fresh_backtests_once_and_records_change_and_count() {
+    let h = Home::fresh(20);
+    assert_eq!(h.monthly(Ok(Some("prop-2026-03-02-001".into()))), 1);
+    let line = &h.lines()[0];
+    assert_eq!(line.outcome, Outcome::Backtested);
+    assert_eq!(line.change.as_deref(), Some("prop-2026-03-02-001"));
+    assert_eq!(line.new_cases, Some(20));
+    assert_eq!(h.monthly(Ok(None)), 0);
+}
+#[test]
+fn monthly_nothing_and_fewer_than_twenty_still_backtest() {
+    for count in [0, 19, 20] {
+        let h = Home::fresh(count);
+        assert_eq!(h.monthly(Ok(None)), 1);
+        assert_eq!(h.lines()[0].outcome, Outcome::BacktestedNothing);
+        assert!(h.lines()[0].change.is_none());
+    }
+}
+#[test]
+fn monthly_waiting_or_approved_change_leaves_month_missing() {
+    for choice in [None, Some(voice_grow::waiting::Choice::Approve)] {
+        let h = Home::fresh(20);
+        let id = h.approved_change(choice);
+        assert_eq!(h.monthly(Ok(None)), 0);
+        assert_eq!(h.lines()[0].outcome, Outcome::Waiting);
+        assert_eq!(h.lines()[0].change.as_deref(), Some(id.as_str()));
+        assert!(!h.month_path().exists());
+    }
+}
+#[test]
+fn monthly_error_records_month_then_retry_proposes() {
+    let h = Home::fresh(20);
+    assert_eq!(
+        h.monthly(Err(Failure {
+            message: "The backtest stopped.".into()
+        })),
+        1
+    );
+    assert_eq!(h.lines()[0].outcome, Outcome::Failed);
+    assert_eq!(
+        h.lines()[0].detail.as_deref(),
+        Some("The backtest stopped.")
+    );
+    assert_eq!(
+        h.check(
+            slot() + Duration::from_secs(3600),
+            wall(1, 10, 30),
+            Some("Studio"),
+            Ok(None)
+        )
+        .1,
+        1
+    );
+    assert_eq!(h.lines()[1].outcome, Outcome::NothingNew);
+}
+#[test]
+fn monthly_previous_month_backtests_current_month_proposes() {
+    let h = Home::new(20);
+    h.month("2026-02");
+    assert_eq!(h.monthly(Ok(None)), 1);
+    let h = Home::new(20);
+    assert_eq!(h.draft().1, 1);
+}
+#[test]
+fn monthly_unsafe_records_are_never_overwritten() {
+    for kind in ["link", "mode", "oversized", "damaged", "directory"] {
+        let h = Home::new(20);
+        let path = h.month_path();
+        match kind {
+            "link" => {
+                fs::remove_file(&path).unwrap();
+                let target = h.path.join("outside-month");
+                fs::write(&target, b"unchanged").unwrap();
+                symlink(target, &path).unwrap();
+            }
+            "mode" => fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap(),
+            "oversized" => fs::write(&path, vec![b' '; 4097]).unwrap(),
+            "damaged" => fs::write(&path, b"broken").unwrap(),
+            "directory" => {
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let before = fs::read(&path).ok();
+        assert_eq!(h.monthly(Ok(None)), 0);
+        assert_eq!(h.lines()[0].outcome, Outcome::Failed);
+        assert_eq!(
+            h.lines()[0].detail.as_deref(),
+            Some(
+                "Voice couldn't read the assistant's monthly backtest record, so it didn't backtest or draft this time."
+            )
+        );
+        assert_eq!(fs::read(&path).ok(), before);
+        assert_eq!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            kind == "link"
+        );
+    }
+}
+#[test]
+fn monthly_record_write_failure_calls_neither_closure() {
+    let h = Home::fresh(20);
+    write_private_at(&h.path, "wren", Some("growth"), "schedule.jsonl", b"").unwrap();
+    let folder = h.month_path().parent().unwrap().to_path_buf();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let calls = h.monthly(Ok(None));
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(calls, 0);
+    // The log also uses atomic replacement in the read-only folder.
+    assert!(h.lines().is_empty());
+    assert!(!h.month_path().exists());
+}
+#[test]
+fn monthly_uses_utc_even_when_local_wall_is_in_the_next_month() {
+    // 2026-03-31 23:59 UTC, with a local clock already on Wednesday in April.
+    let now = UNIX_EPOCH + Duration::from_secs(1_775_001_540);
+    assert_eq!(utc_stamp(now), "2026-03-31T23:59:00Z");
+    let h = Home::new(20);
+    let mut calls = 0;
+    run_due_in(
+        &h.path,
+        now,
+        wall(3, 1, 59),
+        Some("Studio"),
+        &mut |_| {
+            calls += 1;
+            Ok(None)
+        },
+        &mut |_| panic!("April backtest ran in March"),
+    );
+    assert_eq!(calls, 1);
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(h.month_path()).unwrap()).unwrap();
+    assert_eq!(value["month"], "2026-03");
+    let h = Home::fresh(0);
+    run_due_in(
+        &h.path,
+        now,
+        wall(3, 1, 59),
+        Some("Studio"),
+        &mut |_| panic!("unexpected draft"),
+        &mut |_| Ok(None),
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(h.month_path()).unwrap()).unwrap();
+    assert_eq!(value["month"], "2026-03");
 }
