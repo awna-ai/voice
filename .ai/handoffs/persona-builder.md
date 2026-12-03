@@ -2,6 +2,30 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF63: a practice answer is kept once even when saving the round's progress fails (2026-12-03, lane: V1)
+
+- **Status: built and verified, landing.** Card `0YIbXShr`; branch `lane-v1/VF63`. Brief
+  `plans/briefs/VF63-practice-keep-once.md`. Follow-up from RU2.6f2b's security review (its "left for later" line).
+- **The change:** before keeping an answered question, `practice::keep_answers_with` looks for a case this round
+  already made for it: a `practice-round` signal with the question's kind, wording and answer, stamped at or after
+  the round was drafted, and a case made from that signal. When it finds one, it marks the question kept and keeps
+  nothing new. So a keep whose round write failed is not kept a second time by the next check. A later round that
+  asks the same question and gets the same answer is still kept (the time window). A stamp that isn't whole-second
+  UTC turns the check off, which keeps the old behaviour (a possible duplicate, never a lost answer).
+- **Decided at pickup:** skip an already-made case instead of writing the progress first, because a crash or a
+  failed rollback after an early write would lose the answer. The signal's `source` text and the round file's shape
+  are unchanged.
+- **Who wrote it:** Codex, from the brief; the runner committed it.
+- **Verified (measured, at 2 threads, load-throttled Mimi):** `cargo test --locked -p voice-grow` all passed (two new
+  unit tests in `practice.rs`); Codex reported fmt and clippy clean. Mutations: the skip removed (3 cases, not 2;
+  seen by Codex and again by the runner) and the time window removed (2 cases, not 4; seen by Codex).
+- **Reviews:** security review (sub-agent, read-only): no high or medium. One low accepted: a previous round that
+  closes in the same second the next is drafted, or a clock set back, could count the old round's identical case as
+  the new one's; the content is already kept, so only a second copy of the same evidence is lost. One pre-existing
+  low filed as **VF64** `xbw12kbo`: a damaged growth file makes `keep` return the same error kind as a refused
+  answer, so a round's real answers are recorded as refused. Verifier: not required (card says no).
+- **Not verified:** a live weekly check retrying after a real failed write.
+
 ## RU2.6f2b: Voice's weekly tick drafts one practice round a week and keeps its answers (2026-12-03, lane: V1)
 
 - **Status: built and verified, landing.** Card `pvkXZwQS`; branch `lane-v1/RU2.6f2b`. Briefs
