@@ -2,6 +2,33 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6f2a: a practice round lives in a private file, and the voice command line shows, answers and keeps it (2026-12-03, lane: V1)
+
+- **Status: built; fix-up 2 owed, then the land** (brief `plans/briefs/RU2.6f2a-fixup-2.md`, one test; the run ended before it fit). Card `ZeB3ONCl`, In Review on branch `lane-v1/RU2.6f2a`; parent
+  RU2.6f2 `RxgAKuiR` split into this and RU2.6f2b `pvkXZwQS` (the weekly tick drafts a round and keeps answers).
+  Brief `plans/briefs/RU2.6f2a-practice-round-file.md`, fix-up `plans/briefs/RU2.6f2a-fixup-1.md`.
+- **The change:** `voice_grow::practice` picks up to five kinds to practise from `decisions.md`'s two calibration
+  tables (near misses first, then by own-words share), holds a round of practice questions in a private file
+  (`growth/practice-round.json`, 0600, read strictly), takes one answer (letter picks and own words), and keeps each
+  answer as a test through `keep`, recording progress after each so none is kept twice. `voice growth show` prints a
+  waiting round; `voice growth practice <member> <round> --answers-file <file>` answers it and keeps the answers.
+  `Store` now carries the member, so an answer can be kept without passing it in.
+- **Decided at pickup:** a calibration row is live when its Live cell is `yes` or `live` (Voice writes `yes`; the
+  member-repo script only knew `live`). Own words over 2,000 characters are refused, not cut.
+- **Who wrote it:** Codex, in one pass and a fix-up; her sandbox can't bind sockets, so the runner ran the crate tests.
+- **Verified (measured):** `cargo test --locked -p voice-grow -p voice-cli` at 2 threads, all 55 suites passed, before
+  the fix-up; after it, the practice (15) and growth (12) suites, fmt and clippy, in Codex's run. Mutations: 75 of 76
+  caught in the first pass (the last after a stronger assertion), four more in the fix-up.
+- **Reviews:** the security review found one medium (after a partial keep, the answer was rolled back, so answering
+  again kept an answer twice) and lows; the Verifier (Fable) passed with seven should-fixes. Fix-up 1 never rolls back
+  a partial keep, lets the same answer finish the round, makes the sentences plainer and pins the progress write. A
+  repeat Verifier (Opus) passed it with one test should-fix (fix-up 2: the rollback guard's kept half on a first
+  answer); a delta Verifier on Opus is owed after fix-up 2 if it changes production code or adds over 60 lines.
+- **Left for RU2.6f2b:** a damaged store makes `keep` refuse every answer as `Invalid`, which marks them refused and
+  closes the round; the tick's slice decides whether to tell such a failure apart. A second round opened the same day
+  reuses the day's round id.
+- **Not verified:** a live round in the running app (it starts with RU2.6f2b).
+
 ## RU2.6f1: the weekly tick runs the monthly backtest (2026-12-03, lane: V1)
 
 - **Status: built and verified; landing** (`direct-to-main.sh land`, full `ci-local.sh`). Card `WgrAUfI8`; parent
