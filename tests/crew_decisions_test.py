@@ -45,8 +45,11 @@ def tearDownModule():
 
 
 def claude_code_spelling(path, *, form="NFC"):
-    """Spell a path as Claude Code does, normalized to form first, replacing each non-ASCII UTF-16 unit."""
-    raw = unicodedata.normalize(form, str(Path(path).expanduser())).encode("utf-16-le")
+    """Spell a path as Claude Code does, normalized to form unless None, replacing each non-ASCII UTF-16 unit."""
+    text = str(Path(path).expanduser())
+    if form is not None:
+        text = unicodedata.normalize(form, text)
+    raw = text.encode("utf-16-le")
     units = (int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2))
     return "".join(chr(unit) if 65 <= unit <= 90 or 97 <= unit <= 122 or 48 <= unit <= 57 else "-"
                    for unit in units)
@@ -3475,15 +3478,19 @@ class Compartments(unittest.TestCase):
         self.assertEqual(self.c.cut_head(head + "-1a2b3c"), head)
 
     def test_cut_folder_name_outside_the_bmp_is_fenced(self):
-        for fence, cwd in (("~/projects/\U0001F4C1" + "a" * 230 + "/secret",
-                            "~/projects/\U0001F4C1" + "a" * 230 + "/secret"),
-                           ("~/projects/\u017F\U0001F4C1" + "a" * 230 + "/secret",
-                            "~/projects/s\U0001F4C1" + "a" * 230 + "/secret")):
+        for fence, cwd, form in (("~/projects/\U0001F4C1" + "a" * 230 + "/secret",
+                                  "~/projects/\U0001F4C1" + "a" * 230 + "/secret", "NFC"),
+                                 ("~/projects/\u017F\U0001F4C1" + "a" * 230 + "/secret",
+                                  "~/projects/s\U0001F4C1" + "a" * 230 + "/secret", "NFC"),
+                                 ("~/projects/\U0002F800" + "a" * 230 + "/secret",
+                                  "~/projects/\U0002F800" + "a" * 230 + "/secret", None),
+                                 ("~/projects/ßé\U0001F4C1" + "a" * 230 + "/secret",
+                                  "~/projects/ssé\U0001F4C1" + "a" * 230 + "/secret", "NFC")):
             self.config["fenced"] = [fence]
             c = self.c.check_compartments(self.config)
             for path in (cwd, cwd + "/x"):
                 with self.subTest(fence=fence, cwd=path):
-                    folder = cut(claude_code_spelling(path))
+                    folder = cut(claude_code_spelling(path, form=form))
                     with self.subTest(check="folder"):
                         self.assertEqual(self.c.folder_compartment(c, folder), "fenced")
                     with self.subTest(check="stored"):
