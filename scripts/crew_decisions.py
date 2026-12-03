@@ -257,9 +257,10 @@ def key_producers():
 
 
 @functools.lru_cache(maxsize=4096)
-def key_in(key, name, *, anchored=False):
+def key_in(key, name, *, anchored=False, prefix=False):
     """True when name holds a typed spelling of key, matching each cluster without expanding spellings.
     A final dash covering ASCII letters must end the name or precede another dash.
+    With prefix, a name that ends part way through the key also matches: a cut folder name's head (use with anchored).
     """
     clusters = key_clusters(key)
     if not clusters or too_many_marks(clusters):
@@ -355,7 +356,7 @@ def key_in(key, name, *, anchored=False):
                 else:
                     reached.add(target)
         states = reached
-    return pending
+    return pending or (prefix and bool(states))
 
 
 def fence_encodings(path):
@@ -849,13 +850,14 @@ def fence_folder_runs(c):
 def folder_fenced(c, folded):
     """True when a folded folder spelling (fold(encode(path)), Claude Code's transcript folder name) holds a
     fence's spelling. A cut name is fenced when its head starts a fence spelling with one dash per UTF-16 unit or
-    from the fence written decomposed. Reads no file or folder."""
+    from the fence written decomposed, or a typed spelling of a fence's key. Reads no file or folder."""
     runs = fence_folder_runs(c)
     if (any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c)) or
             any(key_in(k, folded) for k in fence_folder_keys(c))):
         return True
     if (head := cut_head(folded)) is not None:
-        return any(dashed_prefix(s, head, runs) for s in fence_cut_spellings(c))
+        return (any(dashed_prefix(s, head, runs) for s in fence_cut_spellings(c)) or
+                any(key_in(k, head, anchored=True, prefix=True) for k in fence_folder_keys(c)))
     return False
 
 
@@ -923,13 +925,15 @@ def stored_cut_spellings(c):
 
 def stored_folder_fenced(c, folded):
     """Check a stored spelling lexically, including fences under another home. A cut name is fenced when its
-    head starts a fence spelling with one dash per UTF-16 unit or from the fence written decomposed."""
+    head starts a fence spelling with one dash per UTF-16 unit or from the fence written decomposed,
+    or a typed spelling of a fence's key."""
     runs = stored_fence_runs(c)
     if (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
             any(key_in(k, folded) for k in stored_fence_keys(c))):
         return True
     if (head := cut_head(folded)) is not None:
-        return any(dashed_prefix(s, head, runs) for s in stored_cut_spellings(c))
+        return (any(dashed_prefix(s, head, runs) for s in stored_cut_spellings(c)) or
+                any(key_in(k, head, anchored=True, prefix=True) for k in stored_fence_keys(c)))
     return False
 
 
