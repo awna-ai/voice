@@ -3,6 +3,10 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 struct Scratch(PathBuf);
@@ -399,70 +403,109 @@ fn radio_history_reports_saved_status_without_radio() {
     assert!(!lines.contains("pending-send.jsonl"));
 }
 
+struct HistoryRadio {
+    stopped: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl HistoryRadio {
+    fn start(home: &std::path::Path, arrivals: serde_json::Value) -> HistoryRadio {
+        use serde_json::json;
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::UnixListener,
+            time::{Duration, Instant},
+        };
+        let folder = home.join(".local/state/radio");
+        fs::create_dir_all(&folder).unwrap();
+        let listener = UnixListener::bind(folder.join("radio.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&stopped);
+        let thread = std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(30);
+            while !done.load(Ordering::Relaxed) && Instant::now() < until {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+                // On macOS, accept inherits non-blocking mode, so the read would give up at once.
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let answer = match request["op"].as_str().unwrap() {
+                    "hello" => {
+                        json!({"ok":true,"radio":"0.3.0","protocol":{"major":1,"minor":11},"majors":[1],"ops":["hello","register","fleet_init","code_create","join","resign","link_address_add","link_address_list","link_address_remove","computer_list","send","delivery_folder_set","deliveries"]})
+                    }
+                    "link_address_list" => json!({"ok":true,"port":7341,"addresses":["192.0.2.1"]}),
+                    "register" => json!({"ok":true}),
+                    "computer_list" => {
+                        json!({"ok":true,"computers":[{"id":"founder","name":"Studio","state":"accepted","trusted":true}]})
+                    }
+                    "send" => json!({"ok":true,"size":7}),
+                    "deliveries" => {
+                        if request["after"].as_u64().unwrap_or(0) == 0 {
+                            json!({"ok":true,"deliveries":arrivals})
+                        } else {
+                            json!({"ok":true,"deliveries":[]})
+                        }
+                    }
+                    op => panic!("unexpected operation {op}"),
+                };
+                writeln!(stream, "{answer}").unwrap();
+            }
+        });
+        Self { stopped, thread }
+    }
+
+    fn stop(self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        self.thread.join().unwrap();
+    }
+}
+
 fn with_history_radio(
     home: &std::path::Path,
     command: &str,
     arrivals: serde_json::Value,
 ) -> std::process::Output {
-    use serde_json::json;
+    let radio = HistoryRadio::start(home, arrivals);
+    let output = history_command(home, command);
+    radio.stop();
+    output
+}
+
+#[test]
+fn history_radio_stand_in_waits_for_a_client_that_writes_late() {
     use std::{
         io::{BufRead, BufReader},
-        os::unix::net::UnixListener,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-        time::{Duration, Instant},
+        os::unix::net::UnixStream,
+        time::Duration,
     };
-    let folder = home.join(".local/state/radio");
-    fs::create_dir_all(&folder).unwrap();
-    let listener = UnixListener::bind(folder.join("radio.sock")).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let stopped = Arc::new(AtomicBool::new(false));
-    let done = Arc::clone(&stopped);
-    let thread = std::thread::spawn(move || {
-        let until = Instant::now() + Duration::from_secs(10);
-        while !done.load(Ordering::Relaxed) && Instant::now() < until {
-            let (mut stream, _) = match listener.accept() {
-                Ok(connection) => connection,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                }
-                Err(error) => panic!("{error}"),
-            };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
-            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-            let answer = match request["op"].as_str().unwrap() {
-                "hello" => {
-                    json!({"ok":true,"radio":"0.3.0","protocol":{"major":1,"minor":11},"majors":[1],"ops":["hello","register","fleet_init","code_create","join","resign","link_address_add","link_address_list","link_address_remove","computer_list","send","delivery_folder_set","deliveries"]})
-                }
-                "link_address_list" => json!({"ok":true,"port":7341,"addresses":["192.0.2.1"]}),
-                "register" => json!({"ok":true}),
-                "computer_list" => {
-                    json!({"ok":true,"computers":[{"id":"founder","name":"Studio","state":"accepted","trusted":true}]})
-                }
-                "send" => json!({"ok":true,"size":7}),
-                "deliveries" => {
-                    if request["after"].as_u64().unwrap_or(0) == 0 {
-                        json!({"ok":true,"deliveries":arrivals})
-                    } else {
-                        json!({"ok":true,"deliveries":[]})
-                    }
-                }
-                op => panic!("unexpected operation {op}"),
-            };
-            writeln!(stream, "{answer}").unwrap();
-        }
-    });
-    let output = history_command(home, command);
-    stopped.store(true, Ordering::Relaxed);
-    thread.join().unwrap();
-    output
+    let scratch = Scratch::new();
+    let home = scratch.0.join("home");
+    let radio = HistoryRadio::start(&home, serde_json::json!([]));
+    let mut stream = UnixStream::connect(home.join(".local/state/radio/radio.sock")).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    writeln!(stream, "{{\"op\":\"hello\"}}").unwrap();
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["ok"], true);
+    assert_eq!(answer["radio"], "0.3.0");
+    drop(stream);
+    radio.stop();
 }
 
 #[test]
