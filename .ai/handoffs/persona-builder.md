@@ -2,6 +2,46 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6c: the Assistants page shows a waiting change with Approve and Decline (2026-12-02, lane: V1)
+
+- **Status: built and verified; land started** (full `ci-local.sh`, detached, by V-Q26). Third of RU2.6's slices.
+  Gate: the security review sub-task (no high; one medium and two lows, below) and the Verifier (Fable
+  PASS-WITH-SHOULD-FIX: three behaviour should-fixes and two test gaps, all answered by fix-up 1; repeat on Opus
+  after fix-up 1, which added more than 60 lines: PASS, four nits below).
+- **The change:** two app commands, `waiting_change` and `answer_waiting_change` (`builder/api/src/waiting.rs`, parity
+  with `voice growth show` and `voice growth answer`), read and answer RU2.6a's private waiting file through
+  `waiting::show` and `waiting::answer`, with the app as the answerer (`Via::Voice`). Neither holds the state lock
+  around those calls, since they take it themselves (`Store::lock` is `private::lock_state`). The view says whether a
+  closed change was answered elsewhere: true unless the closing answer came from the app. The Assistants page reads
+  each assistant's waiting change on load and on window focus. It shows "A change to {name} waits for you", the
+  summary, the change's Before and After under **See the change**, and Approve and Decline, then one line for
+  approved, declined, superseded or answered elsewhere. A refused file shows its sentence and no buttons. Review's
+  Before and After block moved into `review/ChangePoints.vue` so both pages show a change the same way.
+- **Fix-up 1 (the Verifier's should-fixes):** the page uses the backend's `closed.decision` and `closed.elsewhere`
+  instead of guessing "answered elsewhere"; an answer that was recorded is reported from its outcome, with no second
+  lock and read; a failed answer re-reads that assistant and keeps its error.
+- **Commits:** brief `3962b78`, tests `2af06b4` and code `38da515` (Codex), fix-up 1 brief `d7bbe55`, tests
+  `f792592` and code `5d75822` (Codex). Codex's sandbox refused sockets, git and the package registry, so Claude
+  ran the Rust tests, the UI install and the commits.
+- **Verified (measured):** `cargo test --locked -p voice-api --test waiting` 12 passed, with and without
+  `claude-subscription`; `voice-app` 13 and 11 passed; the parity test passed; vitest 721 passed; `vue-tsc` clean;
+  `cargo fmt --check` and workspace clippy `-D warnings` clean. Red: main's page fails 9 of the first 17 page tests on
+  their assertions, and the first version fails 5 of fix-up 1's. Mutations caught, each restored with `cmp`: no
+  focus listener (2 tests), `elsewhere` always false (2 Rust tests), no stale-read guard in `answer` (1 test).
+- **Security review** (sub-agent, read-only): no high. Medium, accepted: `waiting_change` runs `settle`, so an
+  answer that a same-user process wrote into the 0600 file, `via` included, settles on the app's next read. The
+  command line's `growth show` does the same, a same-user process can already write the approval record, and an
+  approval still has to pass the test before it applies. Lows, accepted: consent is checked before the lock, not
+  under it (the command does the same); grow-layer sentences reach the webview verbatim (none holds a path today;
+  the one arm with the member folder is unreachable here).
+- **Repeat Verifier nits, accepted:** fix-up 1's single-lock change has no test that fails without it (lock
+  contention is hard to stage); a decision recorded by another route just before the person's click shows as the
+  person's own (the window is narrow, and it was already so before the fix-up); after a failed answer whose re-read
+  finds it saved, the decision line and the error show together, as the brief asks; the `closed.id` guard has no
+  test that fails without it (behaviour checked by reading).
+- **Not verified:** light and dark rendering on screen (owed to an attended look); a real waiting file written by the
+  weekly loop (RU2.6b).
+
 ## VF59: the Radio CLI test's stand-in reads in blocking mode (2026-12-02, lane: V1)
 
 - **Status: built and verified.** Card `1sO4klEf`. Test-only slice, gated as V-Q19 says. Gate: the security review
