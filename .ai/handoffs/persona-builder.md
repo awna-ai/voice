@@ -2,9 +2,38 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6f2b: Voice's weekly tick drafts one practice round a week and keeps its answers (2026-12-03, lane: V1)
+
+- **Status: built and verified, landing.** Card `pvkXZwQS`; branch `lane-v1/RU2.6f2b`. Briefs
+  `plans/briefs/RU2.6f2b-weekly-practice.md` and fix-ups 1 to 3 beside it.
+- **The change:** on an assistant's weekly-learning computer, every check (300 s) keeps the answers of a practice
+  round that has an answer and isn't closed (answered anywhere: the command line, the Assistants page, another app),
+  with no model call. In the week's due run, after the change step and unless paused, Voice drafts at most one round
+  per weekly slot through the app's new `review::practice_draft_in` (the change draft's checks: Claude Code found and
+  checked, consent, ceilings, session; nothing to practise means no model call), never while a round waits, and opens
+  it with the new `practice::open_locked` under the session's lock. The weekly log line gains `practice`,
+  `practice_round` and `practice_detail`; a practice failure never makes the week's outcome `failed`.
+  `docs/spec/growth-loop.md` describes the fields (and now lists `backtested` and `backtested_nothing`).
+- **Decided at pickup:** a round counts as this week's when drafted at or after the slot and within two weeks of it,
+  or when a same-week log line already says `practice: drafted`.
+- **Who wrote it:** Codex (the slice and three fix-ups). Her sandbox can neither write the shared git metadata nor bind
+  the sockets the `voice-api` suites need, so the runner committed her work and ran those suites.
+- **Verified (measured, at 2 threads):** `voice-api` weekly 51 and review 24 passed, `voice-grow` 316 passed, fmt and
+  clippy clean. Mutations caught: the drafted-this-week rule, the keep step's `closed` condition, a practice failure
+  setting the outcome, `kinds` passed in place of the drafted order, the empty-kinds return (the last two by the runner).
+- **Reviews:** the security review found two lows (the order check compared the draft with itself, fixed; and the
+  one below). The Verifier (Fable) returned FAIL: a round drafted less than 84 hours before the slot blocked the next
+  week's round (`same_week`'s window), plus no pause check before the practice step and wrong sentences after the
+  model call; fix-up 2 fixed them. The repeat Verifier (Opus) passed with one should-fix (an upper bound on the
+  drafted-after-slot rule), fixed in fix-up 3 with the sentence matching the runner found broken by running the tests
+  (`practice.rs` wraps refusals in `practice_refused`).
+- **Left for later:** if a keep saves a case and the round write after it fails, the next check keeps the same
+  answer again (from RU2.6f2a's keep, now retried every check; needs a write failure right after two appends).
+- **Not verified:** a live weekly run with a real Claude Code (it joins the RU2.6 walks).
+
 ## RU2.6f2a: a practice round lives in a private file, and the voice command line shows, answers and keeps it (2026-12-03, lane: V1)
 
-- **Status: built and verified, landing** (fix-up 2 `26516ef6`, brief `plans/briefs/RU2.6f2a-fixup-2.md`). Card `ZeB3ONCl`, In Progress on branch `lane-v1/RU2.6f2a`; parent
+- **Status: landed** at `007e4d4f` (fix-up 2 `26516ef6`, brief `plans/briefs/RU2.6f2a-fixup-2.md`). Card `ZeB3ONCl`, In Progress on branch `lane-v1/RU2.6f2a`; parent
   RU2.6f2 `RxgAKuiR` split into this and RU2.6f2b `pvkXZwQS` (the weekly tick drafts a round and keeps answers).
   Brief `plans/briefs/RU2.6f2a-practice-round-file.md`, fix-up `plans/briefs/RU2.6f2a-fixup-1.md`.
 - **The change:** `voice_grow::practice` picks up to five kinds to practise from `decisions.md`'s two calibration
