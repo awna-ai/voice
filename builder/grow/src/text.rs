@@ -448,3 +448,33 @@ pub fn waiting_outcome(outcome: &crate::waiting::Outcome, member: &std::path::Pa
         Outcome::AlreadyClosed { closed, .. } => format!("{}; nothing changed.", waiting_closed(*closed)),
     }
 }
+
+pub const PRACTICE_LINK: &str = "The practice round file is a link";
+pub const PRACTICE_REGULAR: &str = "The practice round file is not a regular file";
+pub const PRACTICE_MODE: &str =
+    "The practice round file must be private: only you may read or change it: mode 0600";
+pub const PRACTICE_OWNER: &str = "The practice round file belongs to another user";
+pub const PRACTICE_BIG: &str = "The practice round file is larger than 64 KiB";
+pub const PRACTICE_SHAPE: &str = "The practice round file cannot be read in the expected shape";
+pub const PRACTICE_MEMBER: &str = "The practice round file belongs to another assistant";
+pub const PRACTICE_OPEN: &str = "A practice round is still waiting";
+pub const PRACTICE_QUESTIONS: &str = "The practice questions must match the chosen kinds and have short, plain text and two to four options each";
+pub const PRACTICE_MISSING: &str = "There is no practice round file";
+pub const PRACTICE_OTHER: &str = "That is not the saved practice round";
+pub const PRACTICE_CLOSED: &str = "The practice round is already closed";
+pub const PRACTICE_ANSWERED: &str = "The practice round already has an answer";
+pub const PRACTICE_ANSWERS: &str = "Answer at least one question with either an offered letter or your own words, up to 2,000 characters with no hidden characters";
+pub fn practice_refused(check: &str) -> String {
+    format!("{check}, so Voice left the file as it is.")
+}
+pub fn practice_kept(kept: usize, refused: usize, unanswered: usize) -> String {
+    format!(
+        "{kept} answers became tests, Voice refused {refused}, and {unanswered} questions had no answer."
+    )
+}
+pub const PRACTICE_ANSWER_FILE: &str =
+    "The answers file must hold an object with picks or words by question number.";
+pub fn practice_heading(drafted: &str) -> String {
+    let date = drafted.get(..10).unwrap_or(drafted);
+    format!("Practice round drafted {date}")
+}

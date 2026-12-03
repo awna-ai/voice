@@ -17,3 +17,5 @@ pub mod backtest;
 pub mod waiting;
 
 pub mod schedule;
+
+pub mod practice;

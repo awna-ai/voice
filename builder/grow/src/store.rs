@@ -43,6 +43,7 @@ impl Prefix {
 }
 
 pub struct Store {
+    pub(crate) member: Member,
     home: PathBuf,
     slug: String,
 }
@@ -52,6 +53,7 @@ impl Store {
             return Err(Error::Invalid(text::SLUG_SHAPE.into()));
         }
         Ok(Self {
+            member: member.clone(),
             home: home.into(),
             slug: member.slug.clone(),
         })
