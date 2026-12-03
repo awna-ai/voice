@@ -1228,3 +1228,63 @@ fn take_newest_while_locked_says_to_wait() {
         "Voice is already working on Ari. Wait for it to finish, then try again."
     );
 }
+
+#[test]
+fn save_if_set_up_skips_absent_and_local_records_without_running_git() {
+    let home = Home::new();
+    let member = home.make();
+    let marker = home.0.join("git-was-called");
+    let program = home.0.join("failing-git");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let git = Git::at(program);
+    let tokens = MemoryStore::new();
+    assert_eq!(
+        save_if_set_up_in(&home.0, slug("ari"), &git, None, &tokens).unwrap(),
+        None
+    );
+    write_record(&member.state_dir, &SaveRecord::Local).unwrap();
+    assert_eq!(
+        save_if_set_up_in(&home.0, slug("ari"), &git, None, &tokens).unwrap(),
+        None
+    );
+    assert!(!marker.exists());
+    fs::write(member.state_dir.join("save.json"), "broken").unwrap();
+    assert_eq!(
+        save_if_set_up_in(&home.0, slug("ari"), &git, None, &tokens)
+            .unwrap_err()
+            .message,
+        SAVE
+    );
+}
+#[test]
+fn save_if_set_up_uses_the_existing_and_github_save_flow() {
+    for record in [
+        SaveRecord::Existing {
+            repo: std::env::temp_dir().join("voice-save-if-set-up-no-repo"),
+            remote: "origin".into(),
+            branch: "main".into(),
+        },
+        SaveRecord::Github {
+            owner: "example-owner".into(),
+            name: "ari-assistant".into(),
+            branch: "main".into(),
+            role: voice_save::record::Role::Builder,
+            builder: None,
+        },
+    ] {
+        let home = Home::new();
+        let member = home.make();
+        let tokens = MemoryStore::new();
+        write_record(&member.state_dir, &record).unwrap();
+        assert_eq!(
+            save_if_set_up_in(&home.0, slug("ari"), &git(), None, &tokens),
+            save_push_in(&home.0, slug("ari"), &git(), None, &tokens).map(Some)
+        );
+    }
+}

@@ -697,3 +697,209 @@ fn unsaved_log_holds_drafting_for_the_rest_of_the_week() {
         utc_stamp(slot() + Duration::from_secs(7 * 86400))
     );
 }
+
+// These proposals and answers are fictional, and need no model process.
+impl Home {
+    fn approved_change(&self, choice: Option<voice_grow::waiting::Choice>) -> String {
+        let store = self.store();
+        let base = fs::read_to_string(self.dir().join("decisions.md")).unwrap();
+        let proposal = Proposal {
+            schema: PROPOSAL_V1.into(),
+            id: "prop-2026-03-02-001".into(),
+            persona: "wren".into(),
+            persona_kind: PersonaKind::Person,
+            created: utc_stamp(slot()),
+            base: version(base.as_bytes()),
+            summary: "Start with a small exercise.".into(),
+            changes: vec![Change {
+                file: "decisions.md".into(),
+                diff: diff::unified(
+                    "decisions.md",
+                    &base,
+                    &format!("{base}\nTry a quiet exercise.\n"),
+                )
+                .unwrap(),
+                why: "Leave room to adjust.".into(),
+            }],
+            cases: store
+                .cases()
+                .unwrap()
+                .iter()
+                .map(|c| c.id.clone())
+                .collect(),
+        };
+        store.save_proposal(&proposal).unwrap();
+        voice_grow::waiting::draft_locked(&store, &proposal).unwrap();
+        if let Some(answer) = choice {
+            let path = self
+                .path
+                .join(".claude/state/wren/growth")
+                .join(voice_grow::waiting::FILE);
+            let mut file: voice_grow::waiting::WaitingChange =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            file.answers.push(voice_grow::waiting::Answer {
+                answer,
+                via: voice_grow::waiting::Via::Command,
+                at: utc_stamp(slot()),
+                note: None,
+            });
+            fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
+        }
+        proposal.id
+    }
+}
+fn applied(kept: bool) -> RefreshApplied {
+    RefreshApplied {
+        kept,
+        reason: "The answers were tested.".into(),
+        spend: Spend {
+            usage: None,
+            spent_usd: 0.0,
+            daily_cap_usd: 0.0,
+        },
+    }
+}
+#[test]
+fn approved_tick_settles_external_answer_and_reports_apply_then_save() {
+    use voice_grow::waiting::Choice;
+    for (kept, save_result, expected) in [
+        (
+            true,
+            Ok(Some(Said {
+                message: "Saved.".into(),
+            })),
+            AfterApply::Saved,
+        ),
+        (true, Ok(None), AfterApply::NoSave),
+        (
+            true,
+            Err(Failure {
+                message: "Could not save.".into(),
+            }),
+            AfterApply::SaveFailed,
+        ),
+        (false, Ok(None), AfterApply::Reverted),
+    ] {
+        let h = Home::new(1);
+        let id = h.approved_change(Some(Choice::Approve));
+        let calls = std::cell::RefCell::new(vec![]);
+        let ran = apply_approved_in(
+            &h.path,
+            slot(),
+            Some("Studio"),
+            &mut |slug, change| {
+                assert_eq!((slug, change), ("wren", id.as_str()));
+                assert!(
+                    voice_grow::refresh::waiting(&h.store(), &h.dir())
+                        .unwrap()
+                        .unwrap()
+                        .1
+                );
+                calls.borrow_mut().push("apply");
+                Ok(applied(kept))
+            },
+            &mut |slug| {
+                assert_eq!(slug, "wren");
+                calls.borrow_mut().push("save");
+                save_result.clone()
+            },
+        );
+        assert_eq!(
+            *calls.borrow(),
+            if kept {
+                vec!["apply", "save"]
+            } else {
+                vec!["apply"]
+            }
+        );
+        assert_eq!(ran.len(), 1);
+        assert_eq!(
+            (&ran[0].slug, &ran[0].change, ran[0].after),
+            (&"wren".to_string(), &id, expected)
+        );
+        assert!(h.lines().is_empty());
+        // The run lock is released before drafting takes its turn.
+        assert_eq!(h.draft().0.len(), 1);
+    }
+}
+#[test]
+fn failed_apply_retries_after_one_hour_and_preserves_approval() {
+    let h = Home::new(1);
+    let id = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let mut calls = 0;
+    for (minutes, expected_calls) in [(0, 1), (10, 1), (61, 2)] {
+        let ran = apply_approved_in(
+            &h.path,
+            slot() + Duration::from_secs(minutes * 60),
+            Some("Studio"),
+            &mut |_, _| {
+                calls += 1;
+                Err(Failure {
+                    message: "Could not test.".into(),
+                })
+            },
+            &mut |_| panic!("A failed apply must not save."),
+        );
+        assert_eq!(calls, expected_calls);
+        assert_eq!(ran.len(), usize::from(minutes != 10));
+        if let Some(result) = ran.first() {
+            assert_eq!(result.after, AfterApply::Failed);
+        }
+        let (proposal, approved) = voice_grow::refresh::waiting(&h.store(), &h.dir())
+            .unwrap()
+            .unwrap();
+        assert_eq!(proposal.id, id);
+        assert!(approved);
+    }
+}
+#[test]
+fn approved_tick_requires_this_computer_an_approval_and_the_run_lock() {
+    use std::os::fd::AsRawFd;
+    use voice_grow::waiting::Choice;
+    for scenario in [
+        "paused", "unset", "other", "unknown", "invalid", "waiting", "declined", "locked",
+    ] {
+        let h = Home::new(1);
+        h.approved_change(match scenario {
+            "waiting" => None,
+            "declined" => Some(Choice::Decline),
+            _ => Some(Choice::Approve),
+        });
+        match scenario {
+            "paused" => pause_in(&h.path).unwrap(),
+            "unset" => h.setting(None),
+            "invalid" => h.setting(Some("bad@name")),
+            _ => (),
+        }
+        let computer = match scenario {
+            "unknown" => None,
+            "other" => Some("Attic"),
+            "invalid" => Some("bad@name"),
+            _ => Some("Studio"),
+        };
+        let lock = if scenario == "locked" {
+            fs::create_dir_all(h.path.join(".claude/voice")).unwrap();
+            let file = fs::File::open(h.path.join(".claude/voice")).unwrap();
+            // SAFETY: the descriptor remains live through the tick.
+            assert_eq!(
+                unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+                0
+            );
+            Some(file)
+        } else {
+            None
+        };
+        assert!(
+            apply_approved_in(
+                &h.path,
+                slot(),
+                computer,
+                &mut |_, _| panic!("Unexpected apply: {scenario}"),
+                &mut |_| panic!("Unexpected save: {scenario}")
+            )
+            .is_empty()
+        );
+        drop(lock);
+        assert!(h.lines().is_empty());
+    }
+}

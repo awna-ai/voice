@@ -94,7 +94,7 @@ impl Home {
             .unwrap()
     }
     fn show(&self) -> WaitingChangeView {
-        waiting_change_in(&self.path, slug()).unwrap()
+        waiting_change_in(&self.path, slug(), None).unwrap()
     }
     fn answer(&self, id: &str, approve: bool) -> Result<WaitingChangeView, Failure> {
         answer_waiting_change_in(
@@ -104,6 +104,7 @@ impl Home {
                 id: id.into(),
                 approve,
             },
+            None,
         )
     }
 }
@@ -125,7 +126,12 @@ fn closed(view: WaitingChangeView, id: &str, decision: WaitingDecision, elsewher
             refused: None,
             closed: Some(WaitingClosed {
                 id: id.into(),
-                decision,
+                decision: decision.clone(),
+                next: if decision == WaitingDecision::Approved {
+                    Some(ApprovedNext::TestOnReview)
+                } else {
+                    None
+                },
                 elsewhere
             }),
         }
@@ -340,4 +346,112 @@ fn new_draft_replaces_a_closed_change() {
             refused: None
         }
     );
+}
+
+fn check_next(
+    computer: Option<&str>,
+    here: Option<&str>,
+    record: Option<voice_save::record::SaveRecord>,
+    expected: ApprovedNext,
+    damaged: bool,
+) {
+    let h = Home::new();
+    let change = h.prepared();
+    h.show();
+    let path = h.dir().join("member.json");
+    let mut member: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    if let Some(computer) = computer {
+        member["weekly_learning"] = serde_json::json!({ "computer": computer });
+    }
+    fs::write(&path, serde_json::to_vec(&member).unwrap()).unwrap();
+    if let Some(record) = record {
+        voice_save::record::write_record(&h.state(""), &record).unwrap();
+    }
+    if damaged {
+        fs::write(h.state("save.json"), "broken").unwrap();
+    }
+    let answer = answer_waiting_change_in(
+        &h.path,
+        WaitingAnswerRequest {
+            slug: "wren".into(),
+            id: change.id,
+            approve: true,
+        },
+        here,
+    )
+    .unwrap();
+    assert_eq!(answer.closed.unwrap().next, Some(expected.clone()));
+    assert_eq!(
+        waiting_change_in(&h.path, slug(), here)
+            .unwrap()
+            .closed
+            .unwrap()
+            .next,
+        Some(expected)
+    );
+}
+#[test]
+fn approved_next_tests_here_and_saves_only_repo_records() {
+    use voice_save::record::{Role, SaveRecord};
+    for record in [
+        None,
+        Some(SaveRecord::Local),
+        Some(SaveRecord::Existing {
+            repo: "/example/repo".into(),
+            remote: "origin".into(),
+            branch: "main".into(),
+        }),
+        Some(SaveRecord::Github {
+            owner: "example-owner".into(),
+            name: "wren-assistant".into(),
+            branch: "main".into(),
+            role: Role::Builder,
+            builder: None,
+        }),
+    ] {
+        let saves = matches!(
+            record,
+            Some(SaveRecord::Existing { .. } | SaveRecord::Github { .. })
+        );
+        check_next(
+            Some("Studio"),
+            Some("Studio"),
+            record,
+            ApprovedNext::TestsHere { saves },
+            false,
+        );
+    }
+    check_next(
+        Some("Studio"),
+        Some("Studio"),
+        None,
+        ApprovedNext::TestsHere { saves: false },
+        true,
+    );
+}
+#[test]
+fn approved_next_tests_on_the_named_other_or_unknown_computer() {
+    for here in [Some("Attic"), None] {
+        check_next(
+            Some("Studio"),
+            here,
+            None,
+            ApprovedNext::TestsOn {
+                computer: "Studio".into(),
+            },
+            false,
+        );
+    }
+}
+#[test]
+fn approved_next_requires_review_without_a_valid_weekly_computer() {
+    for computer in [None, Some("bad@name")] {
+        check_next(
+            computer,
+            Some("Studio"),
+            None,
+            ApprovedNext::TestOnReview,
+            false,
+        );
+    }
 }
