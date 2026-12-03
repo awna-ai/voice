@@ -31,18 +31,36 @@ points below, makes the brief decision-complete, and only then sends it to Codex
 3. A reverted change saves nothing.
 4. A decline changes nothing and keeps the answers for the next change (already true on `main`; a test pins it).
 
+## Verified since the first draft (read 2026-12-03, same commit)
+
+- An approval made in either place leaves the change "approved, not applied": `refresh::pending`
+  (`builder/grow/src/refresh.rs`) returns `(proposal, true)` while an `Approved` approval has no measurement, so
+  `refresh::waiting` and `apply_refresh_in` accept it.
+- An answer written elsewhere becomes an approval only when Voice settles the waiting file: `waiting::show` calls
+  `settle_locked` (`builder/grow/src/waiting.rs`), and only `waiting_change_in` (the Assistants page's read) calls
+  `show`. The weekly tick's `decide` (`builder/api/src/weekly.rs`) calls `refresh::waiting` and never settles, so
+  today an answer made elsewhere sits unrecorded until someone opens the Assistants page.
+
+## Decisions taken at the second look (this pickup)
+
+5. **One apply path, in the weekly loop's tick.** On every tick (not only in a due week), for each assistant whose
+   settings name this computer for weekly learning, before the due-week check and only while weekly learning is not
+   paused: call `waiting::settle`, then, when `refresh::waiting` gives `(proposal, true)`, run the same work as
+   `apply_refresh_in` for that change with a progress callback that does nothing. Then save by decision 2 when the
+   change was kept. Approve in Voice keeps today's behaviour (it records the answer); the tick applies it within five
+   minutes, so both answer places take the same path.
+6. **A failed apply keeps the approval.** A Claude Code, consent or measuring failure leaves the change approved and
+   unapplied, so the next tick tries again; it is logged with one plain line, as the loop logs today.
+
 ## Open points the next pickup decides before Codex starts
 
-- **Who runs the apply after an approval.** Leaning: one path for both places an answer can come from. The weekly
-  loop's tick applies an approved, not-yet-applied change for an assistant with weekly learning on this computer, then
-  saves per decision 2, and writes the outcome where the Assistants page reads it. The Approve button then shows "Voice
-  tests the change and applies it in the next few minutes" instead of running the backtest in the foreground. To check:
-  that `refresh::waiting` still returns `(proposal, true)` after an approval made elsewhere, and where an applied or reverted
-  outcome is stored so the page can say it once.
-- **What the Assistants page says** after the apply: kept and saved, kept and not saved (decision 2's sentence),
-  reverted, or the apply failed (a Claude Code or consent failure must not lose the approval).
-- **Tests:** api tests under `builder/api/tests/` with a temp home, a fake drafter and a fake saver seam; UI tests in
-  `builder/ui/src/screens/Assistants.test.ts` for each line.
+- **Where the apply's outcome is stored** so the Assistants page can say it once (kept and saved, kept and not saved,
+  reverted, failed). Candidates: new `schedule::Outcome` values on the tick's own line, or a field on the closed
+  waiting file. Check `ScheduleLine`'s `deny_unknown_fields` and older readers first.
+- **The page's lines**, worded in plain language, and the app-side save call (how the app builds the git, GitHub and
+  token-store arguments `save_push_in` takes).
+- **Tests:** api tests under `builder/api/tests/` (`weekly.rs`, `waiting.rs`) with a temp home, a fake drafter, a
+  fake applier and a fake saver seam; UI tests in `builder/ui/src/screens/Assistants.test.ts` for each line.
 
 ## Outside this repo
 
