@@ -352,6 +352,30 @@ pub fn save_push_in(
     }))
 }
 
+/// Saves when the assistant is kept in a repo (Existing or Github); Ok(None) when it has no save or only Local.
+pub fn save_if_set_up_in(
+    home: &Path,
+    request: dto::SlugRequest,
+    git: &Git,
+    github: Option<&Github<'_>>,
+    tokens: &dyn TokenStore,
+) -> Result<Option<dto::Said>> {
+    let member = member(home, &request.slug, SAVE)?;
+    match record::read_record(&member.state_dir).map_err(|_| failure(SAVE))? {
+        None | Some(SaveRecord::Local) => Ok(None),
+        Some(SaveRecord::Existing { .. } | SaveRecord::Github { .. }) => {
+            save_push_in(home, request, git, github, tokens).map(Some)
+        }
+    }
+}
+
+pub fn save_if_set_up(request: dto::SlugRequest) -> Result<Option<dto::Said>> {
+    let home = home(SAVE)?;
+    with_github(SAVE, |github| {
+        save_if_set_up_in(&home, request, &Git::system(), github, &Keychain::github())
+    })
+}
+
 /// List saved assistants without exposing the sign-in token to the app.
 pub fn saved_on_github_in(
     home: &Path,

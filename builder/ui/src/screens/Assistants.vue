@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import type { Assistant } from '../types/generated/Assistant'
-import type { WaitingDecision } from '../types/generated/WaitingDecision'
+import type { WaitingClosed } from '../types/generated/WaitingClosed'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
 import ChangePoints from './review/ChangePoints.vue'
 
@@ -24,10 +24,26 @@ const waiting = ref<Record<string, {
   read: number
 }>>({})
 
-function decisionLine(name: string, decision: WaitingDecision) {
+function decisionLine(name: string, closed: WaitingClosed) {
+  const { decision, next } = closed
   const lineClass = decision === 'approved' ? 'alert alert-success' : 'alert alert-info'
   switch (decision) {
     case 'approved':
+      switch (next?.kind) {
+        case 'testsHere':
+          return { lineClass, line: next.saves
+            ? `Approved. Within five minutes Voice tests the change on all your answers, keeps it only if nothing gets worse, and saves ${name}.`
+            : `Approved. Within five minutes Voice tests the change on all your answers and keeps it only if nothing gets worse. ${name} isn't saved anywhere yet, so a kept change stays in ${name}'s folder on this computer.` }
+        case 'testsOn':
+          return { lineClass, line: `Approved. Voice on ${next.computer} tests the change on all your answers and keeps it only if nothing gets worse.` }
+        case 'testOnReview':
+        case undefined:
+          break
+        default: {
+          const unhandled: never = next
+          return unhandled
+        }
+      }
       return { lineClass, line: `Approved. Open ${name} and test the change on Review to put it to use.` }
     case 'declined':
       return { lineClass, line: 'Declined. Nothing changed; your answers stay saved for the next change.' }
@@ -52,7 +68,7 @@ async function readWaitingFor(assistant: Assistant, clearError = true) {
     state.line = ''
   } else if (state.shownId && !state.line && !view.refused && view.closed?.id === state.shownId) {
     if (view.closed.decision === 'superseded' || !view.closed.elsewhere) {
-      Object.assign(state, decisionLine(assistant.name, view.closed.decision))
+      Object.assign(state, decisionLine(assistant.name, view.closed))
     } else {
       state.line = `The change to ${assistant.name} was answered elsewhere.`
       state.lineClass = 'text-secondary'
@@ -78,7 +94,7 @@ async function answer(assistant: Assistant, approve: boolean) {
     const view = await backend.answerWaitingChange({ slug: assistant.slug, id: state.view.change.id, approve })
     state.view = view
     if (view.closed) {
-      Object.assign(state, decisionLine(assistant.name, view.closed.decision))
+      Object.assign(state, decisionLine(assistant.name, view.closed))
     }
   } catch (failure) {
     state.error = failureMessage(failure, "Voice couldn't save your answer. Try again.")

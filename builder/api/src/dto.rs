@@ -703,6 +703,20 @@ pub struct WaitingClosed {
     pub decision: WaitingDecision,
     /// True unless the answer that closed it was given in Voice's app.
     pub elsewhere: bool,
+    /// What happens next to an approved change; None unless the decision is Approved.
+    pub next: Option<ApprovedNext>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum ApprovedNext {
+    /// This computer learns for the assistant each week, so Voice tests the change here.
+    TestsHere { saves: bool },
+    /// Another computer learns for the assistant each week.
+    TestsOn { computer: String },
+    /// No computer learns for it each week, so the person tests it on Review.
+    TestOnReview,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

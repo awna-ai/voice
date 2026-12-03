@@ -1,7 +1,7 @@
 //! Weekly learning while Voice runs, on the computer named in each assistant's settings.
 use crate::{
     assistants::{failure, home},
-    dto::{Failure, SlugRequest},
+    dto::{Failure, RefreshApplied, RefreshApplyRequest, Said, SlugRequest},
     review,
 };
 use std::{
@@ -16,12 +16,13 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use voice_agent::claude;
-use voice_core::{assistants, member::weekly_learning_computer};
+use voice_core::{assistants, error::Error, member::weekly_learning_computer};
 use voice_grow::{
     record::Status,
     refresh,
     schedule::{self, LocalWall, Outcome, ScheduleLine},
     store::{Store, utc_stamp},
+    text,
 };
 
 const PAUSE: &str =
@@ -35,6 +36,16 @@ const LOG: &str =
 const UNSAVED_LOG: &str =
     "Voice couldn't save this assistant's weekly learning log, so it won't draft again this week.";
 static UNSAVED: LazyLock<Mutex<HashMap<(PathBuf, String), SystemTime>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+const SETTLE: &str =
+    "Voice couldn't read an answer to an assistant's waiting change, so it skipped that assistant.";
+const APPLY_FAILED: &str =
+    "Voice couldn't test an approved change, so it will try again in an hour.";
+const SAVE_FAILED: &str =
+    "Voice kept an approved change but couldn't save the assistant. Open its Save page to save it.";
+type FailedApplyKey = (PathBuf, String, String);
+static FAILED_APPLY: LazyLock<Mutex<HashMap<FailedApplyKey, SystemTime>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // Hold every parent descriptor so a replaced folder cannot redirect a pause or resume.
@@ -138,6 +149,123 @@ unsafe extern "C" {
 pub struct Ran {
     pub slug: String,
     pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterApply {
+    Saved,
+    NoSave,
+    SaveFailed,
+    Reverted,
+    Failed,
+}
+
+pub struct Applied {
+    pub slug: String,
+    pub change: String,
+    pub after: AfterApply,
+}
+
+pub fn apply_approved_in(
+    home: &Path,
+    now: SystemTime,
+    this_computer: Option<&str>,
+    apply: &mut dyn FnMut(&str, &str) -> Result<RefreshApplied, Failure>,
+    save: &mut dyn FnMut(&str) -> Result<Option<Said>, Failure>,
+) -> Vec<Applied> {
+    if paused_in(home) {
+        return vec![];
+    }
+    let listed = match assistants::list(home) {
+        Ok(listed) => listed,
+        Err(_) => {
+            eprintln!("Voice couldn't look for assistants for weekly learning.");
+            return vec![];
+        }
+    };
+    if !listed
+        .iter()
+        .any(|entry| weekly_learning_computer(&entry.member).is_some())
+    {
+        return vec![];
+    }
+    let run_lock = match voice_folder(home, true) {
+        Ok(folder) => folder,
+        Err(_) => {
+            eprintln!("{LOG}");
+            return vec![];
+        }
+    };
+    // SAFETY: the folder descriptor is live and flock does not transfer its ownership.
+    if unsafe { libc::flock(run_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
+        return vec![];
+    }
+    let mut ran = vec![];
+    for listed in listed {
+        if paused_in(home) {
+            break;
+        }
+        let Some(computer) = weekly_learning_computer(&listed.member) else {
+            continue;
+        };
+        if !voice_save::computer::valid_computer_name(computer) || this_computer != Some(computer) {
+            continue;
+        }
+        let Ok(store) = Store::open(home, &listed.member) else {
+            eprintln!("{LOG}");
+            continue;
+        };
+        if voice_grow::waiting::settle(&store, &listed.dir, &utc_stamp(now)).is_err() {
+            eprintln!("{SETTLE}");
+            continue;
+        }
+        let proposal = match refresh::waiting(&store, &listed.dir) {
+            Ok(Some((proposal, true))) => proposal,
+            Ok(None) | Ok(Some((_, false))) => continue,
+            Err(Error::Invalid(message)) if message == text::NOT_BUILT => continue,
+            Err(_) => {
+                eprintln!("{LOG}");
+                continue;
+            }
+        };
+        let key = (
+            home.to_path_buf(),
+            listed.member.slug.clone(),
+            proposal.id.clone(),
+        );
+        let blocked = FAILED_APPLY.lock().map_or(true, |failed| {
+            failed.get(&key).is_some_and(|at| {
+                now.duration_since(*at).unwrap_or_default() < Duration::from_secs(3600)
+            })
+        });
+        if blocked {
+            continue;
+        }
+        let after = match apply(&listed.member.slug, &proposal.id) {
+            Err(_) => {
+                if let Ok(mut failed) = FAILED_APPLY.lock() {
+                    failed.insert(key, now);
+                }
+                eprintln!("{APPLY_FAILED}");
+                AfterApply::Failed
+            }
+            Ok(applied) if !applied.kept => AfterApply::Reverted,
+            Ok(_) => match save(&listed.member.slug) {
+                Ok(Some(_)) => AfterApply::Saved,
+                Ok(None) => AfterApply::NoSave,
+                Err(_) => {
+                    eprintln!("{SAVE_FAILED}");
+                    AfterApply::SaveFailed
+                }
+            },
+        };
+        ran.push(Applied {
+            slug: listed.member.slug,
+            change: proposal.id,
+            after,
+        });
+    }
+    ran
 }
 
 pub fn run_due_in(
@@ -315,6 +443,24 @@ pub fn run_due() -> Vec<Ran> {
         return vec![];
     };
     let computer = voice_save::computer::name();
+    apply_approved_in(
+        &home,
+        now,
+        computer.as_deref(),
+        &mut |slug, id| {
+            review::apply_refresh_in(
+                &home,
+                std::env::var_os("PATH").as_deref(),
+                &claude::fallbacks(&home),
+                RefreshApplyRequest {
+                    slug: slug.into(),
+                    id: id.into(),
+                },
+                &mut |_| {},
+            )
+        },
+        &mut |slug| crate::save::save_if_set_up(SlugRequest { slug: slug.into() }),
+    );
     run_due_in(&home, now, wall, computer.as_deref(), &mut |slug| {
         review::draft_refresh_in(
             &home,

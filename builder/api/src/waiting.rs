@@ -6,7 +6,11 @@ use crate::{
     review::{self, GROWTH_DAMAGED},
 };
 use std::path::Path;
-use voice_core::{assistants, error::Error};
+use voice_core::{
+    assistants,
+    error::Error,
+    member::{Member, weekly_learning_computer},
+};
 use voice_grow::{
     record::Decision,
     refresh,
@@ -19,7 +23,11 @@ const CHANGE_UNREADABLE: &str =
     "Voice couldn't read the change that's waiting. Use the voice command to see what's wrong.";
 const ANSWER_SAVE: &str = "Voice couldn't save your answer. Try again.";
 
-pub fn waiting_change_in(home: &Path, request: SlugRequest) -> Result<WaitingChangeView> {
+pub fn waiting_change_in(
+    home: &Path,
+    request: SlugRequest,
+    this_computer: Option<&str>,
+) -> Result<WaitingChangeView> {
     let member = readable(home, &request.slug)?;
     let dir = assistants::assistant_dir(home, &request.slug).map_err(|_| failure(FIND))?;
     let store = Store::open(home, &member).map_err(|_| failure(GROWTH_DAMAGED))?;
@@ -39,6 +47,13 @@ pub fn waiting_change_in(home: &Path, request: SlugRequest) -> Result<WaitingCha
     } else if let Some(file) = file {
         if let Some(closed) = file.closed {
             view.closed = Some(WaitingClosed {
+                next: approved_next(
+                    home,
+                    &dir,
+                    &member,
+                    closed.r#as == ClosedAs::Approved,
+                    this_computer,
+                ),
                 id: file.change,
                 decision: match closed.r#as {
                     ClosedAs::Approved => WaitingDecision::Approved,
@@ -64,6 +79,7 @@ pub fn waiting_change_in(home: &Path, request: SlugRequest) -> Result<WaitingCha
 pub fn answer_waiting_change_in(
     home: &Path,
     request: WaitingAnswerRequest,
+    this_computer: Option<&str>,
 ) -> Result<WaitingChangeView> {
     let member = readable(home, &request.slug)?;
     let dir = assistants::assistant_dir(home, &request.slug).map_err(|_| failure(FIND))?;
@@ -85,6 +101,13 @@ pub fn answer_waiting_change_in(
         Ok(Outcome::Settled { change, decision }) => Ok(WaitingChangeView {
             change: None,
             closed: Some(WaitingClosed {
+                next: approved_next(
+                    home,
+                    &dir,
+                    &member,
+                    decision == Decision::Approved,
+                    this_computer,
+                ),
                 id: change,
                 decision: match decision {
                     Decision::Approved => WaitingDecision::Approved,
@@ -99,6 +122,7 @@ pub fn answer_waiting_change_in(
             closed: Some(WaitingClosed {
                 id: change,
                 decision: WaitingDecision::Superseded,
+                next: None,
                 elsewhere: false,
             }),
             refused: None,
@@ -110,8 +134,53 @@ pub fn answer_waiting_change_in(
 }
 
 pub fn waiting_change(request: SlugRequest) -> Result<WaitingChangeView> {
-    waiting_change_in(&home(FIND)?, request)
+    waiting_change_in(
+        &home(FIND)?,
+        request,
+        voice_save::computer::name().as_deref(),
+    )
 }
 pub fn answer_waiting_change(request: WaitingAnswerRequest) -> Result<WaitingChangeView> {
-    answer_waiting_change_in(&home(FIND)?, request)
+    answer_waiting_change_in(
+        &home(FIND)?,
+        request,
+        voice_save::computer::name().as_deref(),
+    )
+}
+
+fn approved_next(
+    home: &Path,
+    dir: &Path,
+    member: &Member,
+    approved: bool,
+    this_computer: Option<&str>,
+) -> Option<ApprovedNext> {
+    if !approved {
+        return None;
+    }
+    let Some(computer) = weekly_learning_computer(member)
+        .filter(|computer| voice_save::computer::valid_computer_name(computer))
+    else {
+        return Some(ApprovedNext::TestOnReview);
+    };
+    if this_computer != Some(computer) {
+        return Some(ApprovedNext::TestsOn {
+            computer: computer.into(),
+        });
+    }
+    let saves = voice_save::flow::MemberPaths::load(&dir.join("member.json"), home)
+        .ok()
+        .and_then(|paths| {
+            voice_save::record::read_record(&paths.state_dir)
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|record| {
+            matches!(
+                record,
+                voice_save::record::SaveRecord::Existing { .. }
+                    | voice_save::record::SaveRecord::Github { .. }
+            )
+        });
+    Some(ApprovedNext::TestsHere { saves })
 }
