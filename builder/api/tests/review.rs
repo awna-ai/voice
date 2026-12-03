@@ -768,3 +768,118 @@ fn subscription_refresh_apply_ignores_daily_limit() {
         }
     }
 }
+
+impl Home {
+    fn practice_stub(&self) {
+        self.stub(false, |_| {
+            include_str!("../../grow/tests/fixtures/practice_stub.py").into()
+        });
+    }
+    fn practice(&self) -> Result<Option<String>, Failure> {
+        voice_api::review::practice_draft_in(&self.path, Some(self.bin.as_os_str()), &[], slug())
+    }
+    fn practice_tables(&self) {
+        self.built();
+        fs::write(self.dir().join("decisions.md"), "# Decisions\n\n| Category | High | Medium | Low | Live |\n| --- | --- | --- | --- | --- |\n| scope | 8/10 | — | — | no |\n| sequencing | 8/10 | — | — | no |\n| unknown-kind | 8/10 | — | — | no |\n").unwrap();
+    }
+}
+#[test]
+fn practice_requires_consent_and_valid_slug_without_calling_or_writing() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(false);
+    h.practice_stub();
+    for (name, expected) in [("wren", PERMISSION), ("../x", FIND)] {
+        safe(
+            &h,
+            voice_api::review::practice_draft_in(
+                &h.path,
+                Some(h.bin.as_os_str()),
+                &[],
+                SlugRequest { slug: name.into() },
+            ),
+            expected,
+        );
+        assert_eq!(h.calls(), 0);
+        assert!(!h.state("growth/practice-round.json").exists());
+    }
+}
+#[test]
+fn practice_refuses_waiting_round_without_calling_or_writing() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.practice_tables();
+    h.practice_stub();
+    let drafted = json!({"questions":[{"n":1,"header":"scope","question":"Which task comes first?","options":[{"label":"Read"},{"label":"Discuss"}]}]});
+    voice_grow::practice::open(
+        &h.store(),
+        drafted.as_object().unwrap(),
+        &["scope".into()],
+        "2026-03-02T09:30:00Z",
+    )
+    .unwrap();
+    let path = h.state("growth/practice-round.json");
+    let before = fs::read(&path).unwrap();
+    safe(
+        &h,
+        h.practice(),
+        "A practice round is already waiting for answers, so Voice didn't draft another.",
+    );
+    assert_eq!(h.calls(), 0);
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+#[test]
+fn practice_empty_kinds_returns_without_a_model_call() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.built();
+    h.practice_stub();
+    assert_eq!(h.practice().unwrap(), None);
+    assert_eq!(h.calls(), 0);
+    assert!(!h.state("growth/practice-round.json").exists());
+}
+#[test]
+fn practice_opens_questions_in_the_order_the_model_drafted() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.practice_tables();
+    h.practice_stub();
+    let result = h.practice().unwrap();
+    assert_eq!(h.calls(), 1);
+    let id = result.unwrap();
+    let round = voice_grow::practice::read(&h.store()).unwrap().unwrap();
+    assert_eq!(round.round, id);
+    assert_eq!(
+        round
+            .questions
+            .iter()
+            .map(|q| q.kind.as_str())
+            .collect::<Vec<_>>(),
+        vec!["sequencing", "scope"]
+    );
+    assert_eq!(round.questions.len(), 2);
+    assert!(round.answer.is_none());
+    assert!(round.closed.is_none());
+    assert_eq!(
+        fs::metadata(h.state("growth/practice-round.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+#[test]
+fn practice_rejects_two_bad_drafts_without_saving_a_round() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.practice_tables();
+    h.practice_stub();
+    fs::write(h.bin.join("bad"), b"bad").unwrap();
+    safe(
+        &h,
+        h.practice(),
+        "Claude's practice questions didn't fit, twice, so no round was saved. Voice tries again next week.",
+    );
+    assert_eq!(h.calls(), 2);
+    assert!(!h.state("growth/practice-round.json").exists());
+}
