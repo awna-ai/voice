@@ -11,6 +11,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::OpenOptionsExt,
     },
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, Once},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -42,10 +43,16 @@ const SETTLE: &str =
     "Voice couldn't read an answer to an assistant's waiting change, so it skipped that assistant.";
 const APPLY_FAILED: &str =
     "Voice couldn't test an approved change, so it will try again in an hour.";
+const APPLY_STOPPED: &str = "Voice couldn't test an approved change after three tries, so it stopped trying. Open the assistant's Review page to test it.";
+const APPLY_UNFINISHED: &str = "Voice tested an approved change but couldn't finish it. Open the assistant's Review page to check it.";
 const SAVE_FAILED: &str =
     "Voice kept an approved change but couldn't save the assistant. Open its Save page to save it.";
 type FailedApplyKey = (PathBuf, String, String);
-static FAILED_APPLY: LazyLock<Mutex<HashMap<FailedApplyKey, SystemTime>>> =
+struct FailedApply {
+    at: SystemTime,
+    failures: u8,
+}
+static FAILED_APPLY: LazyLock<Mutex<HashMap<FailedApplyKey, FailedApply>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // Hold every parent descriptor so a replaced folder cannot redirect a pause or resume.
@@ -234,23 +241,43 @@ pub fn apply_approved_in(
             proposal.id.clone(),
         );
         let blocked = FAILED_APPLY.lock().map_or(true, |failed| {
-            failed.get(&key).is_some_and(|at| {
-                now.duration_since(*at).unwrap_or_default() < Duration::from_secs(3600)
+            failed.get(&key).is_some_and(|failure| {
+                failure.failures >= 3
+                    || now.duration_since(failure.at).unwrap_or_default()
+                        < Duration::from_secs(3600)
             })
         });
         if blocked {
             continue;
         }
-        let after = match apply(&listed.member.slug, &proposal.id) {
-            Err(_) => {
-                if let Ok(mut failed) = FAILED_APPLY.lock() {
-                    failed.insert(key, now);
+        let after = match catch_unwind(AssertUnwindSafe(|| {
+            apply(&listed.member.slug, &proposal.id)
+        })) {
+            Err(_) | Ok(Err(_)) => {
+                if matches!(refresh::waiting(&store, &listed.dir), Ok(Some((ref waiting, true))) if waiting.id == proposal.id)
+                {
+                    let stopped = if let Ok(mut failed) = FAILED_APPLY.lock() {
+                        let failure = failed.entry(key).or_insert(FailedApply {
+                            at: now,
+                            failures: 0,
+                        });
+                        failure.at = now;
+                        failure.failures += 1;
+                        failure.failures >= 3
+                    } else {
+                        false
+                    };
+                    eprintln!("{}", if stopped { APPLY_STOPPED } else { APPLY_FAILED });
+                } else {
+                    if let Ok(mut failed) = FAILED_APPLY.lock() {
+                        failed.remove(&key);
+                    }
+                    eprintln!("{APPLY_UNFINISHED}");
                 }
-                eprintln!("{APPLY_FAILED}");
                 AfterApply::Failed
             }
-            Ok(applied) if !applied.kept => AfterApply::Reverted,
-            Ok(_) => match save(&listed.member.slug) {
+            Ok(Ok(applied)) if !applied.kept => AfterApply::Reverted,
+            Ok(Ok(_)) => match save(&listed.member.slug) {
                 Ok(Some(_)) => AfterApply::Saved,
                 Ok(None) => AfterApply::NoSave,
                 Err(_) => {

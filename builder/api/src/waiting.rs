@@ -163,10 +163,8 @@ fn approved_next(
     else {
         return Some(ApprovedNext::TestOnReview);
     };
-    if this_computer != Some(computer) {
-        return Some(ApprovedNext::TestsOn {
-            computer: computer.into(),
-        });
+    if crate::weekly::paused_in(home) || this_computer != Some(computer) {
+        return Some(ApprovedNext::TestOnReview);
     }
     let saves = voice_save::flow::MemberPaths::load(&dir.join("member.json"), home)
         .ok()

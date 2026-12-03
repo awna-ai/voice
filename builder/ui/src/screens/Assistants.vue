@@ -34,8 +34,6 @@ function decisionLine(name: string, closed: WaitingClosed) {
           return { lineClass, line: next.saves
             ? `Approved. Within five minutes Voice tests the change on all your answers, keeps it only if nothing gets worse, and saves ${name}.`
             : `Approved. Within five minutes Voice tests the change on all your answers and keeps it only if nothing gets worse. ${name} isn't saved anywhere yet, so a kept change stays in ${name}'s folder on this computer.` }
-        case 'testsOn':
-          return { lineClass, line: `Approved. Voice on ${next.computer} tests the change on all your answers and keeps it only if nothing gets worse.` }
         case 'testOnReview':
         case undefined:
           break

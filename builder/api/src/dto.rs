@@ -713,9 +713,7 @@ pub struct WaitingClosed {
 pub enum ApprovedNext {
     /// This computer learns for the assistant each week, so Voice tests the change here.
     TestsHere { saves: bool },
-    /// Another computer learns for the assistant each week.
-    TestsOn { computer: String },
-    /// No computer learns for it each week, so the person tests it on Review.
+    /// Voice cannot test it here automatically, so the person tests it on Review.
     TestOnReview,
 }
 
