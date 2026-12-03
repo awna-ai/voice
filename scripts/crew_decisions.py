@@ -192,6 +192,17 @@ def utf16_units(char):
     return 2 if ord(char) > 0xffff else 1
 
 
+# Claude Code cuts a folder name longer than this and adds -<base-36 hash> (2.1.331, t$).
+CLAUDE_CODE_NAME_LIMIT = 200
+CUT_FOLDER_NAME = re.compile(r"[a-z0-9-]{200}-[0-9a-z]+")
+
+
+def cut_head(folded):
+    if len(folded) > CLAUDE_CODE_NAME_LIMIT and CUT_FOLDER_NAME.fullmatch(folded):
+        return folded[:CLAUDE_CODE_NAME_LIMIT]
+    return None
+
+
 MAX_CLUSTER_MARKS = 12
 MAX_PRODUCER_SPAN = 3  # No producer's key spans more clusters.
 
@@ -408,6 +419,26 @@ def dashed_in(spelling, name, runs=FOLDS_TO_ASCII):
             return True
         positions = reached
     return pending
+
+
+def dashed_prefix(spelling, head, runs=FOLDS_TO_ASCII):
+    """Match a cut folder name's head from the start of a fence spelling, allowing dashed runs."""
+    if not spelling:
+        return True
+    positions = {0}
+    for char in head:
+        reached = set()
+        for i in positions:
+            if spelling[i] == char:
+                reached.add(i + 1)
+            if char == "-":
+                for t in runs:
+                    if spelling.startswith(t, i):
+                        reached.add(i + len(t))
+        if len(spelling) in reached:
+            return True
+        positions = reached
+    return bool(positions)
 
 
 class CompartmentMap(dict):
@@ -797,10 +828,14 @@ def fence_folder_runs(c):
 
 def folder_fenced(c, folded):
     """True when a folded folder spelling (fold(encode(path)), Claude Code's transcript folder name) holds a
-    fence's spelling. Reads no file or folder."""
+    fence's spelling. A cut name is fenced when its head starts a fence spelling. Reads no file or folder."""
     runs = fence_folder_runs(c)
-    return (any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c)) or
-            any(key_in(k, folded) for k in fence_folder_keys(c)))
+    if (any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c)) or
+            any(key_in(k, folded) for k in fence_folder_keys(c))):
+        return True
+    if (head := cut_head(folded)) is not None:
+        return any(dashed_prefix(s, head, runs) for s in fence_folder_spellings(c))
+    return False
 
 
 def stored_fence_spellings(c):
@@ -842,10 +877,15 @@ def stored_fence_runs(c):
 
 
 def stored_folder_fenced(c, folded):
-    """Check a stored spelling lexically, including fences under another home."""
+    """Check a stored spelling lexically, including fences under another home. A cut name is fenced when its
+    head starts a fence spelling."""
     runs = stored_fence_runs(c)
-    return (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
-            any(key_in(k, folded) for k in stored_fence_keys(c)))
+    if (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
+            any(key_in(k, folded) for k in stored_fence_keys(c))):
+        return True
+    if (head := cut_head(folded)) is not None:
+        return any(dashed_prefix(s, head, runs) for s in stored_fence_spellings(c))
+    return False
 
 
 def folder_compartment(c, folder_name):
