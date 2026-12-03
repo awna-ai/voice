@@ -1,5 +1,12 @@
 //! Private practice rounds and the tests kept from their answers.
-use crate::{keep, store::Store, text, waiting::Via};
+use crate::{
+    keep,
+    record::{Case, Signal},
+    schedule::parse_stamp,
+    store::Store,
+    text,
+    waiting::Via,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -407,6 +414,25 @@ pub fn keep_answers_locked(
 ) -> Result<Kept> {
     keep_answers_with(store, member, filters, now, &mut keep::keep_locked)
 }
+fn already_produced_case(
+    signals: &[Signal],
+    cases: &[Case],
+    q: &Question,
+    wanted: &str,
+    drafted: &str,
+) -> bool {
+    let Some(drafted) = parse_stamp(drafted) else {
+        return false;
+    };
+    signals.iter().any(|s| {
+        s.source.as_deref() == Some("practice-round")
+            && s.area == q.kind
+            && s.situation == q.question
+            && s.wanted == wanted
+            && parse_stamp(&s.at).is_some_and(|at| at >= drafted)
+            && cases.iter().any(|c| c.from_signals.contains(&s.id))
+    })
+}
 fn keep_answers_with(
     store: &Store,
     member: &Member,
@@ -432,6 +458,7 @@ fn keep_answers_with(
         return Err(invalid(text::PRACTICE_ANSWERS));
     }
     let a = r.answer.as_ref().expect("answered round");
+    let mut records = None;
     for q in &r.questions {
         if r.kept.contains(&q.n) || r.refused.contains(&q.n) {
             continue;
@@ -451,6 +478,16 @@ fn keep_answers_with(
         } else {
             continue;
         };
+        let (signals, cases) = records.get_or_insert_with(|| (store.signals(), store.case_lines()));
+        // Leave read failures to keep, which checks the answer before reading the store.
+        if let (Ok(signals), Ok(cases)) = (signals, cases)
+            && already_produced_case(signals, cases, q, &wanted, &r.drafted)
+        {
+            r.kept.push(q.n);
+            result.kept += 1;
+            write(store, &r)?;
+            continue;
+        }
         let signal = serde_json::to_vec(&json!({"kind":kind,"area":q.kind,"situation":q.question,"wanted":wanted,"source":"practice-round"})).expect("signal serializes");
         match keep(store, member, filters, &signal, now) {
             Ok(_) => {
@@ -478,6 +515,112 @@ mod fixture;
 mod tests {
     use super::*;
     use fixture::{Fixture, NOW};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn a_kept_answer_whose_progress_write_fails_is_not_kept_again() {
+        let f = Fixture::new();
+        let store = Store::open(&f.home, &f.member).unwrap();
+        let filters = Filters::compile(&f.member.filters).unwrap();
+        let drafted = json!({"questions": [
+            {"n": 1, "header": "scope", "question": "Choose a first step.",
+             "options": [{"label": "Small"}, {"label": "Large"}]},
+            {"n": 2, "header": "communication", "question": "How should the plan be shared?",
+             "options": [{"label": "Brief"}, {"label": "Detailed"}]}
+        ]});
+        let mut round = open(
+            &store,
+            drafted.as_object().unwrap(),
+            &["scope".into(), "communication".into()],
+            NOW,
+        )
+        .unwrap();
+        round.answer = Some(RoundAnswer {
+            via: Via::Command,
+            at: NOW.into(),
+            picks: BTreeMap::from([(1, 'a'), (2, 'a')]),
+            words: BTreeMap::new(),
+        });
+        write(&store, &round).unwrap();
+        let pending = read(&store).unwrap().unwrap();
+        assert_eq!(pending.answer, round.answer);
+        assert!(pending.kept.is_empty());
+
+        let mut calls = 0;
+        let outcome = keep_answers_with(
+            &store,
+            &f.member,
+            &filters,
+            NOW,
+            &mut |store, member, filters, signal, now| {
+                let kept = keep::keep_locked(store, member, filters, signal, now)?;
+                calls += 1;
+                if calls == 1 {
+                    fs::set_permissions(f.growth(), fs::Permissions::from_mode(0o500)).unwrap();
+                }
+                Ok(kept)
+            },
+        );
+        fs::set_permissions(f.growth(), fs::Permissions::from_mode(0o700)).unwrap();
+        let error = outcome.unwrap_err();
+        assert!(matches!(error, Error::Io { .. }), "{error}");
+        assert!(read(&store).unwrap().unwrap().kept.is_empty());
+        assert_eq!(store.cases().unwrap().iter().count(), 1);
+
+        let result = keep_answers_locked(&store, &f.member, &filters, NOW).unwrap();
+        let done = read(&store).unwrap().unwrap();
+        assert_eq!(done.kept, [1, 2]);
+        assert_eq!(done.closed.as_deref(), Some(NOW));
+        assert_eq!(result.kept, 2);
+        let cases = store.cases().unwrap();
+        assert_eq!(cases.iter().count(), 2);
+        for question in &round.questions {
+            assert_eq!(
+                cases
+                    .iter()
+                    .filter(|c| c.situation == question.question)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_round_with_the_same_question_and_answer_is_kept_again() {
+        let f = Fixture::new();
+        let store = Store::open(&f.home, &f.member).unwrap();
+        let drafted = json!({"questions": [
+            {"n": 1, "header": "scope", "question": "Choose a first step.",
+             "options": [{"label": "Small"}, {"label": "Large"}]},
+            {"n": 2, "header": "communication", "question": "How should the plan be shared?",
+             "options": [{"label": "Brief"}, {"label": "Detailed"}]}
+        ]});
+        for now in [NOW, "2026-03-11T15:20:00Z"] {
+            let round = open(
+                &store,
+                drafted.as_object().unwrap(),
+                &["scope".into(), "communication".into()],
+                now,
+            )
+            .unwrap();
+            let done = answer(
+                &store,
+                &round.round,
+                BTreeMap::from([(1, 'a'), (2, 'a')]),
+                BTreeMap::new(),
+                Via::Command,
+                now,
+            )
+            .unwrap();
+            assert_eq!(done.kept, [1, 2]);
+            assert_eq!(done.closed.as_deref(), Some(now));
+        }
+        let cases = store.cases().unwrap();
+        assert_eq!(cases.iter().count(), 4);
+        for situation in ["Choose a first step.", "How should the plan be shared?"] {
+            assert_eq!(cases.iter().filter(|c| c.situation == situation).count(), 2);
+        }
+    }
 
     #[test]
     fn first_answer_preserves_kept_progress_on_second_keep_io_failure() {
