@@ -203,6 +203,22 @@ def cut_head(folded):
     return None
 
 
+def unit_spelling(text):
+    """Spell text as Claude Code does: each UTF-16 unit that is not an ASCII letter or digit becomes "-"."""
+    return "".join(ch if ch.isascii() and ch.isalnum() else "-" * utf16_units(ch) for ch in text)
+
+
+def cut_spellings(path):
+    """Fence spellings only the cut rule needs: one dash per UTF-16 unit, from the texts fence_encodings spells,
+    and from the fence written NFD without the NFC step (a cwd stored decomposed spells each mark). An uncut name
+    gets these from the key matcher, which has no prefix form. Folded; reads no file or folder."""
+    expanded = str(Path(path).expanduser())
+    nfc = unicodedata.normalize("NFC", expanded)
+    folded = "".join(ch if ch.isascii() else ch.casefold() for ch in nfc)
+    texts = (nfc, folded, unicodedata.normalize("NFC", folded), unicodedata.normalize("NFD", expanded), _key(nfc))
+    return tuple(dict.fromkeys(fold(unit_spelling(text)) for text in texts))
+
+
 MAX_CLUSTER_MARKS = 12
 MAX_PRODUCER_SPAN = 3  # No producer's key spans more clusters.
 
@@ -447,6 +463,8 @@ class CompartmentMap(dict):
     _name_spellings = None
     _folder_spellings = None
     _stored_spellings = None
+    _cut_spellings = None
+    _stored_cut_spellings = None
     _folder_keys = None
     _stored_keys = None
     _name_keys = None
@@ -828,13 +846,14 @@ def fence_folder_runs(c):
 
 def folder_fenced(c, folded):
     """True when a folded folder spelling (fold(encode(path)), Claude Code's transcript folder name) holds a
-    fence's spelling. A cut name is fenced when its head starts a fence spelling. Reads no file or folder."""
+    fence's spelling. A cut name is fenced when its head starts a fence spelling with one dash per UTF-16 unit or
+    from the fence written decomposed. Reads no file or folder."""
     runs = fence_folder_runs(c)
     if (any(dashed_in(s, folded, runs) for s in fence_folder_spellings(c)) or
             any(key_in(k, folded) for k in fence_folder_keys(c))):
         return True
     if (head := cut_head(folded)) is not None:
-        return any(dashed_prefix(s, head, runs) for s in fence_folder_spellings(c))
+        return any(dashed_prefix(s, head, runs) for s in fence_cut_spellings(c))
     return False
 
 
@@ -876,15 +895,39 @@ def stored_fence_runs(c):
     return cached
 
 
+def fence_cut_spellings(c):
+    """The spellings folder_fenced's cut rule compares, computed once per validated map."""
+    cached = getattr(c, "_cut_spellings", None)
+    if cached is None:
+        cached = tuple(dict.fromkeys((*fence_folder_spellings(c),
+                                     *(s for f in c["fenced"]
+                                       for path in (f, os.path.abspath(Path(f).expanduser()))
+                                       for s in cut_spellings(path)))))
+        if isinstance(c, CompartmentMap):
+            c._cut_spellings = cached
+    return cached
+
+
+def stored_cut_spellings(c):
+    """The spellings stored_folder_fenced's cut rule compares, computed once per validated map."""
+    cached = getattr(c, "_stored_cut_spellings", None)
+    if cached is None:
+        cached = tuple(dict.fromkeys((*stored_fence_spellings(c), *fence_cut_spellings(c),
+                                     *(s for root in fenced_forms(c, "/") for s in cut_spellings(root)))))
+        if isinstance(c, CompartmentMap):
+            c._stored_cut_spellings = cached
+    return cached
+
+
 def stored_folder_fenced(c, folded):
     """Check a stored spelling lexically, including fences under another home. A cut name is fenced when its
-    head starts a fence spelling."""
+    head starts a fence spelling with one dash per UTF-16 unit or from the fence written decomposed."""
     runs = stored_fence_runs(c)
     if (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
             any(key_in(k, folded) for k in stored_fence_keys(c))):
         return True
     if (head := cut_head(folded)) is not None:
-        return any(dashed_prefix(s, head, runs) for s in stored_fence_spellings(c))
+        return any(dashed_prefix(s, head, runs) for s in stored_cut_spellings(c))
     return False
 
 
