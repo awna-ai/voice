@@ -413,7 +413,8 @@ still waits for answers, or `failed` when Voice couldn't read or draft a round.
 `practice_round` holds the round's id for `drafted` or `waiting`; `practice_detail`
 explains a practice failure. Voice drafts at most one round per weekly slot and never
 drafts another while one waits. An absent `practice` field means the assistant's weekly
-learning runs on another computer, or a round was already drafted this week.
+learning runs on another computer, the computer name is invalid, weekly learning
+paused before the practice step, or a round was already drafted this week.
 Answers given anywhere are kept as tests at the next check
 on the assigned computer, even when the week's learning is already done. Keeping
 answers writes no weekly log line. A practice failure doesn't make the week's

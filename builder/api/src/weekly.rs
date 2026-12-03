@@ -488,7 +488,11 @@ fn practise(
             return;
         }
         Ok(Some(round))
-            if schedule::parse_stamp(&round.drafted).is_some_and(|drafted| drafted >= slot) =>
+            if schedule::parse_stamp(&round.drafted).is_some_and(|drafted| {
+                drafted
+                    .duration_since(slot)
+                    .is_ok_and(|d| d < Duration::from_secs(336 * 3600))
+            }) =>
         {
             return;
         }

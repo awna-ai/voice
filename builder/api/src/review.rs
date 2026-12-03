@@ -431,8 +431,16 @@ pub fn practice_draft_in(
     let round =
         practice::open_locked(&store, &drafted, &order, &store::utc_now()).map_err(|e| {
             failure(match e {
-                Error::Invalid(message) if message == text::PRACTICE_OPEN => PRACTICE_OPEN,
-                Error::Invalid(_) => PRACTICE_FAILED,
+                Error::Invalid(message)
+                    if message == text::practice_refused(text::PRACTICE_OPEN) =>
+                {
+                    PRACTICE_OPEN
+                }
+                Error::Invalid(message)
+                    if message == text::practice_refused(text::PRACTICE_QUESTIONS) =>
+                {
+                    PRACTICE_FAILED
+                }
                 _ => PRACTICE_SAVE,
             })
         })?;
