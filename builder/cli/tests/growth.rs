@@ -228,7 +228,7 @@ fn practice_answers_from_private_file_and_reports_counts() {
         (
             "My password is secret.",
             1,
-            "1 answers became tests, Voice refused 1, and 0 questions had no answer.\n",
+            "1 answer became a test, Voice refused 1, and 0 questions had no answer.\n",
         ),
     ] {
         let f = Fixture::new();
@@ -327,6 +327,33 @@ fn practice_words_only_reports_unanswered_and_missing_maps_default() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "1 answers became tests, Voice refused 0, and 1 questions had no answer.\n"
+        "1 answer became a test, Voice refused 0, and 1 question had no answer.\n"
     );
+}
+
+#[test]
+fn show_does_not_print_a_closed_practice_round() {
+    let f = Fixture::new();
+    let r = practice_round(&f);
+    voice_grow::practice::answer(
+        &f.store(),
+        &r.round,
+        std::collections::BTreeMap::from([(1, 'a')]),
+        std::collections::BTreeMap::new(),
+        voice_grow::waiting::Via::Command,
+        NOW,
+    )
+    .unwrap();
+    let out = run(&f, &["growth", "show", f.dir.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let shown = text(&out.stdout);
+    for hidden in [
+        "Practice round",
+        "Q1",
+        "Choose a first step.",
+        "voice growth practice",
+        &r.round,
+    ] {
+        assert!(!shown.contains(hidden), "{shown}");
+    }
 }

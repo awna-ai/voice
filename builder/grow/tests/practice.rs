@@ -247,6 +247,7 @@ fn answer_refuses_bad_inputs_without_changing_file() {
                 v["closed"] = NOW.into();
             }
             "answered" => {
+                picks.insert(1, 'b');
                 v["answer"] = json!({"via":"command","at":NOW,"picks":{"1":"a"},"words":{}})
             }
             "letter" => {
@@ -388,6 +389,14 @@ fn keep_resumes_progress_and_io_failure_takes_answer_back() {
     let k = keep(&f);
     assert_eq!((k.kept, k.refused, k.unanswered), (1, 0, 0));
     assert_eq!(f.store().signals().unwrap().len(), 2);
+    assert_eq!(
+        practice::read(&f.store())
+            .unwrap()
+            .unwrap()
+            .closed
+            .as_deref(),
+        Some(NOW)
+    );
     let f = Fixture::new();
     let r = open(&f);
     let before = fs::read(path(&f)).unwrap();
@@ -472,4 +481,109 @@ fn answer_uses_the_stores_member_filters() {
     assert_eq!(r.refused, [1]);
     assert!(r.kept.is_empty());
     assert_eq!(f.store().signals().unwrap().len(), 1);
+}
+
+#[test]
+fn kinds_counts_a_near_miss_with_exactly_five_questions() {
+    assert_eq!(
+        practice::kinds("| Category | High | Medium | Low | Live |\n| edge | 4/5 | — | — | no |\n"),
+        ["edge"]
+    );
+}
+
+#[test]
+fn answer_preserves_partial_refusals_on_io_failure() {
+    let f = Fixture::new();
+    let r = open(&f);
+    let signals = f.path().with_file_name("signals.jsonl");
+    fs::set_permissions(&signals, fs::Permissions::from_mode(0o000)).unwrap();
+    let error = practice::answer(
+        &f.store(),
+        &r.round,
+        BTreeMap::from([(2, 'a')]),
+        BTreeMap::from([(1, "My password is secret.".into())]),
+        Via::Command,
+        NOW,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, voice_core::error::Error::Io { .. }),
+        "{error}"
+    );
+    let r = practice::read(&f.store()).unwrap().unwrap();
+    assert!(r.answer.is_some());
+    assert_eq!(r.refused, [1]);
+    assert!(r.closed.is_none());
+}
+
+#[test]
+fn same_answer_resumes_partial_keep_after_io_failure_without_duplicates() {
+    let f = Fixture::new();
+    let r = open(&f);
+    let r = practice::answer(
+        &f.store(),
+        &r.round,
+        BTreeMap::from([(1, 'a')]),
+        BTreeMap::new(),
+        Via::Command,
+        NOW,
+    )
+    .unwrap();
+    // The first case is already kept. Resume an answered round with a second answer pending.
+    let mut v = serde_json::to_value(&r).unwrap();
+    v["closed"] = Value::Null;
+    v["answer"]["words"] = json!({"2":"Share a short note."});
+    write(&f, &v);
+    let signals = f.path().with_file_name("signals.jsonl");
+    fs::set_permissions(&signals, fs::Permissions::from_mode(0o000)).unwrap();
+    let picks = BTreeMap::from([(1, 'a')]);
+    let words = BTreeMap::from([(2, "  Share a short note.  ".into())]);
+    let error = practice::answer(
+        &f.store(),
+        &r.round,
+        picks.clone(),
+        words.clone(),
+        Via::Voice,
+        "2026-03-04T15:21:00Z",
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, voice_core::error::Error::Io { .. }),
+        "{error}"
+    );
+    let pending = practice::read(&f.store()).unwrap().unwrap();
+    assert_eq!(pending.kept, [1]);
+    assert!(pending.answer.is_some());
+    assert!(pending.closed.is_none());
+    fs::set_permissions(&signals, fs::Permissions::from_mode(0o600)).unwrap();
+    let done = practice::answer(
+        &f.store(),
+        &r.round,
+        picks,
+        words,
+        Via::Voice,
+        "2026-03-04T15:21:00Z",
+    )
+    .unwrap();
+    assert_eq!(done.kept, [1, 2]);
+    assert_eq!(done.closed.as_deref(), Some("2026-03-04T15:21:00Z"));
+    assert_eq!(done.answer, pending.answer);
+    let signals = f.store().signals().unwrap();
+    assert_eq!(signals.len(), 3);
+    assert_eq!(
+        signals
+            .iter()
+            .filter(|s| s.situation == "Choose a first step.")
+            .count(),
+        1
+    );
+    let cases = f.store().cases().unwrap();
+    assert_eq!(cases.iter().count(), 3);
+    assert_eq!(
+        cases
+            .iter()
+            .filter(|c| c.situation == "Choose a first step.")
+            .count(),
+        1
+    );
 }
