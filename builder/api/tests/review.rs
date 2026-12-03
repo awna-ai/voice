@@ -878,8 +878,80 @@ fn practice_rejects_two_bad_drafts_without_saving_a_round() {
     safe(
         &h,
         h.practice(),
-        "Claude's practice questions didn't fit, twice, so no round was saved. Voice tries again next week.",
+        "Claude's practice questions didn't fit, twice, so no round was saved.",
     );
     assert_eq!(h.calls(), 2);
     assert!(!h.state("growth/practice-round.json").exists());
+}
+#[test]
+fn practice_missing_decisions_asks_to_build_without_a_model_call() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.practice_stub();
+    safe(
+        &h,
+        h.practice(),
+        "Build the assistant first: there's nothing to practise yet.",
+    );
+    assert_eq!(h.calls(), 0);
+    assert!(!h.state("growth/practice-round.json").exists());
+}
+#[test]
+fn practice_maps_round_errors_after_the_model_call() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    for (mode, expected) in [
+        (
+            "waiting",
+            "A practice round is already waiting for answers, so Voice didn't draft another.",
+        ),
+        (
+            "invalid",
+            "Claude's practice questions didn't fit, twice, so no round was saved.",
+        ),
+        (
+            "save",
+            "Voice couldn't save the new practice round, so none is waiting.",
+        ),
+    ] {
+        let h = Home::new(true);
+        h.practice_tables();
+        let round_path = h.state("growth/practice-round.json");
+        let after = if mode == "waiting" {
+            let drafted = json!({"questions":[{"n":1,"header":"scope","question":"Which task comes first?","options":[{"label":"Read"},{"label":"Discuss"}]}]});
+            voice_grow::practice::open(
+                &h.store(),
+                drafted.as_object().unwrap(),
+                &["scope".into()],
+                "2026-03-02T09:30:00Z",
+            )
+            .unwrap();
+            let bytes = fs::read(&round_path).unwrap();
+            fs::remove_file(&round_path).unwrap();
+            Some(bytes)
+        } else if mode == "invalid" {
+            Some(b"damaged".to_vec())
+        } else {
+            None
+        };
+        if let Some(bytes) = &after {
+            fs::write(h.bin.join("after-round"), bytes).unwrap();
+        }
+        h.stub(false, |_| {
+            let action = if mode == "save" {
+                "    os.chmod(os.path.join(HERE, '../.claude/state/wren/growth'), 0o500)\n"
+            } else {
+                "    with open(os.path.join(HERE, 'after-round'), 'rb') as source:\n        data = source.read()\n    target = os.path.join(HERE, '../.claude/state/wren/growth/practice-round.json')\n    with open(target, 'wb') as dest:\n        dest.write(data)\n    os.chmod(target, 0o600)\n"
+            };
+            include_str!("../../grow/tests/fixtures/practice_stub.py").replace("    questions =", &format!("{action}    questions ="))
+        });
+        let result = h.practice();
+        fs::set_permissions(h.state("growth"), fs::Permissions::from_mode(0o700)).unwrap();
+        safe(&h, result, expected);
+        assert_eq!(h.calls(), 1);
+        if let Some(bytes) = after {
+            assert_eq!(fs::read(round_path).unwrap(), bytes);
+        } else {
+            assert!(!round_path.exists());
+        }
+    }
 }

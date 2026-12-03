@@ -1513,7 +1513,8 @@ impl Home {
 }
 const PRACTICE_READ: &str =
     "Voice couldn't read the assistant's practice round, so it didn't draft a new one.";
-const PRACTICE_KEEP: &str = "Voice couldn't keep the answers to an assistant's practice round. It tries again at the next check.";
+const PRACTICE_KEEP: &str =
+    "Voice couldn't read or keep an assistant's practice round. It tries again at the next check.";
 #[test]
 fn practice_drafts_once_without_changing_the_change_outcome() {
     use voice_grow::schedule::Practice;
@@ -1581,12 +1582,17 @@ fn practice_closed_this_week_is_not_redrafted_on_a_change_retry() {
     let h = Home::new(20);
     h.round(slot(), true, true);
     for hours in [0, 1] {
-        h.practice_tick(
+        run_due_in(
+            &h.path,
             slot() + Duration::from_secs(hours * 3600),
+            wall(1, 9 + hours as u8, 30),
             Some("Studio"),
-            Err(Failure {
-                message: "The change draft stopped.".into(),
-            }),
+            &mut |_| {
+                Err(Failure {
+                    message: "The change draft stopped.".into(),
+                })
+            },
+            &mut |_| panic!("unexpected backtest"),
             &mut |_| panic!("already drafted this week"),
         );
     }
@@ -1606,6 +1612,108 @@ fn practice_closed_this_week_is_not_redrafted_on_a_change_retry() {
         Ok(None)
     });
     assert_eq!(calls, 1);
+}
+#[test]
+fn practice_drafted_three_days_before_the_slot_does_not_block_a_new_round() {
+    let h = Home::new(0);
+    h.round(slot() - Duration::from_secs(3 * 86400), true, true);
+    let mut calls = 0;
+    h.practice_tick(slot(), Some("Studio"), Ok(None), &mut |_| {
+        calls += 1;
+        Ok(Some("new-round".into()))
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(
+        h.lines()[0].practice,
+        Some(voice_grow::schedule::Practice::Drafted)
+    );
+}
+#[test]
+fn practice_drafted_five_days_after_the_slot_blocks_a_change_retry() {
+    let h = Home::new(20);
+    let drafted = slot() + Duration::from_secs(5 * 86400);
+    h.round(drafted, true, true);
+    h.seed(drafted, Outcome::Failed);
+    // The failed line records Monday's slot, rather than Saturday's check time.
+    let mut line = h.lines().remove(0);
+    line.week = utc_stamp(slot());
+    fs::remove_file(h.log()).unwrap();
+    h.store().append_schedule_line(&line).unwrap();
+    run_due_in(
+        &h.path,
+        drafted + Duration::from_secs(3600),
+        wall(6, 10, 30),
+        Some("Studio"),
+        &mut |_| {
+            Err(Failure {
+                message: "The change draft stopped.".into(),
+            })
+        },
+        &mut |_| panic!("unexpected backtest"),
+        &mut |_| panic!("already drafted after this slot"),
+    );
+    let lines = h.lines();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        (
+            lines[1].practice,
+            &lines[1].practice_round,
+            &lines[1].practice_detail
+        ),
+        (None, &None, &None)
+    );
+}
+#[test]
+fn practice_log_drafted_this_week_blocks_a_round_stamped_before_the_slot() {
+    let h = Home::new(20);
+    h.round(slot() - Duration::from_secs(4 * 86400), true, true);
+    h.seed(slot(), Outcome::Failed);
+    let mut line = h.lines().remove(0);
+    line.practice = Some(voice_grow::schedule::Practice::Drafted);
+    line.practice_round = Some("earlier-round".into());
+    fs::remove_file(h.log()).unwrap();
+    h.store().append_schedule_line(&line).unwrap();
+    run_due_in(
+        &h.path,
+        slot() + Duration::from_secs(3600),
+        wall(1, 10, 30),
+        Some("Studio"),
+        &mut |_| Ok(None),
+        &mut |_| panic!("unexpected backtest"),
+        &mut |_| panic!("the log already records a draft this week"),
+    );
+    let lines = h.lines();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        (
+            lines[1].practice,
+            &lines[1].practice_round,
+            &lines[1].practice_detail
+        ),
+        (None, &None, &None)
+    );
+}
+#[test]
+fn practice_does_not_run_if_the_change_draft_pauses_the_folder() {
+    let h = Home::new(20);
+    run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |_| {
+            pause_in(&h.path).unwrap();
+            Ok(Some("change-1".into()))
+        },
+        &mut |_| panic!("unexpected backtest"),
+        &mut |_| panic!("paused between change and practice"),
+    );
+    let line = h.lines().remove(0);
+    assert_eq!(line.outcome, Outcome::Drafted);
+    assert_eq!(
+        (line.practice, line.practice_round, line.practice_detail),
+        (None, None, None)
+    );
 }
 #[test]
 fn practice_refused_files_are_unchanged_and_never_drafted_over() {
@@ -1765,4 +1873,44 @@ fn practice_closed_answers_do_not_attempt_keeping_again() {
             .is_empty()
     );
     assert!(h.store().cases().unwrap().iter().next().is_none());
+}
+#[test]
+fn practice_read_and_keep_errors_print_the_keep_sentence() {
+    if std::env::var_os("VOICE_TEST_PRACTICE_ERRORS_CHILD").is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "practice_read_and_keep_errors_print_the_keep_sentence",
+                "--nocapture",
+            ])
+            .env("VOICE_TEST_PRACTICE_ERRORS_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .filter(|line| line.contains("practice round"))
+                .collect::<Vec<_>>(),
+            vec![PRACTICE_KEEP; 2]
+        );
+        return;
+    }
+    for damaged in [true, false] {
+        let h = Home::new(0);
+        h.round(slot(), true, false);
+        h.seed(slot(), Outcome::TooFew);
+        if damaged {
+            fs::write(h.practice_path(), b"broken").unwrap();
+        }
+        let _lock = voice_ingest::private::lock_state(&h.path, "wren").unwrap();
+        assert!(
+            h.practice_tick(slot(), Some("Studio"), Ok(None), &mut |_| panic!("not due"))
+                .is_empty()
+        );
+    }
 }
