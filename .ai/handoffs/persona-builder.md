@@ -2,6 +2,32 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF59: the Radio CLI test's stand-in reads in blocking mode (2026-12-02, lane: V1)
+
+- **Status: built and verified.** Card `1sO4klEf`. Test-only slice, gated as V-Q19 says. Gate: the security review
+  sub-task (no high or medium; three lows: a machine name in the brief, fixed before push; a panicking test leaves
+  the stand-in thread polling until its 30 s deadline; `stop()` can wait up to the 10 s read timeout, bounded).
+  Verifier not required (no trigger path, under 400 lines).
+- **The cause wasn't the 2-second timeout.** On macOS a socket returned by `accept()` inherits the listener's
+  non-blocking mode. The stand-in in `builder/cli/tests/radio.rs` set its listener non-blocking and never reset the
+  accepted stream, so its read returned `WouldBlock` (os error 35) at once whenever `voice` had connected but not yet
+  written, and the read timeout never applied. A standalone probe showed it: the read failed after 17 µs with a
+  2-second timeout set. Every other stand-in in the repo (`cli/tests/self_hosted.rs`, `api/tests/ask.rs`,
+  `agent/tests/self_hosted.rs`, `agent/tests/sandbox_profile.rs`, `save/tests/ureq_wire.rs`) and the production
+  listener in `agent/src/egress.rs` already reset the accepted stream to blocking.
+- **The change:** the stand-in is a `HistoryRadio` type with `start` and `stop`. It resets the accepted stream to
+  blocking, reads with a 10 s timeout and serves for up to 30 s. `with_history_radio` keeps its signature. A new test,
+  `history_radio_stand_in_waits_for_a_client_that_writes_late`, connects a client that writes 300 ms late.
+- **Commits:** brief `59019d3`; test `e243c61` (Codex; her sandbox denied socket binds and git, so Claude ran red,
+  green and the commit).
+- **Verified (measured):** red: with the reset line removed, the new test fails with the stand-in panicking on
+  `Os { code: 35, kind: WouldBlock }`, the same error as RU2.5's red land; restored with `cp` and `cmp`. Green, with
+  `VOICE_REQUIRE_PARITY=1` and 2 threads: `cargo test --locked -p voice-cli --test radio`, 14 passed, with and without
+  `--features claude-subscription`, then 3 more runs at load averages near 31 (about three times the cores), 14
+  passed each time; `cargo fmt --check`; `cargo clippy --all-targets --locked -- -D warnings` (whole workspace) and
+  `voice-cli`'s clippy with `claude-subscription`, all clean.
+- **Not verified:** the other voice-cli test files (untouched).
+
 ## RU2.5: Voice lists its background services for other apps (2026-12-02, lane: V1)
 
 - **Status: built and verified.** Card `Oraura9f`. Gate: the security review sub-task (no high or medium; seven
