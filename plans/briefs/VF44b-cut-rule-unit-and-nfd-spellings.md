@@ -127,3 +127,26 @@ If the resource gate is throttled, nothing changes: these suites are single-proc
   4. `stored_folder_fenced` compares against `stored_fence_spellings(c)` again: a `stored` subtest goes red.
 - Report the red and green output (last lines only), the mutation results, and the files you changed. Do not commit;
   Claude commits.
+
+## Fix-up 1 (the Verifier's should-fixes)
+
+Same two files. Tests first, as above.
+
+1. Tests, in `tests/crew_decisions_test.py`:
+   - `claude_code_spelling(path, *, form="NFC")`: `form=None` spells the path exactly as given, with no normalization
+     (`text = str(Path(path).expanduser())`, normalized only when `form` is not None). Docstring: one short added
+     clause.
+   - In `test_cut_folder_name_outside_the_bmp_is_fenced`, add a third pair: fence and cwd both
+     `"~/projects/\U0002F800" + "a" * 230 + "/secret"` (a CJK compatibility ideograph outside the BMP that NFC and NFD
+     both turn into a BMP character), folder spelled with `form=None` (the cwd as stored). The loop currently spells
+     every pair with the default form, so give each pair its own form (a third tuple item) rather than special-casing.
+     Red before the code change.
+   - In the same test, add a fourth pair that pins the `folded` texts: fence `"~/projects/ßé\U0001F4C1" + "a" * 230 +
+     "/secret"`, cwd `"~/projects/ssé\U0001F4C1" + "a" * 230 + "/secret"`, default form. It should be green before the
+     code change; confirm it goes red when both `folded` and `unicodedata.normalize("NFC", folded)` are removed from
+     `texts` (mutation, restore with `cp` and `cmp`).
+2. Code, in `scripts/crew_decisions.py` `cut_spellings`: put `expanded` first in `texts` (the fence exactly as
+   written, so a character whose NFC form has a different UTF-16 length is spelled as a cwd that stores it raw), and
+   add "the fence as written" to the docstring's list.
+3. Run `python3 tests/crew_decisions_test.py` (whole file) and `python3 tests/crew_extra_sources_test.py`. Report red,
+   green, the mutation, and the files changed. Do not commit.
