@@ -4,7 +4,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## RU2.6f2a: a practice round lives in a private file, and the voice command line shows, answers and keeps it (2026-12-03, lane: V1)
 
-- **Status: built; fix-up 2 owed, then the land** (brief `plans/briefs/RU2.6f2a-fixup-2.md`, one test; the run ended before it fit). Card `ZeB3ONCl`, In Review on branch `lane-v1/RU2.6f2a`; parent
+- **Status: built and verified, landing** (fix-up 2 `26516ef6`, brief `plans/briefs/RU2.6f2a-fixup-2.md`). Card `ZeB3ONCl`, In Progress on branch `lane-v1/RU2.6f2a`; parent
   RU2.6f2 `RxgAKuiR` split into this and RU2.6f2b `pvkXZwQS` (the weekly tick drafts a round and keeps answers).
   Brief `plans/briefs/RU2.6f2a-practice-round-file.md`, fix-up `plans/briefs/RU2.6f2a-fixup-1.md`.
 - **The change:** `voice_grow::practice` picks up to five kinds to practise from `decisions.md`'s two calibration
@@ -24,6 +24,13 @@ One record per slice, newest first. Paraphrase only; no real person.
   a partial keep, lets the same answer finish the round, makes the sentences plainer and pins the progress write. A
   repeat Verifier (Opus) passed it with one test should-fix (fix-up 2: the rollback guard's kept half on a first
   answer); a delta Verifier on Opus is owed after fix-up 2 if it changes production code or adds over 60 lines.
+- **Fix-up 2 (run `2026-12-03T094354-0500-r1`):** Codex added one unit test in `practice.rs`: a first answer whose
+  second keep fails with an I/O error leaves question 1 kept and the answer saved, and answering again keeps only
+  question 2 (each case once). A private seam (`answer_with`, `keep_answers_with`, taking the keep step) makes the
+  failure reachable; the public API and behaviour are unchanged. Measured by the runner at 2 threads: the guard reduced
+  to `progress.refused.is_empty()` failed the test (25 passed, 1 failed), restored with `cmp`; then `voice-grow` lib 26
+  and practice 15 passed. Security review on the delta: no findings. Delta Verifier (Opus): PASS, one nit (the brief's
+  no-production-change route wasn't recorded as tried first).
 - **Left for RU2.6f2b:** a damaged store makes `keep` refuse every answer as `Invalid`, which marks them refused and
   closes the round; the tick's slice decides whether to tell such a failure apart. A second round opened the same day
   reuses the day's round id.
