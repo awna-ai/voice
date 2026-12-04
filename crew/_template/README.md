@@ -39,12 +39,15 @@ principal's taste for that role.
 
 Every codebook category must belong to exactly one facet. Every skill folder in `skills_dir`
 must belong to exactly one facet or the exempt list. Hidden folders and plain files are ignored.
+`skills_dir` expands `~`, while a relative path is read from the folder the command runs in, so
+use an absolute or `~` path.
 
 Shared taste lives in `facets/<id>.md`. Project-specific taste lives in
 `compartments/<c>/facets/<id>.md`. The compartment wall applies: a load includes shared taste
 and only the selected compartment's taste, never another compartment's taste. A facet without
 a taste file still loads its `decisions.md` sections. Project compartments such as `p:example`
 use `compartments/p-example/`; `all` and `unsorted` load no compartment taste.
+`core-check` scans taste files only when `compartments.json`'s `core.files` lists them.
 
 Run these commands from the kit root:
 

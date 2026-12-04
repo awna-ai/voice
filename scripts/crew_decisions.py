@@ -2335,6 +2335,17 @@ def cmd_where(m, args):
 # Facets
 
 
+def facet_fences(m, cwd=None, paths=()):
+    """Run for every member whose fences apply before load_facets or any other
+    facet read when calling the function API.
+    """
+    if cwd_compartment(m, cwd) == "fenced":
+        raise Fenced("refusing: this folder is fenced")
+    for path in paths:
+        if path is not None:
+            refuse_fenced_path(m, Path(path).expanduser())
+
+
 class FacetError(Failed):
     """A facet failure with the CLI exit status required by its caller."""
 
@@ -2378,10 +2389,16 @@ def load_facets(member_dir):
             values = facet.get(field)
             if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
                 raise FacetError(f"facets.json: facet {name} {field} must be a list of strings", 2)
+        for field in ("label", "categories", "skills"):
+            values = [facet[field]] if field == "label" else facet[field]
+            if any(ord(char) < 0x20 or ord(char) == 0x7f for value in values for char in value):
+                raise FacetError(f"facets.json: facet {name} {field} must not contain control characters", 2)
     exempt = config.get("exempt_skills")
     if not isinstance(exempt, dict) or any(not isinstance(reason, str) or not reason.strip()
                                            for reason in exempt.values()):
         raise FacetError("facets.json: exempt_skills must map strings to non-empty strings", 2)
+    if any(ord(char) < 0x20 or ord(char) == 0x7f for name in exempt for char in name):
+        raise FacetError("facets.json: exempt_skills names must not contain control characters", 2)
     if "skills_dir" in config and (not isinstance(config["skills_dir"], str) or not config["skills_dir"]):
         raise FacetError("facets.json: skills_dir must be a non-empty string", 2)
     return config
@@ -2538,13 +2555,11 @@ def facet_core_files(member_dir):
 
 def cmd_facet(m, args):
     """Fence facet inputs before loading the map and dispatching its step."""
-    if cwd_compartment(m, getattr(args, "cwd", None)) == "fenced":
-        raise Fenced("refusing: this folder is fenced")
     member_file = args.member or os.environ.get("CREW_MEMBER")
+    member_dir = Path(member_file).expanduser().parent if member_file else None
+    facet_fences(m, getattr(args, "cwd", None), (member_dir,))
     if not member_file:
         raise FacetError("facet: no member folder (--member or CREW_MEMBER)", 2)
-    member_dir = Path(member_file).expanduser().parent
-    refuse_fenced_path(m, member_dir)
     config = load_facets(member_dir)
     code = 0
     if args.step == "load":

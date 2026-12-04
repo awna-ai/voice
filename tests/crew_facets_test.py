@@ -144,6 +144,16 @@ class Facets(unittest.TestCase):
             result = self.refused(4, "facet", "load", "planner", "--cwd", "~/fenced-folder", *extra)
             self.assertEqual(result.stderr, "crew_decisions: refusing: this folder is fenced\n")
 
+    def test_function_api_facet_fences(self):
+        with patch.dict(os.environ, self.env):
+            member = crew.load_member(crew.read_member(self.member / "member.json"))
+            with self.assertRaisesRegex(crew.Fenced, "^refusing: this folder is fenced$"):
+                crew.facet_fences(member, "~/fenced-folder", ("~/fenced-folder",))
+            with self.assertRaisesRegex(crew.Fenced, "^refusing: fenced$"):
+                crew.facet_fences(member, str(self.home), (None, "~/fenced-folder"))
+            self.assertIsNone(crew.facet_fences(member, str(self.home), (None,)))
+            self.assertIsNone(crew.facet_fences(member, str(self.home), (self.member,)))
+
     def test_fence_precedes_all_facet_reads_and_validation(self):
         fence = self.home / "fenced-folder"
         for value in (None, "{broken"):
@@ -345,6 +355,39 @@ class Facets(unittest.TestCase):
                 self.assertEqual(len(result.stderr.splitlines()), 1)
         self.text("facets.json", "{broken\njson")
         self.assertEqual(len(self.refused(2, "facet", "list").stderr.splitlines()), 1)
+
+    def test_control_characters_in_contract_are_refused(self):
+        original = json.loads(json.dumps(self.config))
+        for field in ("label", "categories", "skills", "exempt_skills"):
+            for codepoint in (*range(0x20), 0x7f):
+                with self.subTest(field=field, codepoint=codepoint):
+                    self.config = json.loads(json.dumps(original))
+                    value = "name" + chr(codepoint) + "suffix"
+                    if field == "exempt_skills":
+                        self.config[field] = {value: "shared"}
+                        message = "exempt_skills names"
+                    else:
+                        self.config["facets"]["planner"][field] = value if field == "label" else [value]
+                        message = f"facet planner {field}"
+                    self.save()
+                    result = self.refused(2, "facet", "list")
+                    self.assertEqual(result.stderr, "crew_decisions: facets.json: " + message
+                                     + " must not contain control characters\n")
+
+    def test_contract_allows_spaces_and_non_ascii_letters(self):
+        self.config["facets"]["planner"].update({
+            "label": "Plan café", "categories": ["portée du projet"], "skills": ["réviser travail"]})
+        self.config["exempt_skills"] = {"travail partagé": "shared"}
+        self.save()
+        self.assertEqual(crew.load_facets(self.member), self.config)
+
+    def test_facet_type_checks_precede_control_character_checks(self):
+        self.config["facets"]["planner"]["label"] = "Plan\n"
+        self.config["facets"]["planner"]["skills"] = [1]
+        self.save()
+        result = self.refused(2, "facet", "list")
+        self.assertEqual(result.stderr,
+                         "crew_decisions: facets.json: facet planner skills must be a list of strings\n")
 
     def test_appended_files_keep_line_endings_verbatim(self):
         (self.member / "facets/planner.md").write_bytes(b"CORE-FIRST\r\nCORE-SECOND\r\n")
