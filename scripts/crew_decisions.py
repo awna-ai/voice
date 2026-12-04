@@ -71,7 +71,7 @@ adds one open item, with the text as one argv element.
       Past answers closest to a new question (shared rare words), training split only, so
       a backtest never sees the answers it is scored on.
   record [--log live.jsonl] (--work PATH --kind decided|escalated --category C --tier high|medium|low
-         --question Q --<member>-pick P [--rule R] [--<principal>-answer A] | --stdin) [--cwd DIR]
+         --question Q --<member>-pick P [--rule R] [--<principal>-answer A] [--mode tactical|linear] | --stdin) [--cwd DIR]
       --stdin reads the texts as one JSON object, so the shell never reads them.
       Appends one live decision: what the member decided alone, or escalated with their lean.
   pending [--projects DIR] [--queues DIR] [--seen FILE] [--since-hours 24] [--exclude ID]
@@ -2287,7 +2287,7 @@ def precedent(m, r):
             "notes": r["notes"][:400], "outcome": r["outcome"]}
 
 
-def stdin_object(usage_error, required, optional=()):
+def stdin_object(usage_error, required, optional=(), choices=None):
     """Read bounded UTF-8 JSON, refusing ambiguous keys and non-text values before use."""
     raw = sys.stdin.buffer.read(65537)
     if len(raw) > 65536:
@@ -2315,6 +2315,8 @@ def stdin_object(usage_error, required, optional=()):
                 raise ValueError(f"unknown key {key!r}")
             if value is None and key in optional:
                 continue
+            if choices and key in choices and value not in choices[key]:
+                raise ValueError(f"{key} must be " + " or ".join(choices[key]))
             if not isinstance(value, str):
                 raise ValueError(f"{key} must be a string" + (" or null" if key in optional else ""))
             value.encode("utf-8")
@@ -2782,11 +2784,11 @@ def cmd_record(m, args):
     if cwd_compartment(m, getattr(args, "cwd", None)) == "fenced":
         raise Fenced("refusing: fenced")
     if args.stdin:
-        text_dests = [dest for dest, _ in args.record_required] + ["rule", "principal_answer"]
+        text_dests = [dest for dest, _ in args.record_required] + ["rule", "principal_answer", "mode"]
         if any(getattr(args, dest) is not None for dest in text_dests):
             args.usage_error("give the texts either on stdin (--stdin) or as flags, not both")
         values = stdin_object(args.usage_error, ("work", "kind", "category", "tier", "question", "pick"),
-                              ("rule", "answer"))
+                              ("rule", "answer", "mode"), choices={"mode": ("tactical", "linear")})
         if values["kind"] not in ("decided", "escalated"):
             args.usage_error("kind must be decided or escalated")
         if values["tier"] not in TIERS:
@@ -2797,7 +2799,7 @@ def cmd_record(m, args):
             args.usage_error("the following arguments are required: " + ", ".join(missing))
         values = {"work": args.work, "kind": args.kind, "category": args.category, "tier": args.tier,
                   "question": args.question, "pick": args.member_pick, "rule": args.rule,
-                  "answer": args.principal_answer}
+                  "answer": args.principal_answer, "mode": args.mode}
     compartment = None
     spelling_path = lexical_path(values["work"], cwd_of(args))
     if m.compartments is not None:
@@ -2815,6 +2817,8 @@ def cmd_record(m, args):
         if resolved_spelling != line["fence_folder"]:
             line["fence_folder_resolved"] = resolved_spelling
         line["compartment"] = compartment
+    if values.get("mode") is not None:
+        line["mode"] = values["mode"]
     log = Path(args.log or m.state("live.jsonl")).expanduser()
     previous = log.read_text() if log.exists() else ""
     private_write(log, previous + json.dumps(line, ensure_ascii=False) + "\n")
@@ -4419,6 +4423,7 @@ def parser_for(m, description):
     p.add_argument("--question", required=False)
     p.add_argument(required[-1][1], dest="member_pick", required=False)
     p.add_argument("--rule")
+    p.add_argument("--mode", choices=("tactical", "linear"))
     p.add_argument(f"--{m.principal_slug}-answer" if m else "--principal-answer", dest="principal_answer")
     p.add_argument("--stdin", action="store_true", help="read the texts as one JSON object from stdin")
     p.set_defaults(usage_error=p.error, record_required=required)

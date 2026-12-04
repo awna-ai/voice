@@ -17,6 +17,15 @@ struct RecordInput {
     pick: String,
     rule: Option<String>,
     answer: Option<String>,
+    #[serde(default, deserialize_with = "mode_text")]
+    mode: Option<String>,
+}
+
+fn mode_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer)
+        .map_err(|_| serde::de::Error::custom("mode must be tactical or linear"))
 }
 
 pub fn run(member_dir: PathBuf, args: Vec<String>) -> Result<()> {
@@ -91,6 +100,13 @@ pub fn run(member_dir: PathBuf, args: Vec<String>) -> Result<()> {
                 ["high", "medium", "low"].contains(&input.tier.as_str()),
                 "tier must be high, medium or low",
             ),
+            (
+                input
+                    .mode
+                    .as_deref()
+                    .is_none_or(|mode| ["tactical", "linear"].contains(&mode)),
+                "mode must be tactical or linear",
+            ),
         ] {
             if !valid {
                 command
@@ -116,6 +132,7 @@ pub fn run(member_dir: PathBuf, args: Vec<String>) -> Result<()> {
             pick: required("pick"),
             rule: matches.get_one::<String>("rule").cloned(),
             answer: matches.get_one::<String>("answer").cloned(),
+            mode: matches.get_one::<String>("mode").cloned(),
         }
     };
     let mut row = Map::new();
@@ -166,6 +183,9 @@ pub fn run(member_dir: PathBuf, args: Vec<String>) -> Result<()> {
                 .expect("record has an absolute base"),
         ),
     );
+    if let Some(mode) = input.mode {
+        row.insert("mode".into(), Value::String(mode));
+    }
     let line = to_jsonl(&[row]);
     if line.len() > 64 * 1024 {
         return Err(Error::Invalid(
@@ -216,7 +236,7 @@ fn record_command(pick_flag: &str, answer_flag: &str) -> Command {
                 .help("Read the texts as one JSON object from stdin"),
         );
     for name in [
-        "work", "kind", "category", "tier", "question", "pick", "rule", "answer",
+        "work", "kind", "category", "tier", "question", "pick", "rule", "answer", "mode",
     ] {
         let flag = match name {
             "pick" => pick_flag,
@@ -227,7 +247,7 @@ fn record_command(pick_flag: &str, answer_flag: &str) -> Command {
             .long(flag.to_owned())
             .allow_hyphen_values(true)
             .conflicts_with("stdin");
-        if !matches!(name, "rule" | "answer") {
+        if !matches!(name, "rule" | "answer" | "mode") {
             arg = arg.required_unless_present("stdin");
         }
         if name == "kind" {
@@ -235,6 +255,9 @@ fn record_command(pick_flag: &str, answer_flag: &str) -> Command {
         }
         if name == "tier" {
             arg = arg.value_parser(["high", "medium", "low"]);
+        }
+        if name == "mode" {
+            arg = arg.value_parser(["tactical", "linear"]);
         }
         command = command.arg(arg);
     }

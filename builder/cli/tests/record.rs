@@ -127,7 +127,12 @@ fn stdin_records_match_flags_and_python_bytes() {
         eprintln!("skipped: python3 not found");
         return;
     }
-    for optional in [false, true] {
+    for (optional, mode) in [
+        (false, None),
+        (true, None),
+        (false, Some("tactical")),
+        (true, Some("tactical")),
+    ] {
         let f = Fixture::new();
         f.seed();
         let mut input = stdin_row();
@@ -149,6 +154,10 @@ fn stdin_records_match_flags_and_python_bytes() {
             input["rule"] = json!(HOSTILE);
             input["answer"] = json!(HOSTILE);
             flags.extend(["--rule", HOSTILE, "--robin-answer", HOSTILE]);
+        }
+        if let Some(mode) = mode {
+            input["mode"] = json!(mode);
+            flags.extend(["--mode", mode]);
         }
         let stdin = f.stdin(&["--stdin"], input.to_string().as_bytes());
         success(&stdin);
@@ -189,6 +198,10 @@ fn stdin_records_match_flags_and_python_bytes() {
             without_timestamp(&fs::read_to_string(python_log).unwrap())
         );
         let row: Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(row.get("mode"), mode.map(Value::from).as_ref());
+        if mode.is_some() {
+            assert_eq!(row.as_object().unwrap().keys().next_back().unwrap(), "mode");
+        }
         for key in ["work", "question", "category", "ari_pick"] {
             assert_eq!(row[key], HOSTILE);
         }
@@ -243,10 +256,20 @@ fn stdin_record_refusals_are_usage_errors_and_do_not_write() {
         ("answer", json!(42)),
         ("kind", json!("maybe")),
         ("tier", json!("top")),
+        ("mode", json!("strategic")),
+        ("mode", json!(3)),
     ] {
         let mut row = valid.clone();
         row[key] = value;
-        cases.push((vec!["--stdin"], row.to_string().into_bytes(), key));
+        cases.push((
+            vec!["--stdin"],
+            row.to_string().into_bytes(),
+            if key == "mode" {
+                "mode must be tactical or linear"
+            } else {
+                key
+            },
+        ));
     }
     let mut missing = valid.clone();
     missing.as_object_mut().unwrap().remove("pick");
@@ -286,10 +309,12 @@ fn stdin_record_accepts_null_optional_fields() {
     let mut input = stdin_row();
     input["rule"] = Value::Null;
     input["answer"] = Value::Null;
+    input["mode"] = Value::Null;
     success(&f.stdin(&["--stdin"], input.to_string().as_bytes()));
     let row: Value = serde_json::from_slice(&fs::read(f.log()).unwrap()).unwrap();
     assert!(row["rule"].is_null());
     assert!(row["robin_answer"].is_null());
+    assert!(row.get("mode").is_none());
 }
 
 #[test]
@@ -303,7 +328,7 @@ fn records_match_python_bytes_with_and_without_optional_fields() {
         eprintln!("skipped: python3 not found");
         return;
     }
-    for (optional, work, question) in [
+    for ((optional, work, question), mode) in [
         (None, "kit", "Garder le café \"petit\"?"),
         (
             Some(("Le café d’abord.", "Oui, merci.")),
@@ -328,7 +353,10 @@ fn records_match_python_bytes_with_and_without_optional_fields() {
         (None, "../open/../kit", "relative parent path"),
         (None, "/projects/open/../kit", "absolute parent path"),
         (None, "//projects/open/../kit", "two slash root"),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| [None, Some("linear")].map(move |mode| (case, mode)))
+    {
         let f = Fixture::new();
         f.seed();
         let mut arguments = args();
@@ -344,6 +372,9 @@ fn records_match_python_bytes_with_and_without_optional_fields() {
             arguments.extend(["--rule=--rule", "--robin-answer=--work"]);
         } else if work == "--rule=keep it short" {
             arguments.splice(0..2, ["--work=--rule=keep it short"]);
+        }
+        if let Some(mode) = mode {
+            arguments.extend(["--mode", mode]);
         }
         let out = f.run(&arguments);
         success(&out);
@@ -368,6 +399,10 @@ fn records_match_python_bytes_with_and_without_optional_fields() {
         let rust = fs::read_to_string(f.log()).unwrap();
         let python = fs::read_to_string(python_log).unwrap();
         let row: Value = serde_json::from_str(&rust).unwrap();
+        assert_eq!(row.get("mode"), mode.map(Value::from).as_ref());
+        if mode.is_some() {
+            assert_eq!(row.as_object().unwrap().keys().next_back().unwrap(), "mode");
+        }
         let timestamp = row["timestamp"].as_str().unwrap();
         assert_eq!(timestamp.len(), 20);
         assert_eq!(&timestamp[10..11], "T");

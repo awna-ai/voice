@@ -257,7 +257,9 @@ class StdinTexts(unittest.TestCase):
                               input=data, capture_output=True, cwd=self.h.root, timeout=60)
 
     def test_record_stdin_matches_flags_and_keeps_optional_nulls(self):
-        for optional in ({}, {"rule": None, "answer": None}, {"rule": HOSTILE, "answer": HOSTILE}):
+        for optional in ({}, {"rule": None, "answer": None}, {"rule": HOSTILE, "answer": HOSTILE},
+                         {"rule": None, "answer": None, "mode": None},
+                         {"rule": HOSTILE, "answer": HOSTILE, "mode": "tactical"}, {"mode": "linear"}):
             with self.subTest(optional=optional):
                 values = {**self.values, **optional}
                 proc = self.stdin("record", json.dumps(values, ensure_ascii=False), "--log", "stdin.jsonl", "--stdin")
@@ -276,7 +278,12 @@ class StdinTexts(unittest.TestCase):
                 expected.pop("timestamp")
                 self.assertEqual(actual, expected)
                 self.assertEqual(list(actual), ["work", "kind", "category", "tier", "question", "ari_pick",
-                                                "rule", "robin_answer", "fence_folder"])
+                                                "rule", "robin_answer", "fence_folder"]
+                                 + (["mode"] if optional.get("mode") else []))
+                if optional.get("mode"):
+                    self.assertEqual(actual["mode"], optional["mode"])
+                else:
+                    self.assertNotIn("mode", actual)
                 self.assertEqual(actual["question"], HOSTILE)
 
     def test_similar_stdin_matches_query_with_both_output_forms(self):
@@ -309,7 +316,9 @@ class StdinTexts(unittest.TestCase):
                 cases += [(json.dumps({**good, "rule": 7}).encode(), "rule"),
                           (json.dumps({**good, "answer": 7}).encode(), "answer"),
                           (json.dumps({**good, "kind": "maybe"}).encode(), "kind"),
-                          (json.dumps({**good, "tier": "top"}).encode(), "tier")]
+                          (json.dumps({**good, "tier": "top"}).encode(), "tier"),
+                          *[(json.dumps({**good, "mode": mode}).encode(), "mode must be tactical or linear")
+                            for mode in ("strategic", 3, False, [], {})]]
             for payload, problem in cases:
                 with self.subTest(command=command, problem=problem, payload=payload[:80]):
                     flags = ["--log", "live.jsonl"] if command == "record" else ["--corpus", "absent.jsonl"]
@@ -321,8 +330,8 @@ class StdinTexts(unittest.TestCase):
                     self.assertFalse((self.h.root / "live.jsonl").exists())
 
     def test_stdin_and_flags_are_either_or_and_flags_still_name_every_missing_argument(self):
-        for flag in ("--work", "--kind", "--category", "--tier", "--question", "--ari-pick", "--rule", "--robin-answer"):
-            value = {"--kind": "decided", "--tier": "high"}.get(flag, "text")
+        for flag in ("--work", "--kind", "--category", "--tier", "--question", "--ari-pick", "--rule", "--robin-answer", "--mode"):
+            value = {"--kind": "decided", "--tier": "high", "--mode": "linear"}.get(flag, "text")
             proc = self.stdin("record", json.dumps(self.values), "--stdin", flag, value)
             self.assertEqual(proc.returncode, 2, proc.stderr)
             self.assertIn(b"give the texts either on stdin (--stdin) or as flags, not both", proc.stderr)
