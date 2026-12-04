@@ -52,6 +52,14 @@ adds one open item, with the text as one argv element.
       the recommended option. Every held-out question needs a prediction.
   where [--cwd DIR] [--json]
       The cwd compartment, or all without config; fenced folders exit 4.
+  facet list
+      List the member's role lenses and their categories.
+  facet for CATEGORY
+      Find the lens owning a category.
+  facet load ID [ID ...] [--compartment auto] [--cwd DIR]
+      Read selected decision sections and taste, within the compartment wall.
+  facet check [--skills-dir DIR]
+      Check category and skill ownership.
   core-check [--file F ...] [--block-list F]
       Check shared core files and the local overlay; report hit locations and classes only.
   core-import --from F [--block-list F]
@@ -2324,6 +2332,231 @@ def cmd_where(m, args):
     return 4 if name == "fenced" else 0
 
 
+# Facets
+
+
+class FacetError(Failed):
+    """A facet failure with the CLI exit status required by its caller."""
+
+    def __init__(self, message, code=1):
+        super().__init__(message)
+        self.code = code
+
+
+def facet_read(path):
+    """Read UTF-8 from a regular file descriptor without following a final link."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise FacetError(f"refusing symlink: {path}") from exc
+        raise
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise FacetError(f"not a regular file: {path}")
+        return source.read().decode("utf-8")
+
+
+def load_facets(member_dir):
+    """Read and validate the member's facet map before dispatching a command."""
+    try:
+        config = json.loads(facet_read(member_dir / "facets.json"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise FacetError(f"facets.json: {exc}", 2) from exc
+    if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
+        raise FacetError("facets.json: version must be 1", 2)
+    facets = config.get("facets")
+    if not isinstance(facets, dict) or not facets:
+        raise FacetError("facets.json: facets must be a non-empty object", 2)
+    for name, facet in facets.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+            raise FacetError(f"facets.json: invalid facet id {name!r}", 2)
+        if (not isinstance(facet, dict) or not isinstance(facet.get("label"), str)
+                or not facet["label"].strip()):
+            raise FacetError(f"facets.json: facet {name} needs a non-empty label", 2)
+        for field in ("categories", "skills"):
+            values = facet.get(field)
+            if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+                raise FacetError(f"facets.json: facet {name} {field} must be a list of strings", 2)
+    exempt = config.get("exempt_skills")
+    if not isinstance(exempt, dict) or any(not isinstance(reason, str) or not reason.strip()
+                                           for reason in exempt.values()):
+        raise FacetError("facets.json: exempt_skills must map strings to non-empty strings", 2)
+    if "skills_dir" in config and (not isinstance(config["skills_dir"], str) or not config["skills_dir"]):
+        raise FacetError("facets.json: skills_dir must be a non-empty string", 2)
+    return config
+
+
+def facet_sections(member_dir):
+    """Separate the head and kind sections, excluding all later level-two headings."""
+    lines = facet_read(member_dir / "decisions.md").splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == "## By kind of question"), None)
+    if start is None:
+        raise FacetError("decisions.md: missing ## By kind of question")
+    sections = []
+    category = None
+    body = []
+    preamble = []
+    for line in lines[start + 1:]:
+        if line.startswith(("### ", "## ")):
+            if category is not None:
+                sections.append((category, "".join(body)))
+            category, body = None, []
+            if line.startswith("## "):
+                break
+            category = line[4:].rstrip("\r\n")
+        if category is not None:
+            body.append(line)
+        else:
+            preamble.append(line)
+    else:
+        if category is not None:
+            sections.append((category, "".join(body)))
+    return "".join(lines[:start]), lines[start] + "".join(preamble), sections
+
+
+def facet_list(config):
+    """List facets in the member's declared order."""
+    return "".join(f"{name}\t{facet['label']}\t{', '.join(facet['categories'])}\n"
+                   for name, facet in config["facets"].items())
+
+
+def facet_for(config, category):
+    """Return the facet owning a category, or refuse an unknown category."""
+    for name, facet in config["facets"].items():
+        if category in facet["categories"]:
+            return name + "\n"
+    raise FacetError(f"unknown category: {category}")
+
+
+def checked_facet_files(directory, ids, parents=()):
+    """Validate taste paths without following links, returning only regular files."""
+    paths = [directory / f"{name}.md" for name in ids]
+    for path in [*parents, directory, *paths]:
+        if os.path.islink(path):
+            raise FacetError(f"refusing symlink: {path}")
+    return [path for path in paths if os.path.lexists(path)]
+
+
+def compartment_facet_files(member_dir, compartment, ids):
+    """Check only the selected compartment's paths before any taste files are read."""
+    if any(char in compartment for char in ("/", "\\", "\0")) or compartment in (".", ".."):
+        raise FacetError("unsafe compartment name", 2)
+    if compartment.casefold() in ("all", "unsorted"):
+        return []
+    folder = "p-" + compartment[2:] if compartment.startswith("p:") else compartment
+    if folder.casefold() == "unsorted":
+        raise FacetError("unsafe compartment folder", 2)
+    root = member_dir / "compartments"
+    directory = root / folder
+    return checked_facet_files(directory / "facets", ids, parents=(root, directory))
+
+
+def facet_load(m, member_dir, config, ids, compartment="auto", cwd=None):
+    """Build a facet's shared and compartment taste in memory, then return it once."""
+    compartment = resolve_compartment(m, compartment, cwd)
+    ids = list(dict.fromkeys(ids))
+    for name in ids:
+        if name not in config["facets"]:
+            raise FacetError(f"unknown facet: {name}")
+    compartment_files = compartment_facet_files(member_dir, compartment, ids)
+    shared_files = checked_facet_files(member_dir / "facets", ids)
+    head, heading, sections = facet_sections(member_dir)
+    categories = {category for name in ids for category in config["facets"][name]["categories"]}
+    output = head + heading
+    output += "".join(text for category, text in sections if category in categories)
+    for path in shared_files + compartment_files:
+        text = facet_read(path)
+        separator = "\n" if output.endswith("\n") else "\n\n"
+        if output.endswith("\n\n"):
+            separator = ""
+        output += separator + text
+    return output
+
+
+def facet_owners(facets, field):
+    """Index distinct owning facets for each category or skill."""
+    owners = {}
+    for name, facet in facets.items():
+        for value in set(facet[field]):
+            owners.setdefault(value, []).append(name)
+    return {value: sorted(names) for value, names in owners.items()}
+
+
+def facet_check(m, member_dir, config, skills_dir=None, fence_members=None):
+    """Collect deterministic coverage, ownership and installed-skill problems."""
+    _, _, sections = facet_sections(member_dir)
+    present = {category for category, _ in sections}
+    if isinstance(m.codebook, dict) and isinstance(m.codebook.get("categories"), list):
+        present.update(category for category in m.codebook["categories"] if isinstance(category, str))
+    categories = facet_owners(config["facets"], "categories")
+    skills = facet_owners(config["facets"], "skills")
+    exempt = config["exempt_skills"]
+    problems = [f"unowned category: {category}" for category in sorted(present - categories.keys())]
+    problems += [f"category {category} owned by {', '.join(names)}"
+                 for category, names in sorted(categories.items()) if len(names) > 1]
+    problems += sorted(f"facet {name} names unknown category {category}"
+                       for category in categories.keys() - present for name in categories[category])
+    problems += [f"skill {skill} owned by {', '.join(names)}"
+                 for skill, names in sorted(skills.items()) if len(names) > 1]
+    problems += [f"skill {skill} is both owned ({', '.join(skills[skill])}) and exempt"
+                 for skill in sorted(skills.keys() & exempt.keys())]
+    for name, facet in sorted(config["facets"].items()):
+        for field, label in (("categories", "category"), ("skills", "skill")):
+            problems += [f"facet {name} lists {label} {value} twice"
+                         for value, count in sorted(Counter(facet[field]).items()) if count > 1]
+    def fenced_for(members, path):
+        return any(m.compartments is not None and
+                   path_compartment(m.compartments, path, os.getcwd()) == "fenced"
+                   for m in members)
+
+    members = (m,) if fence_members is None else fence_members
+    configured_directory = skills_dir or config.get("skills_dir")
+    if configured_directory is not None:
+        directory = Path(configured_directory).expanduser()
+        for member in members:
+            refuse_fenced_path(member, directory)
+        if not directory.is_dir():
+            problems.append(f"skills dir {directory} does not exist or is not a directory")
+        else:
+            problems += [f"skill folder {path.name} has no owner and is not exempt"
+                         for path in sorted(directory.iterdir())
+                         if not fenced_for(members, path)
+                         and not path.name.startswith(".") and path.is_dir()
+                         and path.name not in skills and path.name not in exempt]
+    if problems:
+        return 1, "\n".join(problems) + "\n"
+    return 0, (f"facet check: clean, {len(config['facets'])} facets, "
+               f"{len(categories)} categories, {len(skills)} skills\n")
+
+
+def facet_core_files(member_dir):
+    """Return the sorted shared facet taste files for core-check."""
+    directory = member_dir / "facets"
+    return sorted(path for path in directory.iterdir() if path.suffix.lower() == ".md") if directory.is_dir() else []
+
+
+def cmd_facet(m, args):
+    """Fence facet inputs before loading the map and dispatching its step."""
+    if cwd_compartment(m, getattr(args, "cwd", None)) == "fenced":
+        raise Fenced("refusing: this folder is fenced")
+    member_file = args.member or os.environ.get("CREW_MEMBER")
+    if not member_file:
+        raise FacetError("facet: no member folder (--member or CREW_MEMBER)", 2)
+    member_dir = Path(member_file).expanduser().parent
+    refuse_fenced_path(m, member_dir)
+    config = load_facets(member_dir)
+    code = 0
+    if args.step == "load":
+        text = facet_load(m, member_dir, config, args.ids, args.compartment, args.cwd)
+    elif args.step == "check":
+        code, text = facet_check(m, member_dir, config, args.skills_dir)
+    else:
+        text = facet_list(config) if args.step == "list" else facet_for(config, args.category)
+    sys.stdout.write(text)
+    return code
+
+
 def core_config(m, command):
     if m.compartments is None or "core" not in m.compartments:
         raise Failed(f"{command}: no core in compartments.json")
@@ -4093,7 +4326,7 @@ def cmd_privacy_check(m, args):
     return 1 if hits else 0
 
 
-COMMANDS = {"where": cmd_where, "core-check": cmd_core_check, "core-import": cmd_core_import,
+COMMANDS = {"facet": cmd_facet, "where": cmd_where, "core-check": cmd_core_check, "core-import": cmd_core_import,
             "sources": cmd_sources, "mine": cmd_mine, "tally": cmd_tally, "split": cmd_split, "score": cmd_score,
             "similar": cmd_similar, "record": cmd_record, "pending": cmd_pending, "claudeai": cmd_claudeai,
             "documents": cmd_documents, "round": cmd_round, "merge": cmd_merge, "folders": cmd_folders,
@@ -4104,13 +4337,24 @@ COMMANDS = {"where": cmd_where, "core-check": cmd_core_check, "core-import": cmd
 # Every parser destination whose value is a file or folder (including path lists).
 PATH_ARGUMENTS = ("member", "cwd", "work", "projects", "queues", "corpus", "answers", "labels", "predictions",
                   "log", "out", "seen", "dir", "out_dir", "questions", "export", "review", "inputs",
-                  "rounds", "train", "pdftotext", "chunk", "doc", "corpora", "file", "block_list", "from_file")
+                  "rounds", "train", "pdftotext", "chunk", "doc", "corpora", "file", "block_list", "from_file", "skills_dir")
 
 
 def parser_for(m, description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--member", help="the member config (default: $CREW_MEMBER)")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    facet = sub.add_parser("facet", help="role lenses: list, for, load, check")
+    steps = facet.add_subparsers(dest="step", required=True)
+    steps.add_parser("list")
+    p = steps.add_parser("for")
+    p.add_argument("category")
+    p = steps.add_parser("load")
+    p.add_argument("ids", nargs="+")
+    p.add_argument("--compartment", default="auto")
+    p.add_argument("--cwd")
+    p = steps.add_parser("check")
+    p.add_argument("--skills-dir")
     p = sub.add_parser("where")
     p.add_argument("--cwd")
     p.add_argument("--json", action="store_true")
@@ -4323,6 +4567,9 @@ def run_main(argv=None, member=None, prog="crew_decisions", description=None):
     except Fenced as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return 4
+    except FacetError as exc:
+        print(f"{prog}: " + " ".join(str(exc).splitlines()), file=sys.stderr)
+        return exc.code
     except (Failed, OSError, ValueError, KeyError, RecursionError) as exc:
         print(f"{prog}: " + " ".join(str(exc).splitlines()), file=sys.stderr)
         return 1

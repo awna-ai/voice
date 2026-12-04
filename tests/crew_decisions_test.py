@@ -5279,7 +5279,7 @@ class Compartments(unittest.TestCase):
         import argparse
         expected = {"member", "cwd", "work", "projects", "queues", "corpus", "answers", "labels", "predictions",
                     "log", "out", "seen", "dir", "out_dir", "questions", "export", "review", "inputs",
-                    "rounds", "train", "pdftotext", "chunk", "doc", "corpora", "file", "block_list", "from_file"}
+                    "rounds", "train", "pdftotext", "chunk", "doc", "corpora", "file", "block_list", "from_file", "skills_dir"}
         found = set()
         def visit(parser):
             for action in parser._actions:

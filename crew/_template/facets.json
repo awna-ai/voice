@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "facets": {
+    "planner": {
+      "label": "Planner",
+      "categories": [
+        "scope",
+        "sequencing",
+        "go-no-go"
+      ],
+      "skills": []
+    },
+    "maker": {
+      "label": "Maker",
+      "categories": [
+        "methods",
+        "tooling",
+        "verification"
+      ],
+      "skills": []
+    },
+    "writer": {
+      "label": "Writer",
+      "categories": [
+        "framing",
+        "writing-voice",
+        "communication"
+      ],
+      "skills": []
+    },
+    "partner": {
+      "label": "Partner",
+      "categories": [
+        "collaboration",
+        "compliance-ethics"
+      ],
+      "skills": []
+    },
+    "generalist": {
+      "label": "Generalist",
+      "categories": [
+        "placement-naming",
+        "other"
+      ],
+      "skills": []
+    }
+  },
+  "exempt_skills": {}
+}

@@ -54,9 +54,10 @@ fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, (String, Vec<u8>
 
 fn all_files(folder: &Path) {
     fs::create_dir_all(folder.join("briefs")).unwrap();
+    fs::create_dir_all(folder.join("facets")).unwrap();
     for name in NAMES {
         let text = match name {
-            "briefs" => continue,
+            "briefs" | "facets" => continue,
             "autonomy.md" => "- [x] `scope`: ask Robin\n",
             "private.json" => r#"{"filters":{"personal":"fictional private topic"}}"#,
             _ => "older assistant's invented text\n",
@@ -64,6 +65,7 @@ fn all_files(folder: &Path) {
         fs::write(folder.join(name), text).unwrap();
     }
     fs::write(folder.join("briefs/older.md"), "invented older brief\n").unwrap();
+    fs::write(folder.join("facets/planner.md"), "invented older taste\n").unwrap();
 }
 fn template(folder: &Path) {
     crew::new_member_embedded(
@@ -97,7 +99,82 @@ fn plain_problem(name: &str, bytes: &[u8], expected: &str) {
 }
 
 #[test]
-fn offers_all_eight_in_order_without_unlisted_files() {
+fn offers_and_brings_facet_map_and_taste_with_exact_bytes() {
+    let scratch = Scratch::new();
+    let from = scratch.path().join("old");
+    let to = scratch.path().join("new");
+    fs::create_dir_all(from.join("facets")).unwrap();
+    fs::write(from.join("facets.json"), b"{\"version\":1}\r\n").unwrap();
+    fs::write(from.join("facets/planner.md"), b"Older planning taste\r\n").unwrap();
+    let offered = offer(&from, &|_| true).unwrap();
+    assert_eq!(
+        offered.iter().map(|file| file.name).collect::<Vec<_>>(),
+        ["facets.json", "facets"]
+    );
+    assert!(offered.iter().all(|file| file.problem.is_none()));
+    template(&to);
+    bring(
+        &from,
+        &to,
+        &["facets.json".into(), "facets".into()],
+        &|_| true,
+    )
+    .unwrap();
+    for name in ["facets.json", "facets/planner.md"] {
+        assert_eq!(
+            fs::read(to.join(name)).unwrap(),
+            fs::read(from.join(name)).unwrap()
+        );
+        assert_eq!(
+            fs::metadata(to.join(name)).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[test]
+fn leaves_facet_taste_links_and_subfolders() {
+    problem(
+        "facets",
+        |p| {
+            fs::create_dir(p.join("facets")).unwrap();
+            symlink("missing", p.join("facets/planner.md")).unwrap();
+        },
+        FOLDER,
+    );
+    problem(
+        "facets",
+        |p| fs::create_dir_all(p.join("facets/nested")).unwrap(),
+        FOLDER,
+    );
+    problem(
+        "facets",
+        |p| symlink("missing", p.join("facets")).unwrap(),
+        LINK,
+    );
+}
+
+#[test]
+fn refuses_destination_facet_folder_link_without_writing_through_it() {
+    let scratch = Scratch::new();
+    let from = scratch.path().join("old");
+    let to = scratch.path().join("new");
+    let outside = scratch.path().join("outside");
+    fs::create_dir_all(from.join("facets")).unwrap();
+    fs::write(from.join("facets/planner.md"), "older taste\n").unwrap();
+    template(&to);
+    fs::create_dir(&outside).unwrap();
+    if to.join("facets").exists() {
+        fs::remove_dir_all(to.join("facets")).unwrap();
+    }
+    symlink(&outside, to.join("facets")).unwrap();
+    let before = snapshot(&outside);
+    assert!(bring(&from, &to, &["facets".into()], &|_| true).is_err());
+    assert_eq!(snapshot(&outside), before);
+}
+
+#[test]
+fn offers_all_ten_in_order_without_unlisted_files() {
     let scratch = Scratch::new();
     all_files(scratch.path());
     fs::write(scratch.path().join("SKILL.md"), "not offered").unwrap();
@@ -263,10 +340,10 @@ fn brings_exact_bytes_private_modes_and_keeps_other_template_briefs() {
     fs::write(to.join("briefs/stays.md"), "template brief").unwrap();
     bring(&from, &to, &NAMES.map(str::to_owned), &|_| true).unwrap();
     for name in NAMES {
-        let name = if name == "briefs" {
-            "briefs/older.md"
-        } else {
-            name
+        let name = match name {
+            "briefs" => "briefs/older.md",
+            "facets" => "facets/planner.md",
+            _ => name,
         };
         assert_eq!(
             fs::read(to.join(name)).unwrap(),

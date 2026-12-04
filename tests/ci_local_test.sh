@@ -87,7 +87,7 @@ for args in '--tier bogus' '--base x' '--unknown' '--tier' '--tier touched --bas
 done
 echo 'ci_local_test: usage passed'
 
-python_suites='crew_decisions crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe'
+python_suites='crew_decisions crew_facets crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe'
 shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh'
 prefix='VOICE_REQUIRE_PARITY=1 '
 if [ "$(uname -s)" = Darwin ]; then prefix+='VOICE_REQUIRE_SANDBOX=1 '; fi
@@ -138,7 +138,7 @@ cmp "$tmp/full" "$tmp/out" || fail 'explicit full differs'
 if [ "$(uname -s)" = Darwin ] && [ -n "$real_cargo" ]; then
   diff -u "$tmp/golden" "$tmp/out" || fail 'full gate order changed'
 else
-  head -n 21 "$tmp/out" > "$tmp/actual-prefix"
+  head -n "$(wc -l < "$tmp/prefix")" "$tmp/out" > "$tmp/actual-prefix"
   cmp "$tmp/prefix" "$tmp/actual-prefix" || fail 'full gate prefix changed'
 fi
 echo 'ci_local_test: full golden list passed'

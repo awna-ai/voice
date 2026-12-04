@@ -132,7 +132,7 @@ fn repo_at(home: &Path) -> PathBuf {
     );
     root.canonicalize().unwrap()
 }
-const MEMBER_TREE: &str = "crew/wren/IDENTITY.md\ncrew/wren/SKILL.md\ncrew/wren/autonomy.md\ncrew/wren/briefs/backtest-brief.md\ncrew/wren/briefs/card-brief.md\ncrew/wren/briefs/codebook.md\ncrew/wren/briefs/distil-brief.md\ncrew/wren/briefs/label-brief.md\ncrew/wren/briefs/lens-brief.md\ncrew/wren/briefs/panel-seat.md\ncrew/wren/briefs/persona-backtest-brief.md\ncrew/wren/briefs/persona-model-brief.md\ncrew/wren/decisions.md\ncrew/wren/interview.md\ncrew/wren/measurements.md\ncrew/wren/member.json\ncrew/wren/report.md";
+const MEMBER_TREE: &str = "crew/wren/IDENTITY.md\ncrew/wren/SKILL.md\ncrew/wren/autonomy.md\ncrew/wren/briefs/backtest-brief.md\ncrew/wren/briefs/card-brief.md\ncrew/wren/briefs/codebook.md\ncrew/wren/briefs/distil-brief.md\ncrew/wren/briefs/label-brief.md\ncrew/wren/briefs/lens-brief.md\ncrew/wren/briefs/panel-seat.md\ncrew/wren/briefs/persona-backtest-brief.md\ncrew/wren/briefs/persona-model-brief.md\ncrew/wren/decisions.md\ncrew/wren/facets.json\ncrew/wren/facets/planner.md\ncrew/wren/interview.md\ncrew/wren/measurements.md\ncrew/wren/member.json\ncrew/wren/report.md";
 
 #[test]
 fn member_paths_loads_template_member_and_expands_home() {

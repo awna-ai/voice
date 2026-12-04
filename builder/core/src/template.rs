@@ -52,6 +52,14 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../../../crew/_template/decisions.md"),
     ),
     (
+        "facets.json",
+        include_str!("../../../crew/_template/facets.json"),
+    ),
+    (
+        "facets/planner.md",
+        include_str!("../../../crew/_template/facets/planner.md"),
+    ),
+    (
         "interview.md",
         include_str!("../../../crew/_template/interview.md"),
     ),

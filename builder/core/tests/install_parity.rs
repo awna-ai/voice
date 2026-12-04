@@ -142,6 +142,9 @@ fn parity_case(name: &str, slug: &str, pronouns: &str, principal: &str, principa
             "new_member must accept installer inputs: {filled:?}"
         );
         let python_files = files(&fork.join("crew").join(slug));
+        assert!(python_files.contains_key(Path::new("facets.json")));
+        let taste = std::str::from_utf8(&python_files[Path::new("facets/planner.md")]).unwrap();
+        assert!(taste.starts_with("# ") && taste.contains(" as Planner: taste\n"));
         let embedded_target = scratch.0.join("embedded").join(slug);
         new_member_embedded(
             &embedded_target,

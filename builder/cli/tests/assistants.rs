@@ -538,7 +538,7 @@ fn pb87c_bring_in_brings_every_offered_file_and_prints_the_files_line() {
     assert!(lines[1].starts_with("Voice backed up the older Ari first, in "));
     assert_eq!(
         lines[2],
-        "It brought in the older Ari's own files: IDENTITY.md, autonomy.md, interview.md, lens.md, decisions.md, measurements.md, briefs, private.json."
+        "It brought in the older Ari's own files: IDENTITY.md, autonomy.md, interview.md, lens.md, decisions.md, measurements.md, briefs, private.json, facets.json, facets."
     );
     let made = home.0.join(".claude/crew/ari");
     for name in [
@@ -577,7 +577,7 @@ fn pb87c_leave_autonomy_keeps_the_template_file() {
         "--leave",
         "autonomy.md",
     ]);
-    assert!(text.contains("It brought in the older Ari's own files: IDENTITY.md, interview.md, lens.md, decisions.md, measurements.md, briefs, private.json.\n"));
+    assert!(text.contains("It brought in the older Ari's own files: IDENTITY.md, interview.md, lens.md, decisions.md, measurements.md, briefs, private.json, facets.json, facets.\n"));
     let made = home.0.join(".claude/crew/ari");
     let expected = voice_core::assistants::make(
         &home.0.join("template-home"),
@@ -665,6 +665,8 @@ fn pb87c_existing_prints_each_offer_and_problem_then_leave_hint() {
             "Can bring in measurements.md",
             "Can bring in briefs",
             "Can bring in private.json: Its privacy settings: what the older assistant hid, and any words it let through.",
+            "Can bring in facets.json",
+            "Can bring in facets",
             "Voice can back it up and bring it in: voice new Ari --bring-in (add --leave <file> to leave a file out)",
         ]
     );
@@ -677,7 +679,7 @@ fn pb87c_bring_in_leaves_problem_files_out_by_default() {
     fs::remove_file(old.join("lens.md")).unwrap();
     std::os::unix::fs::symlink(old.join("missing"), old.join("lens.md")).unwrap();
     let text = home.success(&["new", "Ari", "--principal", "Robin", "--bring-in"]);
-    assert!(text.contains("It brought in the older Ari's own files: IDENTITY.md, autonomy.md, interview.md, decisions.md, measurements.md, briefs, private.json.\n"));
+    assert!(text.contains("It brought in the older Ari's own files: IDENTITY.md, autonomy.md, interview.md, decisions.md, measurements.md, briefs, private.json, facets.json, facets.\n"));
     assert!(!home.0.join(".claude/crew/ari/lens.md").exists());
     assert_eq!(
         fs::read(home.0.join(".claude/crew/ari/IDENTITY.md")).unwrap(),

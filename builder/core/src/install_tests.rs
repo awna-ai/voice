@@ -149,6 +149,17 @@ fn on_off_restores_user_bytes_and_other_skills() {
     }
 }
 #[test]
+fn on_off_preserves_facet_map_and_taste() {
+    let f = Fixture::new();
+    let paths = ["facets.json", "facets/planner.md"];
+    let before = paths.map(|path| fs::read(f.member.join(path)).unwrap());
+    f.on();
+    f.off();
+    for (path, expected) in paths.into_iter().zip(before) {
+        assert_eq!(fs::read(f.member.join(path)).unwrap(), expected);
+    }
+}
+#[test]
 fn removes_created_claude_file_but_keeps_user_additions() {
     for addition in ["", "user line\n"] {
         let f = Fixture::new();

@@ -957,10 +957,10 @@ fn pb87c_brings_all_own_files_over_template_with_private_modes() {
     assert_eq!(result.files, voice_core::old_files::NAMES);
     let dir = h.join(".claude/crew/ari");
     for name in voice_core::old_files::NAMES {
-        let file = if name == "briefs" {
-            "briefs/old.md"
-        } else {
-            name
+        let file = match name {
+            "briefs" => "briefs/old.md",
+            "facets" => "facets/planner.md",
+            _ => name,
         };
         assert_eq!(
             fs::read(dir.join(file)).unwrap(),

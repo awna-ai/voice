@@ -24,6 +24,12 @@ fn template_embedded_matches_every_file_and_byte() {
     let mut expected = BTreeMap::new();
     walk(&base, &base, &mut expected);
     let actual = voice_core::template::FILES;
+    for required in ["facets.json", "facets/planner.md"] {
+        assert!(
+            actual.iter().any(|(path, _)| *path == required),
+            "missing {required}"
+        );
+    }
     assert_eq!(
         actual.iter().map(|(path, _)| *path).collect::<Vec<_>>(),
         expected.keys().map(String::as_str).collect::<Vec<_>>(),

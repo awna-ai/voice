@@ -8,7 +8,7 @@ use crate::{
     member,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, hash_map::Entry},
     ffi::{CString, OsStr},
     fs::{self, OpenOptions},
     io::Write,
@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const NAMES: [&str; 8] = [
+pub const NAMES: [&str; 10] = [
     "IDENTITY.md",
     "autonomy.md",
     "interview.md",
@@ -28,6 +28,8 @@ pub const NAMES: [&str; 8] = [
     "measurements.md",
     "briefs",
     "private.json",
+    "facets.json",
+    "facets",
 ];
 pub struct Offered {
     pub name: &'static str,
@@ -111,7 +113,7 @@ fn check(
     if metadata.is_symlink() {
         return Ok(Some(Checked::problem(LINK)));
     }
-    if name != "briefs" {
+    if !matches!(name, "briefs" | "facets") {
         return Ok(Some(check_file(
             &path,
             Path::new(name),
@@ -143,7 +145,7 @@ fn check(
         return Ok(Some(Checked::problem(FOLDER)));
     }
     entries.sort_by_key(|entry| entry.file_name());
-    // Shape errors take precedence over the contents of any brief.
+    // Shape errors take precedence over the contents of any file.
     for entry in &entries {
         match fs::symlink_metadata(entry.path()) {
             Ok(metadata) if metadata.is_file() => {}
@@ -153,15 +155,19 @@ fn check(
     }
     let mut files = Vec::new();
     for entry in entries {
-        let name = entry.file_name();
-        let cap = if name.as_encoded_bytes().eq_ignore_ascii_case(b"codebook.md") {
+        let file_name = entry.file_name();
+        let cap = if name == "briefs"
+            && file_name
+                .as_encoded_bytes()
+                .eq_ignore_ascii_case(b"codebook.md")
+        {
             64 * 1024 // voice_build::draft::CODEBOOK_MOST; no dependency on the build crate.
         } else {
             1024 * 1024
         };
         let checked = check_file(
             &entry.path(),
-            &Path::new("briefs").join(name),
+            &Path::new(name).join(entry.file_name()),
             cap,
             private_ok,
         )?;
@@ -284,27 +290,30 @@ fn copy_and_check(to: &Path, files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
             .open(to),
     )?;
     let expected = member::read_member(&to.join("member.json"))?;
-    let mut briefs_folder = None;
+    let mut folders = HashMap::new();
     for (relative, bytes) in files {
-        let directory = if relative.starts_with("briefs") {
-            if briefs_folder.is_none() {
-                let briefs = to.join("briefs");
-                let name = CString::new("briefs").expect("literal has no NUL");
+        let directory = if let Some(parent) =
+            relative.parent().filter(|p| !p.as_os_str().is_empty())
+        {
+            if let Entry::Vacant(entry) = folders.entry(parent.to_owned()) {
+                let path = to.join(parent);
+                let name = CString::new(parent.as_os_str().as_encoded_bytes())
+                    .map_err(|_| Error::Invalid(CANT_BRING.into()))?;
                 // SAFETY: folder is an open directory and name is a valid C string.
                 let created = unsafe { libc::mkdirat(folder.as_raw_fd(), name.as_ptr(), 0o700) };
                 if created < 0
                     && std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists
                 {
-                    return io(&briefs, Err(std::io::Error::last_os_error()));
+                    return io(&path, Err(std::io::Error::last_os_error()));
                 }
-                briefs_folder = Some(open_at(
+                entry.insert(open_at(
                     &folder,
-                    OsStr::new("briefs"),
+                    parent.as_os_str(),
                     directory_flags,
-                    &briefs,
+                    &path,
                 )?);
             }
-            briefs_folder.as_ref().expect("briefs opened above")
+            folders.get(parent).expect("folder opened above")
         } else {
             &folder
         };
