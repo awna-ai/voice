@@ -34,7 +34,7 @@ it.each<[RolesProblem, string]>([
   [{ kind: 'skillOwnedAndShared', skill: 'design-guide', ids: ['designer'] }, 'design-guide is in Designer and is also shared.'],
   [{ kind: 'listedTwice', id: 'designer', field: 'skills', value: 'design-guide' }, 'design-guide is listed twice in Designer.'],
   [{ kind: 'unownedSkill', skill: 'release-notes' }, 'release-notes has no role.'],
-  [{ kind: 'noSkillsFolder', path: '~/skills' }, 'Voice could not find the skills folder.'],
+  [{ kind: 'noSkillsFolder', name: 'Pebble', path: '~/skills' }, "The skills folder Pebble's roles name is missing. Make that folder again, or ask whoever set it up, then save."],
 ])('explains $kind as a plain sentence', (problem, text) => {
   expect(problemSentence(problem, roles)).toBe(text)
 })

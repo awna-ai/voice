@@ -8,14 +8,12 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Home(PathBuf);
 impl Home {
     fn new() -> Self {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/task-homes")
-            .join(format!(
-                "roles-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        fs::create_dir_all(&path).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "voice-api-roles-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
         let path = path.canonicalize().unwrap();
         new_assistant_in(
             &path,
@@ -368,6 +366,7 @@ fn linked_map_folder_and_taste_are_refused_without_writes() {
         assert!(roles_in(&home.0, slug()).is_err(), "{target}");
         let mut request = save_request(&saved);
         request.taste = Some(TasteInput {
+            version: String::new(),
             id: "planner".into(),
             text: "changed".into(),
         });
@@ -396,6 +395,7 @@ fn taste_is_private_bounded_and_remains_after_role_removal() {
     fs::remove_dir_all(home.member().join("facets")).unwrap();
     let mut request = save_request(&saved);
     request.taste = Some(TasteInput {
+        version: String::new(),
         id: "planner".into(),
         text: "Prefer small steps.\n".into(),
     });
@@ -450,6 +450,7 @@ fn taste_is_private_bounded_and_remains_after_role_removal() {
     for text in ["\0".into(), "x".repeat(65537)] {
         let mut request = save_request(&saved);
         request.taste = Some(TasteInput {
+            version: String::new(),
             id: "planner".into(),
             text,
         });
@@ -561,6 +562,7 @@ fn check_problems_are_plain_sentences_and_do_not_write_taste() {
     let mut request = save_request(&saved);
     let category = request.roles[0].kinds.remove(0);
     request.taste = Some(TasteInput {
+        version: String::new(),
         id: "planner".into(),
         text: "must not write".into(),
     });
@@ -606,6 +608,14 @@ fn configured_skills_folder_is_scanned_and_missing_folder_is_a_problem() {
     fs::remove_dir_all(home.0.join(".claude/skills")).unwrap();
     let current = roles_in(&home.0, slug()).unwrap();
     assert!(!current.check.passed);
+    let sentence = "The skills folder Pebble's roles name is missing. Make that folder again, or ask whoever set it up, then save.";
+    assert_eq!(roles_check_text(&current), sentence);
+    assert_eq!(
+        save_roles_in(&home.0, save_request(&current))
+            .unwrap_err()
+            .message,
+        sentence
+    );
     assert!(matches!(
         current.check.problems.as_slice(),
         [RolesProblem::NoSkillsFolder { .. }]
@@ -700,5 +710,222 @@ fn taste_byte_count_is_a_json_number_in_generated_types() {
         Taste::decl(&ts_rs::Config::default()).contains("bytes: number"),
         "{}",
         Taste::decl(&ts_rs::Config::default())
+    );
+}
+
+#[test]
+fn suggestion_preserves_missing_owned_and_shared_skills() {
+    let (home, _) = setup();
+    let mut map: serde_json::Value = serde_json::from_slice(&snapshot(&home)).unwrap();
+    map["facets"]["planner"]["skills"]
+        .as_array_mut()
+        .unwrap()
+        .push("gone".into());
+    map["exempt_skills"]["old"] = "Every role uses it.".into();
+    fs::write(
+        home.member().join("facets.json"),
+        serde_json::to_vec(&map).unwrap(),
+    )
+    .unwrap();
+    let suggested = suggest_roles_in(&home.0, slug()).unwrap();
+    let saved = save_roles_in(&home.0, save_request(&suggested)).unwrap();
+    assert!(
+        saved
+            .roles
+            .iter()
+            .any(|r| r.skills.iter().any(|s| s == "gone"))
+    );
+    assert_eq!(
+        saved
+            .shared
+            .iter()
+            .find(|s| s.skill == "old")
+            .unwrap()
+            .reason,
+        "Every role uses it."
+    );
+}
+
+#[test]
+fn taste_versions_refuse_outside_edits_and_allow_unchanged_files() {
+    use sha2::{Digest, Sha256};
+    let (home, saved) = setup();
+    let path = home.member().join("facets/planner.md");
+    let loaded =
+        serde_json::to_value(read_taste_in(&home.0, taste_request("planner")).unwrap()).unwrap();
+    assert_eq!(
+        loaded["version"],
+        format!("{:x}", Sha256::digest(fs::read(&path).unwrap()))
+    );
+    let make_request = || {
+        let mut request = save_request(&saved);
+        request.roles[0].label = "Quill".into();
+        request.taste = Some(serde_json::from_value(serde_json::json!({"id":"planner", "text":"New taste.", "version":loaded["version"]})).unwrap());
+        request
+    };
+    let before = snapshot(&home);
+    fs::write(&path, "Outside edit.").unwrap();
+    assert_eq!(
+        save_roles_in(&home.0, make_request()).unwrap_err().message,
+        "Planner's taste notes changed since you opened them. Open them again, then save."
+    );
+    assert_eq!(snapshot(&home), before);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Outside edit.");
+    fs::write(&path, loaded["text"].as_str().unwrap()).unwrap();
+    save_roles_in(&home.0, make_request()).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "New taste.");
+}
+
+#[test]
+fn absent_taste_has_empty_version_and_refuses_a_file_created_since_read() {
+    let (home, saved) = setup();
+    let path = home.member().join("facets/planner.md");
+    fs::remove_file(&path).unwrap();
+    let loaded =
+        serde_json::to_value(read_taste_in(&home.0, taste_request("planner")).unwrap()).unwrap();
+    assert_eq!(loaded, serde_json::json!({"text":"", "version":""}));
+    let mut request = save_request(&saved);
+    request.taste = Some(
+        serde_json::from_value(
+            serde_json::json!({"id":"planner", "text":"New taste.", "version":""}),
+        )
+        .unwrap(),
+    );
+    fs::write(&path, "Outside creation.").unwrap();
+    let before = snapshot(&home);
+    assert!(
+        save_roles_in(&home.0, request)
+            .unwrap_err()
+            .message
+            .contains("taste notes changed")
+    );
+    assert_eq!(snapshot(&home), before);
+    assert_eq!(fs::read_to_string(path).unwrap(), "Outside creation.");
+}
+
+#[test]
+fn new_roles_skip_removed_ids_and_orphaned_taste_files() {
+    let (home, _) = setup();
+    let mut map: serde_json::Value = serde_json::from_slice(&snapshot(&home)).unwrap();
+    map["facets"]["planner"]["weight"] = 3.into();
+    fs::write(
+        home.member().join("facets.json"),
+        serde_json::to_vec(&map).unwrap(),
+    )
+    .unwrap();
+    let current = roles_in(&home.0, slug()).unwrap();
+    let old_taste = fs::read(home.member().join("facets/planner.md")).unwrap();
+    let mut request = save_request(&current);
+    let at = request
+        .roles
+        .iter()
+        .position(|r| r.id.as_deref() == Some("planner"))
+        .unwrap();
+    let removed = request.roles.remove(at);
+    request.roles.push(RoleInput {
+        id: None,
+        label: "Planner!".into(),
+        kinds: removed.kinds,
+        skills: removed.skills,
+    });
+    let saved = save_roles_in(&home.0, request).unwrap();
+    let new_role = saved.roles.iter().find(|r| r.label == "Planner!").unwrap();
+    assert_eq!(new_role.id, "planner-2");
+    assert!(new_role.taste.is_none());
+    let map: serde_json::Value = serde_json::from_slice(&snapshot(&home)).unwrap();
+    assert!(map["facets"]["planner-2"].get("weight").is_none());
+    assert_eq!(
+        fs::read(home.member().join("facets/planner.md")).unwrap(),
+        old_taste
+    );
+    fs::write(home.member().join("facets/planner-3.md"), "Orphaned taste.").unwrap();
+    let mut request = save_request(&saved);
+    request.roles.push(RoleInput {
+        id: None,
+        label: "Planner".into(),
+        kinds: vec![],
+        skills: vec![],
+    });
+    let saved = save_roles_in(&home.0, request).unwrap();
+    assert_eq!(saved.roles.last().unwrap().id, "planner-4");
+    assert!(saved.roles.last().unwrap().taste.is_none());
+}
+
+#[test]
+fn a_role_id_longer_than_64_characters_is_refused_without_writes() {
+    let (home, saved) = setup();
+    let mut request = save_request(&saved);
+    request.roles[0].id = Some("a".repeat(65));
+    let before = snapshot(&home);
+    let taste_before = fs::read(home.member().join("facets/planner.md")).unwrap();
+    assert_eq!(
+        save_roles_in(&home.0, request).unwrap_err().message,
+        "A role's id can be at most 64 characters."
+    );
+    assert_eq!(snapshot(&home), before);
+    assert_eq!(
+        fs::read(home.member().join("facets/planner.md")).unwrap(),
+        taste_before
+    );
+}
+
+#[test]
+fn missing_decisions_names_the_decisions_file() {
+    let (home, _) = setup();
+    fs::remove_file(home.member().join("decisions.md")).unwrap();
+    let before = snapshot(&home);
+    let error = roles_in(&home.0, slug()).unwrap_err().message;
+    assert_eq!(
+        error,
+        "Voice couldn't read decisions.md. Make sure it is a plain UTF-8 file, then try again."
+    );
+    assert_eq!(snapshot(&home), before);
+}
+
+#[test]
+fn a_current_70_character_id_stays_savable() {
+    let (home, _) = setup();
+    let id = "a".repeat(70);
+    let mut map: serde_json::Value = serde_json::from_slice(&snapshot(&home)).unwrap();
+    let planner = map["facets"]
+        .as_object_mut()
+        .unwrap()
+        .remove("planner")
+        .unwrap();
+    map["facets"][&id] = planner;
+    fs::write(
+        home.member().join("facets.json"),
+        serde_json::to_vec(&map).unwrap(),
+    )
+    .unwrap();
+    let current = roles_in(&home.0, slug()).unwrap();
+    let saved = save_roles_in(&home.0, save_request(&current)).unwrap();
+    assert_eq!(saved.roles, current.roles);
+    let after: serde_json::Value = serde_json::from_slice(&snapshot(&home)).unwrap();
+    assert_eq!(after, map);
+}
+
+#[test]
+fn new_roles_skip_a_link_at_a_candidate_taste() {
+    use std::os::unix::fs::symlink;
+    let (home, current) = setup();
+    let target = home.member().join("facets/planner.md");
+    let before = fs::read(&target).unwrap();
+    symlink(&target, home.member().join("facets/planner-2.md")).unwrap();
+    let mut request = save_request(&current);
+    request.roles.push(RoleInput {
+        id: None,
+        label: "Planner".into(),
+        kinds: vec![],
+        skills: vec![],
+    });
+    let saved = save_roles_in(&home.0, request).unwrap();
+    assert_eq!(saved.roles.last().unwrap().id, "planner-3");
+    assert_eq!(fs::read(target).unwrap(), before);
+    assert!(
+        fs::symlink_metadata(home.member().join("facets/planner-2.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
     );
 }

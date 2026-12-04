@@ -71,13 +71,21 @@ fn roles_cli_lists_suggests_saves_and_reads_taste() {
     let plain = success(run(&home, &["roles", "suggest", "pebble"], None));
     assert!(plain.contains("planner\t"), "{plain}");
     assert!(plain.ends_with("Every kind and skill has a role or is shared.\n"));
+    let taste: Value = serde_json::from_str(&success(run(
+        &home,
+        &["roles", "taste", "pebble", "planner", "--json"],
+        None,
+    )))
+    .unwrap();
+    assert!(taste["text"].is_string());
+    assert!(!taste["version"].as_str().unwrap().is_empty());
     let mut request = json!({
         "version": suggested["version"], "skillsDir": suggested["skillsDir"],
         "roles": suggested["roles"].as_array().unwrap().iter().map(|role| json!({
             "id": role["id"], "label": role["label"], "kinds": role["kinds"], "skills": role["skills"]
         })).collect::<Vec<_>>(),
         "shared": [{"skill":"plain-words", "reason":"Useful everywhere."}],
-        "taste": {"id":"planner", "text":"Prefer small steps.\n"}
+        "taste": {"version": taste["version"], "id":"planner", "text":"Prefer small steps.\n"}
     });
     request["roles"][0]["label"] = json!("Careful planner");
     let saved = success(run(

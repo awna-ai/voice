@@ -8,32 +8,38 @@ import type { SharedSkill } from '../../types/generated/SharedSkill'
 import type { TasteInput } from '../../types/generated/TasteInput'
 import SkillSearch from './SkillSearch.vue'
 import { roleName, roleHelp, kindHelp, tasteHelp, tasteFileTail, tasteSize, words } from './words'
-const props = defineProps<{ assistant: Assistant; role: Role; roles: Role[]; originalRoles?: Role[]; shared: SharedSkill[]; skills: string[]; original?: Role; changed: boolean; disabled: boolean }>()
-const emit = defineEmits<{ rename: [label: string]; kind: [kind: string, target: string]; skill: [skill: string, target: string]; save: [taste: TasteInput | null]; taste: [taste: TasteInput]; remove: [] }>()
+const props = defineProps<{ assistant: Assistant; role: Role; roles: Role[]; originalRoles?: Role[]; shared: SharedSkill[]; skills: string[]; original?: Role; tasteRefused?: boolean; changed: boolean; disabled: boolean }>()
+const emit = defineEmits<{ rename: [label: string]; kind: [kind: string, target: string]; skill: [skill: string, target: string]; save: [taste: TasteInput | null]; taste: [id: string, taste: TasteInput | null]; reloaded: []; remove: [] }>()
 const backend = useBackend()
 const movingKind = ref('')
 const movingSkill = ref('')
 const editing = ref(false)
 const text = ref('')
 const loadedText = ref('')
+const loadedVersion = ref('')
 const submittedText = ref<string | null>(null)
 const loading = ref(false)
 const error = ref('')
 const others = computed(() => props.roles.filter(role => role.id !== props.role.id))
-watch(text, value => { if (editing.value) emit('taste', { id: props.role.id, text: value }) })
-watch(() => props.role.id, () => { editing.value = false; text.value = ''; loadedText.value = ''; error.value = '' })
+watch(text, () => { if (editing.value) emit('taste', props.role.id, pendingTaste()) })
+watch(() => props.role.id, () => { editing.value = false; text.value = ''; loadedText.value = ''; loadedVersion.value = ''; error.value = '' })
 watch(() => props.original, () => {
-  if (submittedText.value !== null) { loadedText.value = submittedText.value; submittedText.value = null }
+  if (submittedText.value !== null) { loadedText.value = submittedText.value; submittedText.value = null; editing.value = false }
 })
 watch(() => props.disabled, value => { if (!value) submittedText.value = null })
 async function editTaste() {
   if (props.disabled || loading.value) return
-  if (!props.role.taste) { editing.value = true; return }
+  error.value = ''
+  if (!props.role.taste) { text.value = ''; loadedText.value = ''; loadedVersion.value = ''; editing.value = true; return }
+  await reloadTaste()
+}
+async function reloadTaste() {
+  if (props.disabled || loading.value) return
   loading.value = true; error.value = ''
   const id = props.role.id
   try {
     const taste = await backend.readTaste({ slug: props.assistant.slug, id })
-    if (props.role.id === id) { text.value = taste.text; loadedText.value = taste.text; editing.value = true }
+    if (props.role.id === id) { text.value = taste.text; loadedText.value = taste.text; loadedVersion.value = taste.version; editing.value = true; emit('taste', id, null); emit('reloaded') }
   } catch (failure) { error.value = failureMessage(failure, words.tasteReadFailure) }
   finally { loading.value = false }
 }
@@ -47,11 +53,12 @@ function moveSkill(skill: string, event: Event) { const target = (event.target a
 function addKind(event: Event) { const select = event.target as HTMLSelectElement; if (select.value) emit('kind', select.value, props.role.id); select.value = '' }
 function save() {
   if (props.disabled || loading.value) return
-  submittedText.value = editing.value ? text.value : null
-  emit('save', editing.value ? { id: props.role.id, text: text.value } : null)
+  const taste = pendingTaste()
+  submittedText.value = taste ? taste.text : null
+  emit('save', taste)
 }
 function pendingTaste(): TasteInput | null {
-  return editing.value ? { id: props.role.id, text: text.value } : null
+  return hasUnsavedTaste() ? { id: props.role.id, text: text.value, version: loadedVersion.value } : null
 }
 function hasUnsavedTaste(): boolean {
   return editing.value && text.value !== loadedText.value
@@ -101,7 +108,7 @@ defineExpose({ pendingTaste, hasUnsavedTaste })
       </div>
       <template v-else-if="!editing"><p class="text-secondary mb-2">{{ words.noTaste }}</p><button type="button" class="btn btn-outline-primary mb-2" :disabled="disabled || loading" @click="editTaste">Write taste notes</button></template>
       <p v-if="loading" role="status">{{ words.readingTaste }}</p>
-      <template v-if="editing"><label class="visually-hidden" :for="`role-taste-${role.id}`">Taste notes</label><textarea :id="`role-taste-${role.id}`" v-model="text" :disabled="disabled || loading" class="form-control mb-2" rows="6" :aria-describedby="`taste-help-${role.id}`" /><div :id="`taste-help-${role.id}`" class="form-hint mb-2">{{ words.savedAs }} <code>facets/{{ role.id }}.md</code> {{ tasteFileTail(assistant.name) }}</div></template>
+      <template v-if="editing"><label class="visually-hidden" :for="`role-taste-${role.id}`">Taste notes</label><textarea :id="`role-taste-${role.id}`" v-model="text" :disabled="disabled || loading" class="form-control mb-2" rows="6" :aria-describedby="`taste-help-${role.id}`" /><button v-if="tasteRefused" type="button" class="btn btn-outline-secondary btn-sm mb-2" :disabled="disabled || loading" @click="reloadTaste">Open them again</button><div :id="`taste-help-${role.id}`" class="form-hint mb-2">{{ words.savedAs }} <code>facets/{{ role.id }}.md</code> {{ tasteFileTail(assistant.name) }}</div></template>
       <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
       <div class="d-flex flex-wrap gap-2 border-top pt-3 mt-3">
         <button type="button" class="btn btn-primary" :disabled="disabled || loading" @click="save">Save {{ role.label }}</button>

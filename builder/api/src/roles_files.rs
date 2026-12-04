@@ -59,10 +59,22 @@ fn plain_file(dir: &File, target: &CStr) -> io::Result<Option<File>> {
 
 pub(crate) struct Files {
     directory: File,
+    #[cfg(test)]
+    fail_map_rename: bool,
+    #[cfg(test)]
+    fail_taste_temporary: bool,
+    #[cfg(test)]
+    fail_taste_rename: bool,
 }
 impl Files {
     pub(crate) fn open(dir: &Path) -> io::Result<Self> {
         Ok(Self {
+            #[cfg(test)]
+            fail_map_rename: false,
+            #[cfg(test)]
+            fail_taste_temporary: false,
+            #[cfg(test)]
+            fail_taste_rename: false,
             directory: OpenOptions::new()
                 .read(true)
                 .custom_flags(DIRECTORY)
@@ -70,14 +82,19 @@ impl Files {
         })
     }
     fn tastes(&self, create: bool) -> io::Result<Option<File>> {
+        Ok(self.tastes_tracked(create)?.map(|(dir, _)| dir))
+    }
+    fn tastes_tracked(&self, create: bool) -> io::Result<Option<(File, bool)>> {
         if let Some(dir) = open_at(&self.directory, c"facets", DIRECTORY)? {
-            return Ok(Some(dir));
+            return Ok(Some((dir, false)));
         }
         if !create {
             return Ok(None);
         }
         // SAFETY: the member descriptor is live and the literal is a terminated name.
-        if unsafe { libc::mkdirat(self.directory.as_raw_fd(), c"facets".as_ptr(), 0o700) } < 0 {
+        let created =
+            unsafe { libc::mkdirat(self.directory.as_raw_fd(), c"facets".as_ptr(), 0o700) } == 0;
+        if !created {
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::AlreadyExists {
                 return Err(error);
@@ -85,7 +102,7 @@ impl Files {
         }
         open_at(&self.directory, c"facets", DIRECTORY)?
             .ok_or_else(invalid)
-            .map(Some)
+            .map(|dir| Some((dir, created)))
     }
     pub(crate) fn read_map(&self) -> io::Result<Option<Vec<u8>>> {
         let Some(mut file) = plain_file(&self.directory, c"facets.json")? else {
@@ -156,29 +173,61 @@ impl Files {
             return Err(invalid());
         }
         let target = taste_name(id)?;
-        let dir = self.tastes(true)?.ok_or_else(invalid)?;
-        let backup = match plain_file(&dir, &target)? {
-            Some(mut file) => {
-                let mut bytes = Vec::new();
-                file.read_to_end(&mut bytes)?;
-                Some(Temporary::new(&dir, &bytes)?)
-            }
-            None => None,
-        };
-        let mut taste_file = Temporary::new(&dir, text.as_bytes())?;
-        taste_file.rename(&target)?;
-        if let Err(error) = map_file.rename(c"facets.json") {
-            if let Some(mut backup) = backup {
-                backup.rename(&target)?;
-            } else {
-                // SAFETY: dir owns a live descriptor and target is a validated single filename.
-                if unsafe { libc::unlinkat(dir.as_raw_fd(), target.as_ptr(), 0) } < 0 {
-                    return Err(io::Error::last_os_error());
+        let (dir, created) = self.tastes_tracked(true)?.ok_or_else(invalid)?;
+        let written = (|| {
+            let backup = match plain_file(&dir, &target)? {
+                Some(mut file) => {
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes)?;
+                    Some(Temporary::new(&dir, &bytes)?)
                 }
+                None => None,
+            };
+            #[cfg(test)]
+            if self.fail_taste_temporary {
+                return Err(io::Error::other("test taste temporary failure"));
             }
-            return Err(error);
+            let mut taste_file = Temporary::new(&dir, text.as_bytes())?;
+            #[cfg(test)]
+            if self.fail_taste_rename {
+                return Err(io::Error::other("test taste rename failure"));
+            }
+            taste_file.rename(&target)?;
+            #[cfg(test)]
+            let renamed = if self.fail_map_rename {
+                Err(io::Error::other("test map rename failure"))
+            } else {
+                map_file.rename(c"facets.json")
+            };
+            #[cfg(not(test))]
+            let renamed = map_file.rename(c"facets.json");
+            if let Err(error) = renamed {
+                if let Some(mut backup) = backup {
+                    backup.rename(&target)?;
+                } else {
+                    // SAFETY: dir owns a live descriptor and target is a validated single filename.
+                    if unsafe { libc::unlinkat(dir.as_raw_fd(), target.as_ptr(), 0) } < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                return Err(error);
+            }
+            Ok(())
+        })();
+        if written.is_err() && created {
+            // SAFETY: the descriptor is live; AT_REMOVEDIR removes only an empty folder.
+            if unsafe {
+                libc::unlinkat(
+                    self.directory.as_raw_fd(),
+                    c"facets".as_ptr(),
+                    libc::AT_REMOVEDIR,
+                )
+            } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
         }
-        Ok(())
+        written
     }
 }
 
@@ -262,26 +311,69 @@ mod tests {
         fs,
         os::unix::fs::{PermissionsExt, symlink},
         path::PathBuf,
-        sync::atomic::{AtomicUsize, Ordering},
     };
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     struct Scratch(PathBuf);
     impl Scratch {
         fn new() -> Self {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/task-homes")
-                .join(format!(
-                    "roles-files-{}-{}",
-                    std::process::id(),
-                    NEXT.fetch_add(1, Ordering::Relaxed)
-                ));
-            fs::create_dir_all(&path).unwrap();
+            let path = std::env::temp_dir().join(format!(
+                "voice-api-roles-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            let path = path.canonicalize().unwrap();
             Self(path)
         }
     }
+
     impl Drop for Scratch {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_writes_restore_taste_and_removes_only_new_empty_folder() {
+        for failure in ["temporary", "taste", "map"] {
+            for (folder_exists, taste_exists) in [(true, true), (true, false), (false, false)] {
+                let scratch = Scratch::new();
+                fs::write(scratch.0.join("facets.json"), b"old map").unwrap();
+                if folder_exists {
+                    fs::create_dir(scratch.0.join("facets")).unwrap();
+                }
+                if taste_exists {
+                    fs::write(scratch.0.join("facets/planner.md"), b"old taste").unwrap();
+                }
+                let mut files = Files::open(&scratch.0).unwrap();
+                files.fail_map_rename = failure == "map";
+                files.fail_taste_temporary = failure == "temporary";
+                files.fail_taste_rename = failure == "taste";
+                assert!(
+                    files
+                        .write(b"new map", Some(("planner", "new taste")))
+                        .is_err()
+                );
+                assert_eq!(fs::read(scratch.0.join("facets.json")).unwrap(), b"old map");
+                if taste_exists {
+                    assert_eq!(
+                        fs::read(scratch.0.join("facets/planner.md")).unwrap(),
+                        b"old taste"
+                    );
+                } else {
+                    assert!(!scratch.0.join("facets/planner.md").exists());
+                }
+                assert_eq!(scratch.0.join("facets").exists(), folder_exists);
+                if folder_exists {
+                    assert_eq!(
+                        fs::read_dir(scratch.0.join("facets")).unwrap().count(),
+                        usize::from(taste_exists)
+                    );
+                }
+                assert_eq!(
+                    fs::read_dir(&scratch.0).unwrap().count(),
+                    1 + usize::from(folder_exists)
+                );
+            }
         }
     }
 

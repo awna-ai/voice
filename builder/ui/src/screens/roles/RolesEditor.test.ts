@@ -29,7 +29,7 @@ it('keeps the draft after a refused save and renders the plain backend sentence'
 })
 
 it('reads taste only on request, edits it and shows its file by id', async () => {
-  const backend = fakeBackend({ readTaste: vi.fn().mockResolvedValue({ text: 'Keep it clear.' }), saveRoles: vi.fn().mockResolvedValue(roleMap()) })
+  const backend = fakeBackend({ readTaste: vi.fn().mockResolvedValue({ text: 'Keep it clear.', version: 'taste-version' }), saveRoles: vi.fn().mockResolvedValue(roleMap()) })
   const wrapper = screen(RolesEditor, backend, { assistant, roles: roleMap(), mode: 'manage' })
   expect(backend.readTaste).not.toHaveBeenCalled()
   await button(wrapper, 'Edit taste notes').trigger('click'); await flushPromises()
@@ -39,7 +39,7 @@ it('reads taste only on request, edits it and shows its file by id', async () =>
   await button(wrapper, 'Show the file').trigger('click'); await flushPromises()
   expect(backend.showTasteFile).toHaveBeenCalledWith({ slug: assistant.slug, id: 'designer' })
   await button(wrapper, 'Save Designer').trigger('click'); await flushPromises()
-  expect(backend.saveRoles).toHaveBeenCalledWith(expect.objectContaining({ taste: { id: 'designer', text: 'Use quiet colours.' } }))
+  expect(backend.saveRoles).toHaveBeenCalledWith(expect.objectContaining({ taste: { id: 'designer', text: 'Use quiet colours.', version: 'taste-version' } }))
 })
 
 it('removes a role by moving its kinds and skills to the chosen role', async () => {
@@ -130,4 +130,34 @@ it('shares an unowned skill, opens shared skills and keeps its reason input whil
   await reason.setValue('Every role writes.')
   expect(wrapper.get<HTMLInputElement>('[aria-label="Why release-notes is shared"]').element.value).toBe('Every role writes.')
   expect(backend.saveRoles).not.toHaveBeenCalled()
+})
+
+it('omits unchanged taste, sends the loaded version for edits, and keeps a refused draft', async () => {
+  const message = "Designer's taste notes changed since you opened them. Open them again, then save."
+  const backend = fakeBackend({
+    readTaste: vi.fn().mockResolvedValue({ text: 'Keep it clear.', version: 'taste-version' }),
+    saveRoles: vi.fn().mockResolvedValue(roleMap()),
+  })
+  const wrapper = screen(RolesEditor, backend, { assistant, roles: roleMap(), mode: 'manage' })
+  await button(wrapper, 'Edit taste notes').trigger('click'); await flushPromises()
+  await button(wrapper, 'Save Designer').trigger('click'); await flushPromises()
+  expect(backend.saveRoles).toHaveBeenLastCalledWith(expect.objectContaining({ taste: null }))
+  await wrapper.get('textarea').setValue('Use quiet colours.')
+  vi.mocked(backend.saveRoles).mockRejectedValueOnce({ message })
+  await button(wrapper, 'Save Designer').trigger('click'); await flushPromises()
+  expect(backend.saveRoles).toHaveBeenLastCalledWith(expect.objectContaining({ taste: { id: 'designer', text: 'Use quiet colours.', version: 'taste-version' } }))
+  expect(wrapper.get('.alert-danger').text()).toBe(message)
+  expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('Use quiet colours.')
+  expect(wrapper.text()).toContain('Not saved yet')
+  vi.mocked(backend.readTaste).mockResolvedValueOnce({ text: 'The file changed.', version: 'new-version' })
+  const reopen = button(wrapper, 'Open them again')
+  expect(reopen.classes()).toEqual(expect.arrayContaining(['btn', 'btn-outline-secondary', 'btn-sm']))
+  await reopen.trigger('click'); await flushPromises()
+  expect(backend.readTaste).toHaveBeenLastCalledWith({ slug: assistant.slug, id: 'designer' })
+  expect(backend.readTaste).toHaveBeenCalledTimes(2)
+  expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('The file changed.')
+  expect(wrapper.findAll('button').some(item => item.text() === 'Open them again')).toBe(false)
+  await wrapper.get('textarea').setValue('A fresh edit.')
+  await button(wrapper, 'Save Designer').trigger('click'); await flushPromises()
+  expect(backend.saveRoles).toHaveBeenLastCalledWith(expect.objectContaining({ taste: { id: 'designer', text: 'A fresh edit.', version: 'new-version' } }))
 })

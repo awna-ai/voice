@@ -187,3 +187,30 @@ fn invalid_facet_ids_use_plain_single_quotes() {
 fn sections_accept_cr_only_decisions_files() {
     assert_eq!(sections("# Decisions\r## By kind of question\r### scope\rText\r### other\r## Later\r### ignored\r").unwrap(), vec!["scope", "other"]);
 }
+
+#[test]
+fn suggestion_keeps_shared_reasons_and_missing_owned_skills() {
+    let template = parse(br#"{"version":1,"facets":{"planner":{"label":"Planner","categories":["scope"],"skills":["gone"]}},"exempt_skills":{"old":"Every role uses it."}}"#).unwrap();
+    let suggested = suggest(
+        &template,
+        &["scope".into()],
+        &["old".into(), "new".into()],
+        "skills",
+    );
+    assert_eq!(suggested.exempt_skills, template.exempt_skills);
+    assert!(
+        suggested
+            .facets
+            .iter()
+            .any(|(_, f)| f.skills.contains(&"gone".into()))
+    );
+    assert!(
+        check(
+            &suggested,
+            &["scope".into()],
+            Some(&["old".into(), "new".into()])
+        )
+        .problems
+        .is_empty()
+    );
+}

@@ -233,7 +233,6 @@ fn matches(a: &str, b: &str) -> bool {
 pub fn suggest(template: &FacetMap, known: &[String], skills: &[String], dir: &str) -> FacetMap {
     let mut map = template.clone();
     map.skills_dir = Some(dir.into());
-    map.exempt_skills.clear();
     for (_, facet) in &mut map.facets {
         facet.categories.retain(|c| known.contains(c));
         facet.skills.clear();
@@ -262,9 +261,19 @@ pub fn suggest(template: &FacetMap, known: &[String], skills: &[String], dir: &s
         }
     }
     let mut sorted = skills.to_vec();
+    sorted.extend(
+        template
+            .facets
+            .iter()
+            .flat_map(|(_, f)| f.skills.iter())
+            .cloned(),
+    );
     sorted.sort();
     sorted.dedup();
     for skill in sorted {
+        if map.exempt_skills.iter().any(|(shared, _)| shared == &skill) {
+            continue;
+        }
         let skill_words = words(&skill);
         let mut best = fallback(&map);
         let mut best_score = 0;

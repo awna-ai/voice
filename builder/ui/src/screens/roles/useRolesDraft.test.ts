@@ -20,7 +20,7 @@ it('recomputes every ownership problem from the current draft instead of trustin
   value.roles[1]!.kinds = ['layout', 'mystery']
   value.roles[0]!.skills = ['design-guide', 'design-guide', 'planning']
   value.roles[1]!.skills.push('design-guide')
-  value.check.problems = [{ kind: 'noSkillsFolder', path: '~/.claude/skills' }]
+  value.check.problems = [{ kind: 'noSkillsFolder', name: 'Pebble', path: '~/.claude/skills' }]
   const { state } = draft(value)
   expect(state.check.value.passed).toBe(false)
   expect(state.check.value.problems).toEqual(expect.arrayContaining([
@@ -34,12 +34,12 @@ it('recomputes every ownership problem from the current draft instead of trustin
     { kind: 'listedTwice', id: 'designer', field: 'category', value: 'layout' },
     { kind: 'listedTwice', id: 'designer', field: 'skill', value: 'design-guide' },
     { kind: 'unownedSkill', skill: 'release-notes' },
-    { kind: 'noSkillsFolder', path: '~/.claude/skills' },
+    { kind: 'noSkillsFolder', name: 'Pebble', path: '~/.claude/skills' },
   ]))
   expect(state.check.value.skills).toBe(3)
   state.roles.value = roleMap().roles
   state.moveSkill('release-notes', 'designer')
-  expect(state.check.value.problems).toEqual([{ kind: 'noSkillsFolder', path: '~/.claude/skills' }])
+  expect(state.check.value.problems).toEqual([{ kind: 'noSkillsFolder', name: 'Pebble', path: '~/.claude/skills' }])
 })
 
 it('does not invent discovered skills when compartments skip the folder', () => {
@@ -98,12 +98,12 @@ it('clones explicit add-role inputs and taste before calling the backend', async
   const backend = fakeBackend({ saveRoles: vi.fn().mockReturnValue(pending.promise) })
   const { state } = draft(roleMap(), backend)
   const inputs: RoleInput[] = [{ id: null, label: 'Builder', kinds: ['layout', 'scope'], skills: ['design-guide', 'research-methods'] }]
-  const taste = { id: 'designer', text: 'Keep the key decision first.' }
+  const taste = { id: 'designer', text: 'Keep the key decision first.', version: 'taste-version' }
   const saving = state.save(taste, inputs)
   inputs[0]!.kinds.push('later')
   taste.text = 'Changed later.'
   expect(vi.mocked(backend.saveRoles).mock.calls[0]![0]).toMatchObject({
-    roles: [{ kinds: ['layout', 'scope'] }], taste: { text: 'Keep the key decision first.' },
+    roles: [{ kinds: ['layout', 'scope'] }], taste: { text: 'Keep the key decision first.', version: 'taste-version' },
   })
   pending.resolve(roleMap())
   expect(await saving).toBe(true)

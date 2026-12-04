@@ -43,7 +43,7 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     roles: vi.fn().mockResolvedValue(roles),
     suggestRoles: vi.fn().mockResolvedValue(roles),
     saveRoles: vi.fn().mockResolvedValue(roles),
-    readTaste: vi.fn().mockResolvedValue({ text: '' }),
+    readTaste: vi.fn().mockResolvedValue({ text: '', version: '' }),
     showTasteFile: vi.fn().mockResolvedValue(undefined),
     listSkills: vi.fn().mockResolvedValue({ skills: [], notes: [] }),
     agreeSkills: vi.fn().mockResolvedValue({ skills: [], notes: [] }),

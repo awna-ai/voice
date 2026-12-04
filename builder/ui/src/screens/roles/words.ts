@@ -29,7 +29,7 @@ export function problemSentence(problem: RolesProblem, roles: Role[]): string {
     case 'skillOwnedAndShared': return `${problem.skill} is in ${labels(problem.ids)} and is also shared.`
     case 'listedTwice': return `${problem.value} is listed twice in ${label(problem.id)}.`
     case 'unownedSkill': return `${problem.skill} has no role.`
-    case 'noSkillsFolder': return 'Voice could not find the skills folder.'
+    case 'noSkillsFolder': return `The skills folder ${problem.name}'s roles name is missing. Make that folder again, or ask whoever set it up, then save.`
   }
 }
 

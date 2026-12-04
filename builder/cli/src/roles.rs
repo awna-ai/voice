@@ -23,12 +23,14 @@ pub enum RolesCommand {
         #[arg(long, required = true)]
         stdin: bool,
     },
-    /// Read a role's taste, or reveal its file
+    /// Read a role's taste (--json includes its version), or reveal its file
     Taste {
         slug: String,
         id: String,
         #[arg(long)]
         show: bool,
+        #[arg(long, conflicts_with = "show")]
+        json: bool,
     },
 }
 
@@ -79,15 +81,25 @@ pub fn run(command: RolesCommand) -> Result<ExitCode> {
                 false,
             )
         }
-        RolesCommand::Taste { slug, id, show } => {
+        RolesCommand::Taste {
+            slug,
+            id,
+            show,
+            json,
+        } => {
             let request = dto::TasteRequest { slug, id };
             if show {
                 roles::show_taste_file(request).map_err(failure)?;
             } else {
-                print!(
-                    "{}",
-                    roles::read_taste_in(&home, request).map_err(failure)?.text
-                );
+                let taste = roles::read_taste_in(&home, request).map_err(failure)?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&taste).expect("serializable taste")
+                    );
+                } else {
+                    print!("{}", taste.text);
+                }
             }
             return Ok(ExitCode::SUCCESS);
         }

@@ -72,7 +72,7 @@ pub(super) fn run(
     let problems = checked
         .problems
         .into_iter()
-        .map(problem)
+        .map(|p| problem(p, &member.name))
         .collect::<Vec<_>>();
     let found = skills.unwrap_or_else(|| owned(Some(map)));
     Ok((
@@ -87,7 +87,7 @@ pub(super) fn run(
         found,
     ))
 }
-fn problem(problem: Problem) -> dto::RolesProblem {
+fn problem(problem: Problem, name: &str) -> dto::RolesProblem {
     use dto::RolesProblem as P;
     match problem {
         Problem::UnownedCategory(category) => P::UnownedCategory { category },
@@ -97,7 +97,10 @@ fn problem(problem: Problem) -> dto::RolesProblem {
         Problem::SkillOwnedAndShared(skill, ids) => P::SkillOwnedAndShared { skill, ids },
         Problem::ListedTwice(id, field, value) => P::ListedTwice { id, field, value },
         Problem::UnownedSkill(skill) => P::UnownedSkill { skill },
-        Problem::NoSkillsFolder(path) => P::NoSkillsFolder { path },
+        Problem::NoSkillsFolder(path) => P::NoSkillsFolder {
+            path,
+            name: name.into(),
+        },
     }
 }
 pub(super) fn sentences(problems: &[dto::RolesProblem], map: &FacetMap) -> String {
@@ -140,7 +143,7 @@ pub(super) fn sentences_with_labels(
             P::UnownedSkill { skill } => {
                 format!("{skill} needs a role, or share it with every role.")
             }
-            P::NoSkillsFolder { .. } => "The skills folder is missing or isn't a folder.".into(),
+            P::NoSkillsFolder { name, .. } => format!("The skills folder {name}'s roles name is missing. Make that folder again, or ask whoever set it up, then save."),
         })
         .collect::<Vec<_>>()
         .join(" ")

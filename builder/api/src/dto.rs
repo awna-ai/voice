@@ -91,6 +91,7 @@ pub enum RolesProblem {
         skill: String,
     },
     NoSkillsFolder {
+        name: String,
         path: String,
     },
 }
@@ -130,6 +131,7 @@ pub struct RoleInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct TasteInput {
+    pub version: String,
     pub id: String,
     pub text: String,
 }
@@ -146,6 +148,7 @@ pub struct TasteRequest {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TasteText {
+    pub version: String,
     pub text: String,
 }
 

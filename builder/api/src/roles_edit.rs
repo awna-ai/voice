@@ -1,11 +1,12 @@
 //! Validate a requested role map while preserving keys the app does not edit.
-use super::{Result, checks, dto, failure};
+use super::{Files, Result, checks, dto, failure};
 use std::collections::HashSet;
 use voice_core::facets::{self, Facet, FacetMap};
 
 pub(super) fn build(
     current: Option<&FacetMap>,
     request: &dto::SaveRolesRequest,
+    files: &Files,
 ) -> Result<FacetMap> {
     let mut map = current.cloned().unwrap_or_else(|| FacetMap {
         version: 1,
@@ -27,12 +28,20 @@ pub(super) fn build(
     }
     let mut used = HashSet::new();
     for role in &request.roles {
+        if role
+            .id
+            .as_ref()
+            .is_some_and(|id| id.len() > 64 && !map.facets.iter().any(|(current, _)| current == id))
+        {
+            return Err(failure("A role's id can be at most 64 characters."));
+        }
         if let Some(id) = &role.id
             && (!facets::valid_id(id) || !used.insert(id.clone()))
         {
             return Err(failure("Each role needs its own valid id."));
         }
     }
+    used.extend(map.facets.iter().map(|(id, _)| id.clone()));
     let mut roles = Vec::new();
     for role in &request.roles {
         let label = role.label.trim();
@@ -46,7 +55,10 @@ pub(super) fn build(
                 "A role's name needs 1 to 40 characters on one line, without control characters.",
             ));
         }
-        let id = role.id.clone().unwrap_or_else(|| new_id(label, &mut used));
+        let id = match &role.id {
+            Some(id) => id.clone(),
+            None => new_id(label, &mut used, files)?,
+        };
         let extra = map
             .facets
             .iter()
@@ -99,7 +111,7 @@ pub(super) fn build(
     }
     Ok(map)
 }
-fn new_id(label: &str, used: &mut HashSet<String>) -> String {
+fn new_id(label: &str, used: &mut HashSet<String>, files: &Files) -> Result<String> {
     let mut base = String::new();
     let mut separator = false;
     for c in label.chars() {
@@ -118,9 +130,10 @@ fn new_id(label: &str, used: &mut HashSet<String>) -> String {
     }
     let mut id = base.clone();
     let mut suffix = 2;
-    while !used.insert(id.clone()) {
+    while used.contains(&id) || !matches!(files.taste_metadata(&id), Ok(None)) {
         id = format!("{base}-{suffix}");
         suffix += 1;
     }
-    id
+    used.insert(id.clone());
+    Ok(id)
 }

@@ -76,7 +76,7 @@ impl Current {
             .as_ref()
             .map(|c| c.categories.clone())
             .unwrap_or_default();
-        let text = files.read_decisions().map_err(|_| failure(READ))?;
+        let text = files.read_decisions().map_err(|_| failure("Voice couldn't read decisions.md. Make sure it is a plain UTF-8 file, then try again."))?;
         kinds.extend(facets::sections(&text).map_err(|_| {
             failure(
                 "The decisions file needs a By kind of question section before you can edit roles.",
@@ -180,7 +180,7 @@ pub fn suggest_roles_in(home: &Path, request: dto::SlugRequest) -> Result<dto::R
                 .then_some("~/.claude/skills")
         });
     // A compartment map suppresses discovery, including the default skills folder.
-    let skills = if has_compartment_map(&current.member) {
+    let mut skills = if has_compartment_map(&current.member) {
         checks::owned(current.map.as_ref())
     } else {
         let path = facets::expand_home(skills_dir.unwrap_or("~/.claude/skills"), home);
@@ -197,12 +197,16 @@ pub fn suggest_roles_in(home: &Path, request: dto::SlugRequest) -> Result<dto::R
             Err(_) => return Err(failure(READ)),
         }
     };
+    skills.extend(checks::owned(current.map.as_ref()));
     let template = voice_core::template::FILES
         .iter()
         .find(|(name, _)| *name == "facets.json")
         .expect("embedded facet template")
         .1;
-    let template = facets::parse(template.as_bytes()).expect("valid embedded facet template");
+    let mut template = facets::parse(template.as_bytes()).expect("valid embedded facet template");
+    if let Some(current) = &current.map {
+        template.exempt_skills = current.exempt_skills.clone();
+    }
     let mut map = facets::suggest(
         &template,
         &current.kinds,
@@ -223,7 +227,7 @@ pub fn save_roles_in(home: &Path, request: dto::SaveRolesRequest) -> Result<dto:
             current.member.name
         )));
     }
-    let map = edit::build(current.map.as_ref(), &request)?;
+    let map = edit::build(current.map.as_ref(), &request, &current.files)?;
     let ids = map
         .facets
         .iter()
@@ -236,6 +240,24 @@ pub fn save_roles_in(home: &Path, request: dto::SaveRolesRequest) -> Result<dto:
     let (check, _) = checks::run(home, &current.member, Some(&map), &current.kinds)?;
     if !check.passed {
         return Err(failure(&checks::sentences(&check.problems, &map)));
+    }
+    if let Some(taste) = &request.taste {
+        let bytes = current.files.taste(&taste.id).map_err(|_| failure(TASTE))?;
+        let version = bytes
+            .as_ref()
+            .map(|(b, _)| format!("{:x}", Sha256::digest(b)))
+            .unwrap_or_default();
+        if taste.version != version {
+            let label = current
+                .map
+                .as_ref()
+                .and_then(|m| m.facets.iter().find(|(id, _)| id == &taste.id))
+                .map(|(_, f)| f.label.as_str())
+                .unwrap_or("That role");
+            return Err(failure(&format!(
+                "{label}'s taste notes changed since you opened them. Open them again, then save."
+            )));
+        }
     }
     let taste = request
         .taste
@@ -253,16 +275,20 @@ pub fn save_roles_in(home: &Path, request: dto::SaveRolesRequest) -> Result<dto:
 pub fn read_taste_in(home: &Path, request: dto::TasteRequest) -> Result<dto::TasteText> {
     let current = Current::load(home, &request.slug)?;
     require_role(&current, &request.id)?;
-    let (bytes, _) = current
+    let taste = current
         .files
         .taste(&request.id)
-        .map_err(|_| failure(TASTE))?
-        .ok_or_else(|| failure("That role has no taste file yet."))?;
+        .map_err(|_| failure(TASTE))?;
+    let version = taste
+        .as_ref()
+        .map(|(bytes, _)| format!("{:x}", Sha256::digest(bytes)))
+        .unwrap_or_default();
+    let bytes = taste.map(|(bytes, _)| bytes).unwrap_or_default();
     let text = String::from_utf8(bytes).map_err(|_| failure(TASTE))?;
     if text.contains('\0') {
         return Err(failure(TASTE));
     }
-    Ok(dto::TasteText { text })
+    Ok(dto::TasteText { text, version })
 }
 fn require_role(current: &Current, id: &str) -> Result<()> {
     if !facets::valid_id(id)
