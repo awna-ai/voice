@@ -73,7 +73,7 @@ it('offers reopening on the refused role when saving several tastes stops partwa
   const backend = fakeBackend({
     suggestRoles: vi.fn().mockResolvedValue(roleMap()),
     readTaste: vi.fn().mockResolvedValue({ text: 'Keep it simple.', version: 'taste-version' }),
-    saveRoles: vi.fn().mockResolvedValueOnce({ ...roleMap(), version: 'saved-version' }).mockRejectedValueOnce({ message: 'Open them again, then save.' }).mockResolvedValue(roleMap()),
+    saveRoles: vi.fn().mockResolvedValueOnce({ ...roleMap(), version: 'saved-version' }).mockRejectedValueOnce({ message: "Research's taste notes changed since you opened them. Open them again, then save." }).mockResolvedValue(roleMap()),
   })
   const wrapper = screen(SuggestRoles, backend, { assistant }); await flushPromises()
   await button(wrapper, 'Change them first').trigger('click')
@@ -106,7 +106,7 @@ it('drops the pending taste when reopening returns exactly the refused draft', a
   const backend = fakeBackend({
     suggestRoles: vi.fn().mockResolvedValue(roleMap()),
     readTaste: vi.fn().mockResolvedValueOnce({ text: 'Old taste.', version: 'old-version' }).mockResolvedValueOnce({ text: 'Same draft.', version: 'new-version' }),
-    saveRoles: vi.fn().mockRejectedValueOnce({ message: 'Open them again, then save.' }).mockResolvedValue(roleMap()),
+    saveRoles: vi.fn().mockRejectedValueOnce({ message: "Designer's taste notes changed since you opened them. Open them again, then save." }).mockResolvedValue(roleMap()),
   })
   const wrapper = screen(SuggestRoles, backend, { assistant }); await flushPromises()
   await button(wrapper, 'Change them first').trigger('click')

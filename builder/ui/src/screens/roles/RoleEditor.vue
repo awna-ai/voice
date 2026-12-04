@@ -8,8 +8,8 @@ import type { SharedSkill } from '../../types/generated/SharedSkill'
 import type { TasteInput } from '../../types/generated/TasteInput'
 import SkillSearch from './SkillSearch.vue'
 import { roleName, roleHelp, kindHelp, tasteHelp, tasteFileTail, tasteSize, words } from './words'
-const props = defineProps<{ assistant: Assistant; role: Role; roles: Role[]; originalRoles?: Role[]; shared: SharedSkill[]; skills: string[]; original?: Role; tasteRefused?: boolean; changed: boolean; disabled: boolean }>()
-const emit = defineEmits<{ rename: [label: string]; kind: [kind: string, target: string]; skill: [skill: string, target: string]; save: [taste: TasteInput | null]; taste: [id: string, taste: TasteInput | null]; reloaded: []; remove: [] }>()
+const props = defineProps<{ assistant: Assistant; role: Role; roles: Role[]; originalRoles?: Role[]; shared: SharedSkill[]; skills: string[]; original?: Role; savedTaste?: string; tasteRefused?: boolean; changed: boolean; disabled: boolean }>()
+const emit = defineEmits<{ rename: [label: string]; kind: [kind: string, target: string]; skill: [skill: string, target: string]; save: [taste: TasteInput | null]; taste: [id: string, taste: TasteInput | null]; reloaded: [id: string]; remove: [] }>()
 const backend = useBackend()
 const movingKind = ref('')
 const movingSkill = ref('')
@@ -26,6 +26,9 @@ watch(() => props.role.id, () => { editing.value = false; text.value = ''; loade
 watch(() => props.original, () => {
   if (submittedText.value !== null) { loadedText.value = submittedText.value; submittedText.value = null; editing.value = false }
 })
+watch(() => props.savedTaste, value => {
+  if (value !== undefined) { loadedText.value = value; submittedText.value = null; editing.value = false }
+})
 watch(() => props.disabled, value => { if (!value) submittedText.value = null })
 async function editTaste() {
   if (props.disabled || loading.value) return
@@ -39,7 +42,7 @@ async function reloadTaste() {
   const id = props.role.id
   try {
     const taste = await backend.readTaste({ slug: props.assistant.slug, id })
-    if (props.role.id === id) { text.value = taste.text; loadedText.value = taste.text; loadedVersion.value = taste.version; editing.value = true; emit('taste', id, null); emit('reloaded') }
+    if (props.role.id === id) { text.value = taste.text; loadedText.value = taste.text; loadedVersion.value = taste.version; editing.value = true; emit('taste', id, null); emit('reloaded', id) }
   } catch (failure) { error.value = failureMessage(failure, words.tasteReadFailure) }
   finally { loading.value = false }
 }

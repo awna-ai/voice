@@ -161,3 +161,75 @@ it('omits unchanged taste, sends the loaded version for edits, and keeps a refus
   await button(wrapper, 'Save Designer').trigger('click'); await flushPromises()
   expect(backend.saveRoles).toHaveBeenLastCalledWith(expect.objectContaining({ taste: { id: 'designer', text: 'A fresh edit.', version: 'new-version' } }))
 })
+
+it.each(['designer', 'research'])('acknowledges saved taste after a partial save with %s active', async active => {
+  const backend = fakeBackend({
+    readTaste: vi.fn().mockResolvedValue({ text: 'Keep it clear.', version: 'taste-version' }),
+    saveRoles: vi.fn().mockResolvedValueOnce({ ...roleMap(), version: 'saved-version' })
+      .mockRejectedValue({ message: "Research's taste notes changed since you opened them. Open them again, then save." }),
+  })
+  const wrapper = screen(RolesEditor, backend, { assistant, roles: roleMap(), mode: 'suggestion' })
+  await button(wrapper, 'Edit taste notes').trigger('click'); await flushPromises()
+  await wrapper.get('textarea').setValue('Use quiet colours.')
+  await wrapper.get('.list-group button:nth-child(2)').trigger('click')
+  await button(wrapper, 'Write taste notes').trigger('click')
+  await wrapper.get('textarea').setValue('Explain the evidence.')
+  if (active === 'designer') await wrapper.get('.list-group button:first-child').trigger('click')
+  await wrapper.vm.useRoles(); await flushPromises()
+  expect(backend.saveRoles).toHaveBeenCalledTimes(2)
+  expect(wrapper.emitted('saved')).toBeUndefined()
+  await wrapper.get('.list-group button:first-child').trigger('click')
+  expect(wrapper.get('.col-8').text()).not.toContain('Not saved yet')
+  expect(wrapper.find('textarea').exists()).toBe(false)
+  await wrapper.vm.useRoles(); await flushPromises()
+  expect(backend.saveRoles).toHaveBeenCalledTimes(3)
+  expect(vi.mocked(backend.saveRoles).mock.calls.map(([request]) => request.taste?.id)).toEqual(['designer', 'research', 'research'])
+  expect(backend.saveRoles).toHaveBeenLastCalledWith(expect.objectContaining({ version: 'saved-version', taste: { id: 'research', text: 'Explain the evidence.', version: '' } }))
+})
+
+it.each([
+  ['design-guide has no role.', false],
+  ["Example's roles changed since you opened them. Look again.", false],
+  ["Designer's taste notes changed since you opened them. Open them again, then save.", true],
+])('offers to reopen taste only for a stale-taste refusal: %s', async (message, reopen) => {
+  const backend = fakeBackend({
+    readTaste: vi.fn().mockResolvedValue({ text: 'Keep it clear.', version: 'taste-version' }),
+    saveRoles: vi.fn().mockRejectedValue({ message }),
+  })
+  const wrapper = screen(RolesEditor, backend, { assistant, roles: roleMap(), mode: 'manage' })
+  await button(wrapper, 'Edit taste notes').trigger('click'); await flushPromises()
+  await wrapper.get('textarea').setValue('Use quiet colours.')
+  await button(wrapper, 'Save Designer').trigger('click'); await flushPromises()
+  expect(wrapper.get('.alert-danger').text()).toBe(message)
+  expect(wrapper.findAll('button').some(item => item.text() === 'Open them again')).toBe(reopen)
+})
+
+it('clears a late reload refusal by its role id while another role is selected', async () => {
+  const map = roleMap()
+  map.roles[1]!.taste = { file: 'facets/research.md', bytes: 12, changedOn: '2026-12-04' }
+  const backend = fakeBackend({
+    readTaste: vi.fn().mockResolvedValue({ text: 'Keep it clear.', version: 'taste-version' }),
+    saveRoles: vi.fn()
+      .mockRejectedValueOnce({ message: "Designer's taste notes changed since you opened them. Open them again, then save." })
+      .mockRejectedValueOnce({ message: "Research's taste notes changed since you opened them. Open them again, then save." }),
+  })
+  const wrapper = screen(RolesEditor, backend, { assistant, roles: map, mode: 'manage' })
+  for (const [index, label] of [[1, 'Designer'], [2, 'Research']] as const) {
+    await wrapper.get(`.list-group button:nth-child(${index})`).trigger('click')
+    await button(wrapper, 'Edit taste notes').trigger('click'); await flushPromises()
+    await wrapper.get('textarea').setValue('Use quiet colours.')
+    await button(wrapper, `Save ${label}`).trigger('click'); await flushPromises()
+    expect(button(wrapper, 'Open them again')).toBeDefined()
+  }
+  let finish!: (taste: { text: string; version: string }) => void
+  vi.mocked(backend.readTaste).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await wrapper.get('.list-group button:first-child').trigger('click')
+  await button(wrapper, 'Open them again').trigger('click')
+  await wrapper.get('.list-group button:nth-child(2)').trigger('click')
+  finish({ text: 'New notes.', version: 'new-version' }); await flushPromises()
+  expect(wrapper.get('[aria-current="true"] .fw-bold').text()).toBe('Research')
+  expect(wrapper.findAll('button').some(item => item.text() === 'Open them again')).toBe(true)
+  await wrapper.get('.list-group button:first-child').trigger('click')
+  expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('New notes.')
+  expect(wrapper.findAll('button').some(item => item.text() === 'Open them again')).toBe(false)
+})

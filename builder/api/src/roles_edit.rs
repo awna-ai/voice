@@ -1,5 +1,5 @@
 //! Validate a requested role map while preserving keys the app does not edit.
-use super::{Files, Result, checks, dto, failure};
+use super::{Files, READ, Result, checks, dto, failure};
 use std::collections::HashSet;
 use voice_core::facets::{self, Facet, FacetMap};
 
@@ -128,12 +128,24 @@ fn new_id(label: &str, used: &mut HashSet<String>, files: &Files) -> Result<Stri
     if !facets::valid_id(&base) {
         base = "role".into();
     }
-    let mut id = base.clone();
-    let mut suffix = 2;
-    while used.contains(&id) || !matches!(files.taste_metadata(&id), Ok(None)) {
-        id = format!("{base}-{suffix}");
-        suffix += 1;
+    for suffix in 1..=1000 {
+        let id = if suffix == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        if used.contains(&id) {
+            continue;
+        }
+        match files.taste_metadata(&id) {
+            Ok(None) => {
+                used.insert(id.clone());
+                return Ok(id);
+            }
+            Ok(Some(_)) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(failure(READ)),
+        }
     }
-    used.insert(id.clone());
-    Ok(id)
+    Err(failure(READ))
 }

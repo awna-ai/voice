@@ -154,7 +154,17 @@ impl Files {
         let Some(dir) = self.tastes(false)? else {
             return Ok(None);
         };
-        plain_file(&dir, &target)?
+        // Only a refused entry counts as taken; a failure opening facets must propagate.
+        plain_file(&dir, &target)
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::InvalidInput
+                    || error.raw_os_error() == Some(libc::ELOOP)
+                {
+                    io::Error::new(io::ErrorKind::AlreadyExists, error)
+                } else {
+                    error
+                }
+            })?
             .map(|file| file.metadata())
             .transpose()
     }

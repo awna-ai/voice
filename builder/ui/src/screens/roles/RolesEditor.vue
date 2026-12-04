@@ -10,12 +10,13 @@ import RoleEditor from './RoleEditor.vue'
 import RemoveRole from './RemoveRole.vue'
 import SharedSkills from './SharedSkills.vue'
 import AddRole from './AddRole.vue'
-import { intro } from './words'
+import { intro, tasteChangedTail } from './words'
 import { useRolesDraft } from './useRolesDraft'
 const props = defineProps<{ assistant: Assistant; roles: Roles; mode: 'manage' | 'suggestion'; initialActive?: string }>()
 const emit = defineEmits<{ saved: [roles: Roles] }>()
 const using = ref(false)
 const refusedTaste = ref<Record<string, boolean>>({})
+const savedTaste = ref<Record<string, string>>({})
 const pendingTaste = ref<Record<string, TasteInput>>({})
 const { baseline, roles, shared, check, error, locked, changed, moveKind, moveSkill, save } = useRolesDraft(props, value => { if (!using.value) emit('saved', value) })
 const active = ref(props.initialActive ?? props.roles.roles[0]?.id ?? 'shared')
@@ -64,8 +65,8 @@ function updateTaste(id: string, taste: TasteInput | null) {
 async function saveRole(taste: TasteInput | null) {
   const saved = await save(taste)
   if (taste) {
-    if (saved) { delete pendingTaste.value[taste.id]; delete refusedTaste.value[taste.id] }
-    else refusedTaste.value[taste.id] = true
+    if (saved) { savedTaste.value[taste.id] = taste.text; delete pendingTaste.value[taste.id]; delete refusedTaste.value[taste.id] }
+    else refusedTaste.value[taste.id] = error.value.endsWith(tasteChangedTail)
   }
   return saved
 }
@@ -101,7 +102,7 @@ defineExpose({ useRoles })
         <div class="col-8">
           <SharedSkills v-if="active === 'shared'" :assistant="assistant" :roles="roles" :shared="shared" :original-shared="baseline.shared" :skills="baseline.skillsOnComputer" :disabled="locked" @move="skill" @reason="reason" @save="save()" />
           <RemoveRole v-else-if="selected && removing" :assistant="assistant" :role="selected" :roles="roles" :disabled="locked" @remove="remove" @cancel="removing = false" />
-          <KeepAlive><RoleEditor v-if="selected && !removing && active !== 'shared'" ref="rolePanel" :key="selected.id" :assistant="assistant" :role="selected" :roles="roles" :original-roles="baseline.roles" :shared="shared" :skills="baseline.skillsOnComputer" :original="baseline.roles.find(item => item.id === selected?.id)" :taste-refused="refusedTaste[selected.id]" @reloaded="delete refusedTaste[selected.id]" :changed="changed(selected)" :disabled="locked" @rename="!locked && (selected.label = $event)" @kind="moveKind" @skill="skill" @taste="updateTaste" @save="saveRole" @remove="removing = true" /></KeepAlive>
+          <KeepAlive><RoleEditor v-if="selected && !removing && active !== 'shared'" ref="rolePanel" :key="selected.id" :assistant="assistant" :role="selected" :roles="roles" :original-roles="baseline.roles" :shared="shared" :skills="baseline.skillsOnComputer" :original="baseline.roles.find(item => item.id === selected?.id)" :saved-taste="savedTaste[selected.id]" :taste-refused="refusedTaste[selected.id]" @reloaded="delete refusedTaste[$event]" :changed="changed(selected)" :disabled="locked" @rename="!locked && (selected.label = $event)" @kind="moveKind" @skill="skill" @taste="updateTaste" @save="saveRole" @remove="removing = true" /></KeepAlive>
         </div>
       </div>
       <slot name="footer" :save="useRoles" :disabled="locked" />

@@ -4,6 +4,8 @@ import type { RolesCheck } from '../../types/generated/RolesCheck'
 import type { RolesProblem } from '../../types/generated/RolesProblem'
 import type { Taste } from '../../types/generated/Taste'
 
+export const tasteChangedTail = "taste notes changed since you opened them. Open them again, then save."
+
 export function count(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
 }

@@ -929,3 +929,71 @@ fn new_roles_skip_a_link_at_a_candidate_taste() {
             .is_symlink()
     );
 }
+
+#[test]
+fn new_role_refuses_an_unsearchable_taste_folder_without_waiting_or_writing() {
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc, thread, time::Duration};
+    let home = Home::new();
+    fs::remove_file(home.member().join("facets.json")).unwrap();
+    let current = roles_in(&home.0, slug()).unwrap();
+    let folder = home.member().join("facets");
+    let entries = fs::read_dir(&folder).unwrap().count();
+    let mut request = save_request(&current);
+    request.roles.push(RoleInput {
+        id: None,
+        label: "Writer".into(),
+        kinds: current.kinds,
+        skills: vec![],
+    });
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = home.0.clone();
+    let (sender, receiver) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        sender.send(save_roles_in(&path, request)).unwrap();
+    });
+    let result = receiver.recv_timeout(Duration::from_secs(2));
+    // Restore search permission even when the old candidate loop times out.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    worker.join().unwrap();
+    let failure = result
+        .expect("saving must return without waiting for folder permissions")
+        .unwrap_err();
+    assert_eq!(
+        failure.message,
+        "Voice couldn't read these roles. Make sure facets.json and the role taste files are plain files, and facets is a plain folder, then try again."
+    );
+    assert!(!home.member().join("facets.json").exists());
+    assert_eq!(fs::read_dir(folder).unwrap().count(), entries);
+}
+
+#[test]
+fn new_role_refuses_after_one_thousand_taken_candidates_without_writing() {
+    let (home, current) = setup();
+    for suffix in 1..=1000 {
+        let id = if suffix == 1 {
+            "writer".into()
+        } else {
+            format!("writer-{suffix}")
+        };
+        fs::write(
+            home.member().join(format!("facets/{id}.md")),
+            "Keep the evidence.",
+        )
+        .unwrap();
+    }
+    let before = snapshot(&home);
+    let mut request = save_request(&current);
+    request.roles.push(RoleInput {
+        id: None,
+        label: "Writer".into(),
+        kinds: vec![],
+        skills: vec![],
+    });
+    let failure = save_roles_in(&home.0, request).unwrap_err();
+    assert_eq!(
+        failure.message,
+        "Voice couldn't read these roles. Make sure facets.json and the role taste files are plain files, and facets is a plain folder, then try again."
+    );
+    assert_eq!(snapshot(&home), before);
+    assert!(!home.member().join("facets/writer-1001.md").exists());
+}

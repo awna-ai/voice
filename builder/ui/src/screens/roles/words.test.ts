@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import * as roleWords from './words'
 import { expect, it } from 'vitest'
-import { assistant } from '../../test-support'
+import { assistant, source } from '../../test-support'
 import type { Role } from '../../types/generated/Role'
 import type { RolesProblem } from '../../types/generated/RolesProblem'
 import { checkPassed, count, problemSentence, roleName, tasteSize } from './words'
@@ -37,4 +40,10 @@ it.each<[RolesProblem, string]>([
   [{ kind: 'noSkillsFolder', name: 'Pebble', path: '~/skills' }, "The skills folder Pebble's roles name is missing. Make that folder again, or ask whoever set it up, then save."],
 ])('explains $kind as a plain sentence', (problem, text) => {
   expect(problemSentence(problem, roles)).toBe(text)
+})
+
+it('pins the stale-taste refusal tail to the Rust save sentence', () => {
+  expect(roleWords.tasteChangedTail).toBe('taste notes changed since you opened them. Open them again, then save.')
+  const rust = readFileSync(join(source, '../../api/src/roles.rs'), 'utf8')
+  expect(rust).toContain(`"{label}'s ${roleWords.tasteChangedTail}"`)
 })
