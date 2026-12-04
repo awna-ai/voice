@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-taste-file"
+description = "Enables the show_taste_file command without any pre-configured scope."
+commands.allow = ["show_taste_file"]
+
+[[permission]]
+identifier = "deny-show-taste-file"
+description = "Denies the show_taste_file command without any pre-configured scope."
+commands.deny = ["show_taste_file"]

@@ -4598,6 +4598,7 @@ dependencies = [
  "radio-panels",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ts-rs",
  "voice-agent",
  "voice-build",

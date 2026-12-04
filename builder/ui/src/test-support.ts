@@ -1,3 +1,4 @@
+import type { Roles } from './types/generated/Roles'
 import type { PanelDetail } from './types/generated/PanelDetail'
 import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -30,6 +31,7 @@ export const saveOptions: SaveOptions = {
   memberComputer: null,
 }
 export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
+  const roles: Roles = { hasMap: false, skillsDir: null, roles: [], shared: [], check: { passed: false, problems: [], kinds: 0, skills: 0, shared: 0, skillsFolder: 'none' }, skillsOnComputer: [], kinds: [], version: 'none', editable: true, notEditable: null }
   const reviewStatus = { built: false, areas: [], tests: { waiting: 0, inUse: 0, retired: 0 }, byArea: [], change: null }
   return {
     askAssistant: vi.fn().mockResolvedValue({ answer: '', said: '' }),
@@ -38,6 +40,11 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     turnOffPermission: vi.fn().mockResolvedValue({ permissions: { permissions: [], calendar: null, calendarProblem: null }, said: '' }),
     chooseCalendarExport: vi.fn().mockResolvedValue(null),
     auditLog: vi.fn().mockResolvedValue({ lines: [], unreadable: 0, older: false }),
+    roles: vi.fn().mockResolvedValue(roles),
+    suggestRoles: vi.fn().mockResolvedValue(roles),
+    saveRoles: vi.fn().mockResolvedValue(roles),
+    readTaste: vi.fn().mockResolvedValue({ text: '' }),
+    showTasteFile: vi.fn().mockResolvedValue(undefined),
     listSkills: vi.fn().mockResolvedValue({ skills: [], notes: [] }),
     agreeSkills: vi.fn().mockResolvedValue({ skills: [], notes: [] }),
     withdrawSkills: vi.fn().mockResolvedValue({ skills: { skills: [], notes: [] }, mirror: 'notThere' }),

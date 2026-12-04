@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 zeroize = "=1.9.1"
 libc = "=0.2.191"
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "=0.10.9"
 ts-rs = { version = "=12.0.1", features = ["no-serde-warnings"] }
 voice-panel-runner = { path = "../panel-runner" }
 

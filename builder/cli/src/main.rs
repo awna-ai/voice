@@ -30,6 +30,7 @@ mod growth;
 mod panel;
 mod radio;
 mod record;
+mod roles;
 mod services;
 mod skills;
 mod stdin_json;
@@ -158,6 +159,11 @@ enum Command {
         question_file: PathBuf,
         #[arg(long = "with", action = clap::ArgAction::Append)]
         capabilities: Vec<String>,
+    },
+    /// List, suggest and save roles, and read or show their taste files
+    Roles {
+        #[command(subcommand)]
+        command: roles::RolesCommand,
     },
     /// Skills on this computer, and which ones your assistant may copy
     Skills {
@@ -2994,6 +3000,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode> {
                 },
             );
         }
+        Some(Command::Roles { command }) => return roles::run(command),
         Some(Command::Skills { command }) => return skills::run(command),
         Some(Command::Anonymize { member_dir, out }) => return skills::anonymize(member_dir, out),
         Some(Command::Ceilings { command }) => ceilings(command),

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-roles"
+description = "Enables the save_roles command without any pre-configured scope."
+commands.allow = ["save_roles"]
+
+[[permission]]
+identifier = "deny-save-roles"
+description = "Denies the save_roles command without any pre-configured scope."
+commands.deny = ["save_roles"]

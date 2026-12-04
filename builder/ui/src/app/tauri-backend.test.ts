@@ -208,3 +208,21 @@ it.each([
   expect(await (tauriBackend[method] as (value: typeof request) => Promise<unknown>)(request)).toBe('answer')
   expect(invoke).toHaveBeenCalledExactlyOnceWith(command, { request })
 })
+
+it('maps every role method to its command with the complete request', async () => {
+  const slug = { slug: 'pebble' }
+  const save = { slug: 'pebble', version: 'none', skillsDir: null, roles: [{ id: null, label: 'Writer', kinds: ['other'], skills: [] }], shared: [], taste: null }
+  const taste = { slug: 'pebble', id: 'writer' }
+  const calls = [
+    ['roles', slug, () => tauriBackend.roles(slug)],
+    ['suggest_roles', slug, () => tauriBackend.suggestRoles(slug)],
+    ['save_roles', save, () => tauriBackend.saveRoles(save)],
+    ['read_taste', taste, () => tauriBackend.readTaste(taste)],
+    ['show_taste_file', taste, () => tauriBackend.showTasteFile(taste)],
+  ] as const
+  for (const [command, request, call] of calls) {
+    vi.mocked(invoke).mockClear().mockResolvedValue('answer')
+    expect(await call()).toBe('answer')
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(command, { request })
+  }
+})

@@ -5,6 +5,153 @@ use ts_rs::TS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct Roles {
+    pub has_map: bool,
+    pub skills_dir: Option<String>,
+    pub roles: Vec<Role>,
+    pub shared: Vec<SharedSkill>,
+    pub check: RolesCheck,
+    pub skills_on_computer: Vec<String>,
+    pub kinds: Vec<String>,
+    pub version: String,
+    pub editable: bool,
+    pub not_editable: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Role {
+    pub id: String,
+    pub label: String,
+    pub kinds: Vec<String>,
+    pub skills: Vec<String>,
+    pub taste: Option<Taste>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Taste {
+    pub file: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    pub changed_on: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct SharedSkill {
+    pub skill: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RolesCheck {
+    pub passed: bool,
+    pub problems: Vec<RolesProblem>,
+    pub kinds: u32,
+    pub skills: u32,
+    pub shared: u32,
+    pub skills_folder: SkillsFolder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum RolesProblem {
+    UnownedCategory {
+        category: String,
+    },
+    CategoryOwnedTwice {
+        category: String,
+        ids: Vec<String>,
+    },
+    UnknownCategory {
+        id: String,
+        category: String,
+    },
+    SkillOwnedTwice {
+        skill: String,
+        ids: Vec<String>,
+    },
+    SkillOwnedAndShared {
+        skill: String,
+        ids: Vec<String>,
+    },
+    ListedTwice {
+        id: String,
+        field: String,
+        value: String,
+    },
+    UnownedSkill {
+        skill: String,
+    },
+    NoSkillsFolder {
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SkillsFolder {
+    Checked,
+    None,
+    NotChecked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct SaveRolesRequest {
+    pub slug: String,
+    pub version: String,
+    pub skills_dir: Option<String>,
+    pub roles: Vec<RoleInput>,
+    pub shared: Vec<SharedSkill>,
+    pub taste: Option<TasteInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RoleInput {
+    pub id: Option<String>,
+    pub label: String,
+    pub kinds: Vec<String>,
+    pub skills: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct TasteInput {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct TasteRequest {
+    pub slug: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TasteText {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct AppInfo {
     pub version: String,
     pub agents: Vec<AgentInfo>,

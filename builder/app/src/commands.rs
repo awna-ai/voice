@@ -494,6 +494,41 @@ pub fn panel(
 }
 
 #[tauri::command(async)]
+pub fn roles(
+    request: voice_api::dto::SlugRequest,
+) -> Result<voice_api::dto::Roles, voice_api::dto::Failure> {
+    voice_api::roles(request)
+}
+
+#[tauri::command(async)]
+pub fn suggest_roles(
+    request: voice_api::dto::SlugRequest,
+) -> Result<voice_api::dto::Roles, voice_api::dto::Failure> {
+    voice_api::suggest_roles(request)
+}
+
+#[tauri::command(async)]
+pub fn save_roles(
+    request: voice_api::dto::SaveRolesRequest,
+) -> Result<voice_api::dto::Roles, voice_api::dto::Failure> {
+    voice_api::save_roles(request)
+}
+
+#[tauri::command(async)]
+pub fn read_taste(
+    request: voice_api::dto::TasteRequest,
+) -> Result<voice_api::dto::TasteText, voice_api::dto::Failure> {
+    voice_api::read_taste(request)
+}
+
+#[tauri::command(async)]
+pub fn show_taste_file(
+    request: voice_api::dto::TasteRequest,
+) -> Result<(), voice_api::dto::Failure> {
+    voice_api::show_taste_file(request)
+}
+
+#[tauri::command(async)]
 pub fn list_skills(
     request: voice_api::dto::SlugRequest,
 ) -> Result<voice_api::dto::Skills, voice_api::dto::Failure> {

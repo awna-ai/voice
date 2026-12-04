@@ -47,6 +47,10 @@ pub use panels::*;
 pub mod skills;
 pub use skills::*;
 
+pub mod roles;
+pub use roles::*;
+mod roles_files;
+
 pub mod reader_client;
 
 pub mod radio;

@@ -2,6 +2,20 @@ use std::process::Command;
 use voice_api::parity::PARITY;
 
 #[test]
+fn roles_commands_share_the_terminal_roles_commands() {
+    for (app, action) in [
+        ("roles", "list"),
+        ("suggest_roles", "suggest"),
+        ("save_roles", "save"),
+        ("read_taste", "taste"),
+        ("show_taste_file", "taste"),
+    ] {
+        let row = PARITY.iter().find(|row| row.app == app).unwrap();
+        assert_eq!(row.cli, &[&["roles", action][..]]);
+    }
+}
+
+#[test]
 fn every_app_command_has_working_cli_equivalents() {
     assert!(!PARITY.is_empty(), "the app must declare CLI parity");
     for row in PARITY {

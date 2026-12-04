@@ -1,3 +1,5 @@
+import type { Roles } from '../types/generated/Roles'
+import type { TasteText } from '../types/generated/TasteText'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
 import type { Sent } from '../types/generated/Sent'
 import type { Taken } from '../types/generated/Taken'
@@ -63,6 +65,11 @@ export const tauriBackend: Backend = {
   turnOffPermission: request => invoke<PermissionsChanged>('turn_off_permission', { request }),
   chooseCalendarExport: request => invoke<CalendarExport | null>('choose_calendar_export', { request }),
   auditLog: request => invoke<AuditLog>('audit_log', { request }),
+  roles: request => invoke<Roles>('roles', { request }),
+  suggestRoles: request => invoke<Roles>('suggest_roles', { request }),
+  saveRoles: request => invoke<Roles>('save_roles', { request }),
+  readTaste: request => invoke<TasteText>('read_taste', { request }),
+  showTasteFile: request => invoke<void>('show_taste_file', { request }),
   listSkills: request => invoke<Skills>('list_skills', { request }),
   agreeSkills: request => invoke<Skills>('agree_skills', { request }),
   withdrawSkills: request => invoke<SkillsWithdrawn>('withdraw_skills', { request }),

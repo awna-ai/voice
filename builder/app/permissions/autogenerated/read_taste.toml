@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-taste"
+description = "Enables the read_taste command without any pre-configured scope."
+commands.allow = ["read_taste"]
+
+[[permission]]
+identifier = "deny-read-taste"
+description = "Denies the read_taste command without any pre-configured scope."
+commands.deny = ["read_taste"]

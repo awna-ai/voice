@@ -1,4 +1,5 @@
-/// The app manifest, capability, handler list and parity table must name exactly these; tests/lockdown.rs checks it.
+/// The app manifest, capability and handler list name these commands. The parity table
+/// covers every entry in the same order; tests/lockdown.rs checks it.
 pub const COMMANDS: &[&str] = &[
     "app_info",
     "list_assistants",
@@ -70,6 +71,11 @@ pub const COMMANDS: &[&str] = &[
     "stop_panel",
     "list_panels",
     "panel",
+    "roles",
+    "suggest_roles",
+    "save_roles",
+    "read_taste",
+    "show_taste_file",
     "list_skills",
     "agree_skills",
     "withdraw_skills",

@@ -1,3 +1,7 @@
+import type { Roles } from './types/generated/Roles'
+import type { SaveRolesRequest } from './types/generated/SaveRolesRequest'
+import type { TasteRequest } from './types/generated/TasteRequest'
+import type { TasteText } from './types/generated/TasteText'
 import type { WaitingChangeView } from './types/generated/WaitingChangeView'
 import type { WaitingAnswerRequest } from './types/generated/WaitingAnswerRequest'
 import type { Sent } from './types/generated/Sent'
@@ -100,6 +104,11 @@ export interface Backend {
   turnOffPermission(request: PermissionRequest): Promise<PermissionsChanged>
   chooseCalendarExport(request: ChooseCalendarRequest): Promise<CalendarExport | null>
   auditLog(request: AuditRequest): Promise<AuditLog>
+  roles(request: SlugRequest): Promise<Roles>
+  suggestRoles(request: SlugRequest): Promise<Roles>
+  saveRoles(request: SaveRolesRequest): Promise<Roles>
+  readTaste(request: TasteRequest): Promise<TasteText>
+  showTasteFile(request: TasteRequest): Promise<void>
   listSkills(request: SlugRequest): Promise<Skills>
   agreeSkills(request: SkillsRequest): Promise<Skills>
   withdrawSkills(request: SkillsRequest): Promise<SkillsWithdrawn>

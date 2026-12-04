@@ -285,6 +285,26 @@ pub const PARITY: &[Parity] = &[
         cli: &[&["panel", "status"]],
     },
     Parity {
+        app: "roles",
+        cli: &[&["roles", "list"]],
+    },
+    Parity {
+        app: "suggest_roles",
+        cli: &[&["roles", "suggest"]],
+    },
+    Parity {
+        app: "save_roles",
+        cli: &[&["roles", "save"]],
+    },
+    Parity {
+        app: "read_taste",
+        cli: &[&["roles", "taste"]],
+    },
+    Parity {
+        app: "show_taste_file",
+        cli: &[&["roles", "taste"]],
+    },
+    Parity {
         app: "list_skills",
         cli: &[&["skills", "list"]],
     },
