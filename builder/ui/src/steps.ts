@@ -1,4 +1,5 @@
 export const steps = [
+  { id: 'roles', title: 'Roles' },
   { id: 'consent', title: 'Your permission' },
   { id: 'connect', title: 'Connect Claude' },
   { id: 'sources', title: 'Your history' },

@@ -6,13 +6,32 @@ import type { Assistant } from '../types/generated/Assistant'
 import type { WaitingClosed } from '../types/generated/WaitingClosed'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
 import ChangePoints from './review/ChangePoints.vue'
+import Badge from './roles/Badge.vue'
+import RolesTable from './roles/RolesTable.vue'
+import RolesCheck from './roles/RolesCheck.vue'
+import { noRoles, words } from './roles/words'
+import type { Roles } from '../types/generated/Roles'
 
-const emit = defineEmits<{ open: [assistant: Assistant]; make: [] }>()
+const emit = defineEmits<{ open: [assistant: Assistant]; roles: [assistant: Assistant]; suggest: [assistant: Assistant]; make: [] }>()
 const backend = useBackend()
 const assistants = ref<Assistant[]>([])
 const loading = ref(true)
 const error = ref('')
 const folderErrors = ref<Record<string, string>>({})
+const roleMaps = ref<Record<string, Roles>>({})
+const roleErrors = ref<Record<string, string>>({})
+const readingRoles = ref<Record<string, boolean>>({})
+async function readRoles(assistant: Assistant) {
+  readingRoles.value[assistant.slug] = true
+  delete roleErrors.value[assistant.slug]
+  try {
+    roleMaps.value[assistant.slug] = await backend.roles({ slug: assistant.slug })
+  } catch (failure) {
+    roleErrors.value[assistant.slug] = failureMessage(failure, words.rolesReadFailure)
+  } finally {
+    readingRoles.value[assistant.slug] = false
+  }
+}
 const keepsRunningInBackground = ref(false)
 const waiting = ref<Record<string, {
   view: WaitingChangeView
@@ -119,6 +138,7 @@ onMounted(async () => {
       }
     }
     void readWaiting()
+    void Promise.allSettled(assistants.value.map(readRoles))
   } catch (failure) {
     error.value = failureMessage(failure, "Voice couldn't look for your assistants. Close it and open it again.")
   } finally {
@@ -151,6 +171,17 @@ async function showFolder(assistant: Assistant) {
             <strong>{{ assistant.name }}</strong>
             <p class="mb-1">Learns from {{ assistant.principal }}</p>
             <p class="text-secondary">{{ assistant.consent.agreed ? 'Permission given' : 'Needs your permission' }}</p>
+            <div v-if="readingRoles[assistant.slug]" class="text-secondary small mb-3" role="status">Reading roles…</div>
+            <template v-else-if="roleErrors[assistant.slug]">
+              <div class="alert alert-danger small" role="alert">{{ roleErrors[assistant.slug] }}</div>
+              <button type="button" class="btn btn-sm btn-outline-secondary mb-3" @click="readRoles(assistant)">Try again</button>
+            </template>
+            <div v-else-if="roleMaps[assistant.slug]?.hasMap" class="mb-3">
+              <h3 class="h4 mb-2">Roles<Badge kind="new" /></h3>
+              <RolesTable :assistant="assistant" :roles="roleMaps[assistant.slug]!.roles" />
+              <div class="mt-2"><RolesCheck :assistant="assistant" :roles="roleMaps[assistant.slug]!.roles" :check="roleMaps[assistant.slug]!.check" @assign="emit('roles', assistant)" /></div>
+            </div>
+            <p v-else-if="roleMaps[assistant.slug]">{{ noRoles(assistant.name) }}</p>
             <div v-if="waiting[assistant.slug] && (waiting[assistant.slug]!.view.change || waiting[assistant.slug]!.view.refused || waiting[assistant.slug]!.line || waiting[assistant.slug]!.error)" class="mb-3" aria-live="polite">
               <div v-if="waiting[assistant.slug]!.view.refused" class="alert alert-warning small" role="alert">{{ waiting[assistant.slug]!.view.refused }}</div>
               <p v-else-if="waiting[assistant.slug]!.line" :class="waiting[assistant.slug]!.lineClass">{{ waiting[assistant.slug]!.line }}</p>
@@ -171,6 +202,8 @@ async function showFolder(assistant: Assistant) {
             </div>
             <div class="btn-list">
               <button type="button" class="btn btn-outline-primary" @click="emit('open', assistant)">Open</button>
+              <button v-if="roleMaps[assistant.slug]?.hasMap" type="button" class="btn btn-outline-primary" @click="emit('roles', assistant)">Roles<Badge kind="new" /></button>
+              <button v-if="roleMaps[assistant.slug] && !roleMaps[assistant.slug]!.hasMap" type="button" class="btn btn-primary" @click="emit('suggest', assistant)">Suggest roles</button>
               <button type="button" class="btn btn-outline-secondary" @click="showFolder(assistant)">Show the folder</button>
             </div>
             <div v-if="folderErrors[assistant.slug]" class="alert alert-danger small mt-3 mb-0" role="alert">{{ folderErrors[assistant.slug] }}</div>

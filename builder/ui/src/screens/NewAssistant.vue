@@ -8,7 +8,7 @@ import type { NewAssistantRequest } from '../types/generated/NewAssistantRequest
 import type { OldFile } from '../types/generated/OldFile'
 import OpenSaved from './OpenSaved.vue'
 
-const emit = defineEmits<{ made: [assistant: Assistant]; cancel: []; running: [running: boolean] }>()
+const emit = defineEmits<{ made: [assistant: Assistant]; created: [assistant: Assistant]; cancel: []; running: [running: boolean] }>()
 const backend = useBackend()
 const name = ref('')
 const principal = ref('')
@@ -52,7 +52,8 @@ async function make() {
       return
     }
     checking.value = false
-    emit('made', await backend.newAssistant(submitted))
+    const assistant = await backend.newAssistant(submitted)
+    emit('created', assistant)
   } catch (failure) {
     error.value = failureMessage(failure, checking.value
       ? "Voice couldn't look for an older assistant with that name. Close it and open it again."

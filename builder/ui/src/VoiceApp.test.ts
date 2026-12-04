@@ -3,13 +3,78 @@ import { expect, it, vi } from 'vitest'
 import { assistant, button, deferred, fakeBackend, screen } from './test-support'
 import VoiceApp from './VoiceApp.vue'
 import Panels from './screens/Panels.vue'
+import { roleMap } from './screens/roles/test-data'
+
+it('puts Roles first, enables it before permission and shows the temporary badges', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble]), roles: vi.fn().mockResolvedValue(roleMap()) })
+  const wrapper = screen(VoiceApp, backend); await flushPromises()
+  expect(wrapper.findAll('ol li')[0]!.get('[data-step-title]').text()).toBe('Roles')
+  expect(wrapper.findAll('ol li')[0]!.get('.badge').text()).toBe('New')
+  await button(wrapper, 'Open').trigger('click'); await flushPromises()
+  const first = wrapper.findAll('ol li')[0]!
+  expect(first.attributes('aria-disabled')).toBeUndefined()
+  expect(first.get('button').attributes('disabled')).toBeUndefined()
+  await first.get('button').trigger('click'); await flushPromises()
+  expect(wrapper.get('main h2').text()).toBe("Pebble's roles")
+  expect(wrapper.get('[aria-current="step"] [data-step-title]').text()).toBe('Roles')
+  expect(wrapper.text()).toContain('Pebble · Designer')
+  const back = button(wrapper, 'Your assistants')
+  expect(back.element.nextElementSibling?.textContent).toBe('Changed')
+  expect(back.classes()).not.toContain('mb-4')
+  expect(back.element.parentElement?.className).toBe('mb-4')
+  expect(wrapper.find('main h2 + .badge').exists()).toBe(false)
+})
+
+it('opens Suggest roles from the assistant card without the new-assistant next line', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble]), suggestRoles: vi.fn().mockResolvedValue(roleMap()), saveRoles: vi.fn().mockResolvedValue(roleMap()) })
+  const wrapper = screen(VoiceApp, backend); await flushPromises()
+  await button(wrapper, 'Suggest roles').trigger('click'); await flushPromises()
+  expect(wrapper.get('main h2').text()).toBe("Pebble's roles")
+  expect(wrapper.text()).not.toContain('Next: your permission.')
+  await button(wrapper, 'Use these roles').trigger('click'); await flushPromises()
+  expect(wrapper.text()).toContain('Pebble · Designer')
+  expect(wrapper.get('main h2').text()).toBe("Pebble's roles")
+})
+
+it('keeps bringing in an older assistant on the permission route', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const backend = fakeBackend({
+    findExisting: vi.fn().mockResolvedValue({ found: true, lines: [], canBringIn: true, files: [] }),
+    bringInAssistant: vi.fn().mockResolvedValue({ assistant: pebble, backup: null, files: [] }),
+  })
+  const wrapper = screen(VoiceApp, backend); await flushPromises()
+  await button(wrapper, 'Make a new one').trigger('click')
+  await wrapper.get('#assistant-name').setValue('Pebble')
+  await wrapper.get('#principal-name').setValue('Sam')
+  await wrapper.get('form').trigger('submit'); await flushPromises()
+  await button(wrapper, 'Back it up and bring it in').trigger('click'); await flushPromises()
+  await button(wrapper, 'Open Pebble').trigger('click'); await flushPromises()
+  expect(wrapper.get('main h2').text()).toBe('Before Voice reads anything')
+  expect(backend.suggestRoles).not.toHaveBeenCalled()
+})
+
+it('keeps the new-assistant permission continuation when the active Roles step is clicked', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const backend = fakeBackend({ newAssistant: vi.fn().mockResolvedValue(pebble), suggestRoles: vi.fn().mockResolvedValue(roleMap()), saveRoles: vi.fn().mockResolvedValue(roleMap()) })
+  const wrapper = screen(VoiceApp, backend); await flushPromises()
+  await button(wrapper, 'Make a new one').trigger('click')
+  await wrapper.get('#assistant-name').setValue('Pebble')
+  await wrapper.get('#principal-name').setValue('Sam')
+  await wrapper.get('form').trigger('submit'); await flushPromises()
+  await wrapper.get('[aria-current="step"]').trigger('click'); await flushPromises()
+  expect(wrapper.text()).toContain("Next: your permission. You can change Pebble's roles later, in Roles.")
+  await button(wrapper, 'Use these roles').trigger('click'); await flushPromises()
+  expect(wrapper.get('main h2').text()).toBe('Before Voice reads anything')
+})
 
 it('shows Welcome and disables all steps before choosing an assistant', async () => {
   const wrapper = screen(VoiceApp)
   await flushPromises()
   const items = wrapper.findAll('ol li')
   expect(items.map(item => item.get('[data-step-title]').text())).toEqual([
-    'Your permission', 'Connect Claude', 'Your history', 'Build', 'How well it knows you', 'Review', 'Save',
+    'Roles', 'Your permission', 'Connect Claude', 'Your history', 'Build', 'How well it knows you', 'Review', 'Save',
   ])
   for (const item of items) {
     expect(item.attributes('aria-disabled')).toBe('true')
@@ -19,7 +84,7 @@ it('shows Welcome and disables all steps before choosing an assistant', async ()
   expect(wrapper.text()).toContain('Version 1.2.3')
 })
 it('makes an assistant, gates connect on consent, then returns home and reloads', async () => {
-  const backend = fakeBackend()
+  const backend = fakeBackend({ suggestRoles: vi.fn().mockResolvedValue(roleMap()), saveRoles: vi.fn().mockResolvedValue(roleMap()) })
   const wrapper = screen(VoiceApp, backend)
   await flushPromises()
   await button(wrapper, 'Make a new one').trigger('click')
@@ -28,8 +93,12 @@ it('makes an assistant, gates connect on consent, then returns home and reloads'
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(wrapper.get('aside h2').text()).toBe('Making Example')
+  expect(wrapper.get('main h2').text()).toBe("Example's roles")
+  expect(wrapper.text()).toContain("Next: your permission. You can change Example's roles later, in Roles.")
+  expect(backend.suggestRoles).toHaveBeenCalledExactlyOnceWith({ slug: assistant.slug })
+  await button(wrapper, 'Use these roles').trigger('click'); await flushPromises()
   expect(wrapper.get('main h2').text()).toBe('Before Voice reads anything')
-  const connect = wrapper.findAll('ol li')[1]!
+  const connect = wrapper.findAll('ol li')[2]!
   expect(connect.attributes('aria-disabled')).toBe('true')
   expect(connect.text()).toContain('Needs your permission first')
   expect(connect.get('button').attributes('disabled')).toBeDefined()
@@ -40,7 +109,7 @@ it('makes an assistant, gates connect on consent, then returns home and reloads'
   await flushPromises()
   expect(wrapper.get('main h2').text()).toBe('Connect Claude')
   expect(wrapper.get('[aria-current="step"]').text()).toBe('Connect Claude')
-  expect(wrapper.findAll('ol li')[1]!.attributes('aria-disabled')).toBeUndefined()
+  expect(wrapper.findAll('ol li')[2]!.attributes('aria-disabled')).toBeUndefined()
   await button(wrapper, 'Your permission').trigger('click')
   await flushPromises()
   expect(wrapper.text()).toContain('You agreed on 2026-10-25.')
@@ -74,7 +143,7 @@ it('keeps your history disabled until permission and opens it from a ready conne
   await flushPromises()
   await button(wrapper, 'Open').trigger('click')
   await flushPromises()
-  const sources = wrapper.findAll('ol li')[2]!
+  const sources = wrapper.findAll('ol li')[3]!
   expect(sources.attributes('aria-disabled')).toBe('true')
   expect(sources.text()).toContain('Needs your permission first')
   expect(sources.get('button').attributes('disabled')).toBeDefined()
@@ -83,7 +152,7 @@ it('keeps your history disabled until permission and opens it from a ready conne
   expect(wrapper.get('main h2').text()).toBe('Before Voice reads anything')
   await button(wrapper, 'Agree and continue').trigger('click')
   await flushPromises()
-  expect(wrapper.findAll('ol li')[2]!.attributes('aria-disabled')).toBeUndefined()
+  expect(wrapper.findAll('ol li')[3]!.attributes('aria-disabled')).toBeUndefined()
   expect(button(wrapper, 'Your history').attributes('disabled')).toBeUndefined()
   await button(wrapper, 'Next: your history').trigger('click')
   await flushPromises()
@@ -100,12 +169,12 @@ it('opens save without requiring permission and gates report and review', async 
   await button(wrapper, 'Open').trigger('click')
   await flushPromises()
   const items = wrapper.findAll('ol li')
-  for (const item of items.slice(4, 6)) {
+  for (const item of items.slice(5, 7)) {
     expect(item.attributes('aria-disabled')).toBe('true')
     expect(item.text()).toContain('Needs your permission first')
     expect(item.get('button').attributes('disabled')).toBeDefined()
   }
-  const save = items[6]!
+  const save = items[7]!
   expect(save.attributes('aria-disabled')).toBeUndefined()
   expect(save.get('button').attributes('disabled')).toBeUndefined()
   await save.get('button').trigger('click')
@@ -126,8 +195,8 @@ it('shows seven save cards and preserves the forget message while resetting perm
   await button(wrapper, 'Forget…').trigger('click'); await flushPromises()
   await button(wrapper, 'Delete these files').trigger('click'); await flushPromises()
   expect(wrapper.get('.alert-success').text()).toBe('Deleted 7 files.')
-  expect(wrapper.findAll('ol li')[1]!.text()).toContain('Needs your permission first')
-  expect(wrapper.findAll('ol li')[1]!.get('button').attributes('disabled')).toBeDefined()
+  expect(wrapper.findAll('ol li')[2]!.text()).toContain('Needs your permission first')
+  expect(wrapper.findAll('ol li')[2]!.get('button').attributes('disabled')).toBeDefined()
   expect(backend.saveOptions).toHaveBeenCalledTimes(4)
   expect(backend.claudeCodeStatus).toHaveBeenCalledTimes(2)
   expect(backend.claudeAiFiles).toHaveBeenCalledTimes(2)
@@ -167,7 +236,7 @@ it('keeps build disabled until permission, opens from sources, and preserves run
   await button(wrapper, 'Open').trigger('click'); await flushPromises()
   const build = button(wrapper, 'Build')
   expect(build.attributes('disabled')).toBeDefined()
-  expect(wrapper.findAll('ol li')[3]!.text()).toContain('Needs your permission first')
+  expect(wrapper.findAll('ol li')[4]!.text()).toContain('Needs your permission first')
   await button(wrapper, 'Agree and continue').trigger('click'); await flushPromises()
   expect(button(wrapper, 'Build').attributes('disabled')).toBeUndefined()
   await button(wrapper, 'Next: your history').trigger('click'); await flushPromises()
@@ -292,7 +361,7 @@ it('keeps step buttons absent on Panels and ignores opening an assistant while a
   const wrapper = screen(VoiceApp, fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]) }))
   await flushPromises()
   await button(wrapper, 'Open').trigger('click'); await flushPromises()
-  expect(wrapper.findAll('aside button')).toHaveLength(7)
+  expect(wrapper.findAll('aside button')).toHaveLength(8)
   await button(wrapper, 'Your assistants').trigger('click'); await flushPromises()
   await button(wrapper, 'Ask a panel').trigger('click'); await flushPromises()
   wrapper.getComponent(Panels).vm.$emit('running', true); await flushPromises()

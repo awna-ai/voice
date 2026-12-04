@@ -2,6 +2,64 @@ import { flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { assistant, button, deferred, fakeBackend, screen } from '../test-support'
 import Assistants from './Assistants.vue'
+import { roleMap } from './roles/test-data'
+
+it('loads each assistant’s roles under permission and labels roles with the assistant', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble]), roles: vi.fn().mockResolvedValue(roleMap()) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  expect(backend.roles).toHaveBeenCalledExactlyOnceWith({ slug: 'pebble' })
+  expect(wrapper.get('h3').text()).toBe('RolesNew')
+  expect(wrapper.get('h3 .badge').classes()).toContain('bg-azure-lt')
+  expect(wrapper.text()).toContain('Pebble · Designer')
+  expect(wrapper.text()).toContain('Pebble · Research')
+  expect(wrapper.text()).toContain('Check passed')
+  const roles = wrapper.findAll('button').find(item => item.text() === 'RolesNew')!
+  expect(roles.get('.badge').text()).toBe('New')
+  const actions = wrapper.get('.btn-list').findAll('button').map(item => item.text())
+  expect(actions).toEqual(['Open', 'RolesNew', 'Show the folder'])
+  await roles.trigger('click')
+  expect(wrapper.emitted('roles')).toEqual([[pebble]])
+})
+
+it('offers a suggestion for an assistant without a map', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const wrapper = screen(Assistants, fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble]) })); await flushPromises()
+  expect(wrapper.text()).toContain("Pebble has no roles yet. Voice can suggest them from Pebble's kinds of decision and the skills on this computer, for you to use or change.")
+  const suggest = button(wrapper, 'Suggest roles')
+  expect(suggest.classes()).toContain('btn-primary')
+  expect(wrapper.get('.btn-list').findAll('button').map(item => item.text())).toEqual(['Open', 'Suggest roles', 'Show the folder'])
+  await suggest.trigger('click')
+  expect(wrapper.emitted('suggest')).toEqual([[pebble]])
+})
+
+it('opens roles when an unowned skill needs assigning', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const roles = roleMap()
+  roles.check = { ...roles.check, passed: false, problems: [{ kind: 'unownedSkill', skill: 'release-notes' }] }
+  const wrapper = screen(Assistants, fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble]), roles: vi.fn().mockResolvedValue(roles) })); await flushPromises()
+  expect(wrapper.get('.alert-warning').text()).toContain('1 skill needs a role')
+  expect(wrapper.get('.alert-warning code').text()).toBe('release-notes')
+  expect(wrapper.get('.alert-warning p').text()).toBe("release-notes is new on this computer, and none of Pebble's roles owns it yet.")
+  await button(wrapper, 'Give it a role').trigger('click')
+  expect(wrapper.emitted('roles')).toEqual([[pebble]])
+})
+
+it('isolates a roles read failure to its assistant and keeps the others usable', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const quill = { ...assistant, name: 'Quill', slug: 'quill' }
+  const pending = deferred<ReturnType<typeof roleMap>>()
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble, quill]), roles: vi.fn().mockRejectedValueOnce({ message: 'The roles could not be read.' }).mockReturnValueOnce(pending.promise) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  expect(backend.roles).toHaveBeenCalledTimes(2)
+  const rows = wrapper.findAll('.list-group-item')
+  expect(rows[0]!.get('.alert-danger.small').text()).toBe('The roles could not be read.')
+  expect(rows[1]!.find('.alert-danger').exists()).toBe(false)
+  pending.resolve(roleMap()); await flushPromises()
+  expect(rows[1]!.text()).toContain('Quill · Designer')
+  await rows[1]!.findAll('button').find(item => item.text() === 'Open')!.trigger('click')
+  expect(wrapper.emitted('open')).toEqual([[quill]])
+})
 
 it('shows the background note with the Dock action in bold when Voice keeps running', async () => {
   const wrapper = screen(Assistants, fakeBackend({
@@ -73,7 +131,7 @@ it('keeps backend order, shows status, opens and reveals each assistant', async 
   expect(items[1]!.text()).toContain('Permission given')
   await items[1]!.findAll('button')[0]!.trigger('click')
   expect(wrapper.emitted('open')).toEqual([[second]])
-  await items[0]!.findAll('button')[1]!.trigger('click')
+  await items[0]!.findAll('button').find(item => item.text() === 'Show the folder')!.trigger('click')
   await flushPromises()
   expect(backend.showAssistantFolder).toHaveBeenCalledExactlyOnceWith({ slug: 'example' })
   expect(items[0]!.get('[role="alert"]').text()).toBe('Folder could not open.')
@@ -177,7 +235,7 @@ it('keeps the change and buttons when saving an answer fails', async () => {
 it('leaves the original row when there is no waiting change', async () => {
   const wrapper = screen(Assistants, fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]), waitingChange: vi.fn().mockResolvedValue(emptyWaiting) }))
   await flushPromises()
-  expect(wrapper.findAll('.list-group-item button').map(item => item.text())).toEqual(['Open', 'Show the folder'])
+  expect(wrapper.findAll('.list-group-item button').map(item => item.text())).toEqual(expect.arrayContaining(['Open', 'Show the folder']))
   expect(wrapper.find('details').exists()).toBe(false)
   expect(wrapper.find('.alert').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('waits for you')

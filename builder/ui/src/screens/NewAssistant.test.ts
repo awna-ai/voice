@@ -23,7 +23,8 @@ it('requires both names and both custom pronouns, trims the request and announce
   expect(button(wrapper, 'Making it…').attributes('disabled')).toBeDefined()
   pending.resolve(assistant)
   await flushPromises()
-  expect(wrapper.emitted('made')).toEqual([[assistant]])
+  expect(wrapper.emitted('created')).toEqual([[assistant]])
+  expect(wrapper.emitted('made')).toBeUndefined()
 })
 it.each([
   [{ message: 'Pick another name.' }, 'Pick another name.'],
@@ -96,7 +97,8 @@ it('checks first and then makes the same trimmed request when nothing is found',
   pending.resolve({ found: false, lines: [], canBringIn: false, files: [] })
   await flushPromises()
   expect(backend.newAssistant).toHaveBeenCalledExactlyOnceWith({ name: 'Ari', pronouns: 'they/them', principal: 'Robin', principalPronouns: 'they/them' })
-  expect(wrapper.emitted('made')).toEqual([[assistant]])
+  expect(wrapper.emitted('created')).toEqual([[assistant]])
+  expect(wrapper.emitted('made')).toBeUndefined()
 })
 
 it.each([

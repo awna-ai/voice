@@ -18,11 +18,18 @@ import Report from './screens/Report.vue'
 import Review from './screens/Review.vue'
 import Panels from './screens/Panels.vue'
 import Ask from './screens/Ask.vue'
+import Roles from './screens/Roles.vue'
+import SuggestRoles from './screens/SuggestRoles.vue'
+import Badge from './screens/roles/Badge.vue'
 import type { Assistant } from './types/generated/Assistant'
 import type { Consent as ConsentAnswer } from './types/generated/Consent'
+import type { Roles as RoleMap } from './types/generated/Roles'
 import { steps } from './steps'
 
-const view = ref<'home' | 'new' | 'consent' | 'connect' | 'sources' | 'save' | 'build' | 'report' | 'review' | 'panels' | 'ask'>('home')
+const view = ref<'home' | 'new' | 'roles' | 'consent' | 'connect' | 'sources' | 'save' | 'build' | 'report' | 'review' | 'panels' | 'ask'>('home')
+const suggestingRoles = ref(false)
+const rolesBeforePermission = ref(false)
+const savedRoles = ref<RoleMap>()
 const buildOpened = ref(false)
 const buildRunning = ref(false)
 const panelsRunning = ref(false)
@@ -50,6 +57,7 @@ function open(chosen: Assistant) {
   reviewOpened.value = false
   reviewRunning.value = false
   assistant.value = chosen
+  savedRoles.value = undefined
   view.value = chosen.consent.agreed ? 'connect' : 'consent'
 }
 function made(chosen: Assistant) {
@@ -57,7 +65,28 @@ function made(chosen: Assistant) {
   reviewOpened.value = false
   reviewRunning.value = false
   assistant.value = chosen
+  savedRoles.value = undefined
   view.value = 'consent'
+}
+function openRoles(chosen: Assistant, suggest = false, next = false) {
+  if (buildRunning.value || reviewRunning.value || panelsRunning.value || askRunning.value || openingRunning.value) return
+  assistant.value = chosen
+  savedRoles.value = undefined
+  suggestingRoles.value = suggest
+  rolesBeforePermission.value = next
+  view.value = 'roles'
+}
+function created(chosen: Assistant) {
+  made(chosen)
+  openRoles(chosen, true, true)
+}
+function usedRoles(roles: RoleMap) {
+  savedRoles.value = roles
+  suggestingRoles.value = false
+  if (rolesBeforePermission.value) {
+    rolesBeforePermission.value = false
+    view.value = 'consent'
+  }
 }
 function agreed(consent: ConsentAnswer) {
   if (!assistant.value) return
@@ -65,7 +94,15 @@ function agreed(consent: ConsentAnswer) {
   if (consent.agreed) view.value = 'connect'
 }
 function goToStep(step: string) {
-  if (!assistant.value) return
+  if (!assistant.value || panelsRunning.value || askRunning.value || openingRunning.value) return
+  if (step === 'roles' && view.value === 'roles') return
+  if (step !== 'roles') savedRoles.value = undefined
+  if (step === 'roles') {
+    if (buildRunning.value || reviewRunning.value) return
+    suggestingRoles.value = false
+    rolesBeforePermission.value = false
+    view.value = 'roles'
+  }
   if (step === 'consent') view.value = 'consent'
   if (step === 'save') view.value = 'save'
   if ((step === 'connect' || step === 'sources' || step === 'build' || step === 'report' || step === 'review') && assistant.value.consent.agreed) {
@@ -74,6 +111,7 @@ function goToStep(step: string) {
   }
 }
 function disabled(step: string) {
+  if (step === 'roles') return !assistant.value || buildRunning.value || reviewRunning.value || panelsRunning.value || askRunning.value || openingRunning.value
   if (step === 'consent' || step === 'save') return !assistant.value
   return !assistant.value?.consent.agreed
 }
@@ -86,6 +124,7 @@ function home() {
   reviewRunning.value = false
   buildRunning.value = false
   assistant.value = null
+  savedRoles.value = undefined
   view.value = 'home'
 }
 </script>
@@ -104,8 +143,9 @@ function home() {
                   :aria-disabled="disabled(step.id) ? 'true' : undefined" :aria-current="view === step.id ? 'step' : undefined"
                   @click="goToStep(step.id)">
                   <span data-step-title>{{ step.title }}</span>
+                  <Badge v-if="step.id === 'roles'" kind="new" />
                 </button>
-                <span v-else data-step-title class="d-block">{{ step.title }}</span>
+                <span v-else class="d-block"><span data-step-title>{{ step.title }}</span><Badge v-if="step.id === 'roles'" kind="new" /></span>
                 <span v-if="disabled(step.id)" class="d-block text-secondary small">{{
                   assistant ? 'Needs your permission first' : 'Choose an assistant first'
                 }}</span>
@@ -113,7 +153,8 @@ function home() {
             </ol>
           </aside>
           <main class="col-9">
-            <button v-if="view !== 'home'" type="button" class="btn btn-link p-0 mb-4" :disabled="buildRunning || reviewRunning || panelsRunning || askRunning || openingRunning" @click="home">Your assistants</button>
+            <div v-if="view !== 'home'" class="mb-4"><button type="button" class="btn btn-link p-0" :disabled="buildRunning || reviewRunning || panelsRunning || askRunning || openingRunning" @click="home">Your assistants</button>
+            <Badge kind="changed" /></div>
             <p v-if="openingRunning" class="text-secondary">Wait for Voice to finish opening it before you leave.</p>
             <p v-if="askRunning" class="text-secondary">Wait for the answer before you leave.</p>
             <p v-if="panelsRunning" class="text-secondary">Stop the panel first to leave Panels.</p>
@@ -121,7 +162,7 @@ function home() {
             <p v-if="buildRunning" class="text-secondary">Stop the build first to choose another assistant.</p>
             <template v-if="view === 'home'">
               <Welcome />
-              <Assistants @open="open" @make="view = 'new'" />
+              <Assistants @open="open" @roles="openRoles($event)" @suggest="openRoles($event, true)" @make="view = 'new'" />
               <section class="card mt-4">
                 <div class="card-body">
                   <h2 class="card-title">Ask one assistant</h2>
@@ -139,7 +180,11 @@ function home() {
             </template>
             <Ask v-else-if="view === 'ask'" @running="askRunning = $event" />
             <Panels v-else-if="view === 'panels'" @running="panelsRunning = $event" />
-            <NewAssistant v-else-if="view === 'new'" @made="made" @cancel="home" @running="openingRunning = $event" />
+            <NewAssistant v-else-if="view === 'new'" @created="created" @made="made" @cancel="home" @running="openingRunning = $event" />
+            <template v-else-if="view === 'roles' && assistant">
+              <SuggestRoles v-if="suggestingRoles" :key="assistant.slug" :assistant="assistant" :next="rolesBeforePermission" @used="usedRoles" />
+              <Roles v-else :key="assistant.slug" :assistant="assistant" :loaded="savedRoles" />
+            </template>
             <Consent v-else-if="view === 'consent' && assistant" :key="assistant.slug" :assistant="assistant" @agreed="agreed" @next="goToStep('connect')" />
             <ConnectClaude v-else-if="view === 'connect' && assistant" :key="assistant.slug" :assistant="assistant" @next="goToStep('sources')" />
             <Sources v-else-if="view === 'sources' && assistant" :key="assistant.slug" :assistant="assistant" @next="goToStep('build')" />
