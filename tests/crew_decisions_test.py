@@ -318,7 +318,7 @@ class StdinTexts(unittest.TestCase):
                           (json.dumps({**good, "kind": "maybe"}).encode(), "kind"),
                           (json.dumps({**good, "tier": "top"}).encode(), "tier"),
                           *[(json.dumps({**good, "mode": mode}).encode(), "mode must be tactical or linear")
-                            for mode in ("strategic", 3, False, [], {})]]
+                            for mode in ("strategic", "", 3, False, [], {})]]
             for payload, problem in cases:
                 with self.subTest(command=command, problem=problem, payload=payload[:80]):
                     flags = ["--log", "live.jsonl"] if command == "record" else ["--corpus", "absent.jsonl"]
@@ -328,6 +328,14 @@ class StdinTexts(unittest.TestCase):
                     self.assertIn(command + ": error:", proc.stderr.decode())
                     self.assertEqual(proc.stdout, b"")
                     self.assertFalse((self.h.root / "live.jsonl").exists())
+
+    def test_record_invalid_mode_flag_is_a_usage_error_without_writing(self):
+        proc = self.h.crew(self.member, "record", "--log", "live.jsonl", "--work", "plan.md",
+                           "--kind", "decided", "--category", "scope", "--tier", "high",
+                           "--question", "Keep it small?", "--ari-pick", "Keep it", "--mode", "strategic")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("--mode", proc.stderr)
+        self.assertFalse((self.h.root / "live.jsonl").exists())
 
     def test_stdin_and_flags_are_either_or_and_flags_still_name_every_missing_argument(self):
         for flag in ("--work", "--kind", "--category", "--tier", "--question", "--ari-pick", "--rule", "--robin-answer", "--mode"):
@@ -2159,6 +2167,27 @@ class Compartments(unittest.TestCase):
     def live_line(self, **changes):
         return {"timestamp": "2026-10-20T10:00:00Z", "work": "~/projects/work/notes/x.md",
                 "question": "Keep the review queue?", "ada_pick": "Keep it", "sam_answer": "Keep it", **changes}
+
+    def test_record_mode_is_last_after_compartment_and_resolved_folder(self):
+        home = self.h.root.resolve() / "home"
+        target = home / "projects/work"
+        target.mkdir(parents=True)
+        (home / "work").symlink_to(target, target_is_directory=True)
+        self.config["follow"] = ["~"]
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.save_config()
+            for work, ending in (("~/projects/work/x.md", ["fence_folder", "compartment", "mode"]),
+                                 ("~/work/x.md", ["fence_folder", "fence_folder_resolved", "compartment", "mode"])):
+                with self.subTest(work=work):
+                    proc = self.h.run(CREW, "--member", self.member, "record", "--work", work,
+                                      "--kind", "decided", "--category", "scope", "--tier", "high",
+                                      "--question", "Keep it small?", "--ada-pick", "Keep it",
+                                      "--mode", "tactical", env={"HOME": str(home)})
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    row = json.loads(self.h.read("state/live.jsonl").splitlines()[-1])
+                    self.assertEqual(row["compartment"], "work")
+                    self.assertEqual(row["mode"], "tactical")
+                    self.assertEqual(list(row)[-len(ending):], ending)
 
     def test_record_resolves_links_before_parent_components(self):
         home = self.h.root.resolve() / "home"

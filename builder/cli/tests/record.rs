@@ -257,6 +257,7 @@ fn stdin_record_refusals_are_usage_errors_and_do_not_write() {
         ("kind", json!("maybe")),
         ("tier", json!("top")),
         ("mode", json!("strategic")),
+        ("mode", json!("")),
         ("mode", json!(3)),
     ] {
         let mut row = valid.clone();
@@ -440,6 +441,7 @@ fn help_shows_member_flags_without_writing() {
             "--tier",
             "--question",
             "--rule",
+            "--mode",
         ] {
             assert!(stdout.contains(expected), "missing {expected}: {stdout}");
         }
@@ -497,6 +499,8 @@ fn member_flags_and_choices_are_usage_errors_without_writing() {
     for change in [
         "kind",
         "tier",
+        "mode",
+        "mode-case",
         "missing-pick",
         "other-pick",
         "log",
@@ -508,6 +512,8 @@ fn member_flags_and_choices_are_usage_errors_without_writing() {
         match change {
             "kind" => arguments[3] = "other",
             "tier" => arguments[7] = "other",
+            "mode" => arguments.extend(["--mode", "strategic"]),
+            "mode-case" => arguments.extend(["--mode", "Linear"]),
             "missing-pick" => {
                 arguments.truncate(10);
             }
