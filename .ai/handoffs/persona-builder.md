@@ -2,6 +2,41 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.6f3: the Assistants page shows a waiting practice round and the person answers it there (2026-12-05, lane: V1)
+
+- **Status: built and verified, not landed.** Card `guRLXK2p` (In Review); branch `lane-v1/RU2.6f3`. Briefs
+  `plans/briefs/RU2.6f3-assistants-practice-round.md` and `plans/briefs/RU2.6f3-fixup-1.md`. The land did not fit
+  the run that built it (the full gate queue was busy and the run had under an hour left), so the next run lands it.
+- **The change:** two new app commands, `practice_round` and `answer_practice_round` (`builder/api/src/practice_round.rs`),
+  registered everywhere `waiting_change` is (commands, main, command names, the lockdown test, capabilities and the two
+  generated permission files), with parity rows for `voice growth show` and `voice growth practice`. The answer
+  request is checked before the store is touched (at most five picks and five words, no question number twice, a
+  letter is one lowercase letter); everything else is the existing `practice::answer`, which takes the store lock
+  itself. The Assistants page shows the round below the waiting change, with Skip, the offered options and own words
+  per question; it keeps the person's choices and words through focus reads and a failed save, and resets them when
+  the round changes.
+- **Fix-up 1 (the Verifier's should-fix):** a round's id is its draft date, so a round drafted again on the same day
+  kept the old choices against new questions, and a new question number broke the page. The page now treats a
+  re-read round as the same only when its id and its questions match.
+- **Who wrote it:** Codex, from the brief and fix-up 1. Both times her sandbox refused her git commits (the first
+  dispatch also had no network for the UI install), so the runner installed the UI's locked dependencies, ran the
+  UI checks and mutations she could not, and made the commits from her file lists.
+- **Verified (measured, load-throttled Mimi, 2 workers):** `cargo fmt --check`, `cargo clippy --all-targets --locked
+  -- -D warnings`, `cargo test -p voice-api --test practice_round` (9 passed) and `cargo test -p voice-app` (24
+  passed), reported by Codex; the 9 API tests and `pnpm test` (825 passed) and `pnpm run typecheck`, run by the
+  runner or the Verifier. Red: the 13 new UI tests failed on their assertions against the old page (runner); the API
+  red was a compile failure only. Mutations, each restored with `cp` and `cmp`: the duplicate-number check removed
+  (API refusal test fails, Codex), untrimmed words (save test fails, runner), choices reset on a same-id re-read
+  (same-id test fails, runner), the same-round check by id alone (redraft test fails, Codex).
+- **Reviews:** security review (sub-agent, read-only): no findings. Verifier (Fable, first pass on the branch):
+  PASS-WITH-SHOULD-FIX; the should-fix is fix-up 1 (40 added lines in files she saw, so the pass holds). Nits
+  accepted: a failed read right after a successful save shows the read error under the success line; a round whose
+  answer was stored but not closed shows a fresh form; the form sits inside `aria-live`; no API boundary tests for an
+  out-of-range letter or n = 0 (refused by `practice::answer`, pinned in voice-grow's tests); the same-round check
+  compares question text but not option labels.
+- **Not verified:** the full `voice-api` suite outside a sandbox and the full `ci-local.sh` (both run at the land); the
+  page in a real Tauri window, light and dark, and with a screen reader (a walk is owed).
+
 ## VF64: a damaged growth file stops a practice round instead of turning its answers into refusals (2026-12-03, lane: V1)
 
 - **Status: built and verified, landing.** Card `xbw12kbo`; branch `lane-v1/VF64`. Briefs
