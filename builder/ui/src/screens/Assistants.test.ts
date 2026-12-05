@@ -383,3 +383,144 @@ it.each([
   await button(wrapper, 'Approve').trigger('click')
   expect(wrapper.get('.alert-success').text()).toBe(line)
 })
+
+const practiceRound = {
+  id: 'practice-2026-12-03', drafted: '2026-12-03', questions: [
+    { n: 1, kind: 'scope', question: 'Choose a first step.', options: [{ letter: 'a', label: 'Small', description: 'Try one part.' }, { letter: 'b', label: 'Large', description: '' }] },
+    { n: 2, kind: 'sequencing', question: 'What comes next?', options: [{ letter: 'a', label: 'Pause', description: 'Check the result.' }, { letter: 'b', label: 'Continue', description: '' }] },
+  ],
+}
+const practiceView = { round: practiceRound, refused: null }
+const noPractice = { round: null, refused: null }
+const practiceSaved = { kept: 2, refused: 0, unanswered: 0, line: '2 answers became tests, Voice refused 0, and 0 questions had no answer.' }
+function practiceBackend(overrides: Parameters<typeof fakeBackend>[0] = {}) {
+  return fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]), practiceRound: vi.fn().mockResolvedValue(practiceView), ...overrides })
+}
+
+it('practice: shows the questions and default skips with the exact drafted copy', async () => {
+  const backend = practiceBackend()
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  expect(backend.practiceRound).toHaveBeenCalledExactlyOnceWith({ slug: 'example' })
+  expect(wrapper.text()).toContain('Example has practice questions for you')
+  expect(wrapper.text()).toContain("Drafted 2026-12-03. Answer the ones you want and leave the rest. Each answer becomes a test that Example's changes must pass.")
+  expect(wrapper.findAll('legend').map(item => item.text())).toEqual(['1. Choose a first step.', '2. What comes next?'])
+  for (const field of wrapper.findAll('fieldset')) {
+    expect(field.get('input[value="skip"]').element).toHaveProperty('checked', true)
+    expect(field.text()).toContain('Skip this question')
+    expect(field.text()).toContain('Answer in my own words')
+  }
+  expect(wrapper.findAll('fieldset strong').map(item => item.text())).toEqual(['Small', 'Large', 'Pause', 'Continue'])
+  expect(wrapper.findAll('fieldset .form-check-label')[1]!.text()).toBe('Small Try one part.')
+  expect(wrapper.text()).toContain('Try one part.')
+  expect(wrapper.text()).toContain('Check the result.')
+  expect(wrapper.text()).toContain('Only you answer these. Example never answers its own practice questions.')
+})
+it('practice: saves sorted picks and trimmed words exactly once and shows the returned success line', async () => {
+  const backend = practiceBackend({ practiceRound: vi.fn().mockResolvedValueOnce(practiceView).mockResolvedValue(noPractice), answerPracticeRound: vi.fn().mockResolvedValue(practiceSaved) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  const fields = wrapper.findAll('fieldset')
+  await fields[0]!.get('input[value="b"]').setValue()
+  await fields[1]!.get('input[value="words"]').setValue()
+  expect(fields[1]!.get('label.visually-hidden').text()).toBe('Your own words for question 2')
+  expect(fields[1]!.get('textarea').attributes()).toMatchObject({ rows: '3', maxlength: '2000' })
+  await fields[1]!.get('textarea').setValue('  Keep it short.  ')
+  await button(wrapper, 'Save my answers').trigger('click'); await flushPromises()
+  expect(backend.answerPracticeRound).toHaveBeenCalledExactlyOnceWith({ slug: 'example', round: practiceRound.id, picks: [{ n: 1, letter: 'b' }], words: [{ n: 2, text: 'Keep it short.' }] })
+  expect(wrapper.get('p.text-success').text()).toBe(practiceSaved.line)
+  expect(wrapper.find('fieldset').exists()).toBe(false)
+  expect(backend.practiceRound).toHaveBeenCalledTimes(2)
+})
+it('practice: disables skipped, blank and in-flight saves and ignores a second click', async () => {
+  const call = deferred<typeof practiceSaved>()
+  const backend = practiceBackend({ answerPracticeRound: vi.fn().mockReturnValue(call.promise), practiceRound: vi.fn().mockResolvedValueOnce(practiceView).mockResolvedValue(noPractice) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  expect(button(wrapper, 'Save my answers').attributes('disabled')).toBeDefined()
+  await wrapper.get('fieldset input[value="words"]').setValue()
+  await wrapper.get('textarea').setValue('   ')
+  expect(button(wrapper, 'Save my answers').attributes('disabled')).toBeDefined()
+  await wrapper.get('textarea').setValue('Brief.')
+  expect(button(wrapper, 'Save my answers').attributes('disabled')).toBeUndefined()
+  await button(wrapper, 'Save my answers').trigger('click')
+  expect(button(wrapper, 'Save my answers').attributes('disabled')).toBeDefined()
+  await button(wrapper, 'Save my answers').trigger('click')
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(backend.practiceRound).toHaveBeenCalledOnce()
+  expect(backend.answerPracticeRound).toHaveBeenCalledOnce()
+  call.resolve(practiceSaved); await flushPromises()
+})
+it.each([new Error('private detail'), { message: 'The round changed.' }])('practice: keeps every pick and word after a failed save: %j', async failure => {
+  const backend = practiceBackend({ answerPracticeRound: vi.fn().mockRejectedValue(failure) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  const fields = wrapper.findAll('fieldset')
+  await fields[0]!.get('input[value="b"]').setValue()
+  await fields[1]!.get('input[value="words"]').setValue()
+  await fields[1]!.get('textarea').setValue('  Keep it short.  ')
+  await button(wrapper, 'Save my answers').trigger('click'); await flushPromises()
+  expect(wrapper.get('.alert-danger.small').text()).toBe(failure instanceof Error ? "Voice couldn't save your answers. Try again." : failure.message)
+  expect(fields[0]!.get('input[value="b"]').element).toHaveProperty('checked', true)
+  expect(fields[1]!.get('textarea').element).toHaveProperty('value', '  Keep it short.  ')
+  expect(backend.practiceRound).toHaveBeenCalledTimes(2)
+})
+it('practice: shows a refused round as a warning with no form', async () => {
+  const wrapper = screen(Assistants, practiceBackend({ practiceRound: vi.fn().mockResolvedValue({ round: null, refused: 'The practice file must be private.' }) })); await flushPromises()
+  expect(wrapper.get('.alert-warning.small[role="alert"]').text()).toBe('The practice file must be private.')
+  expect(wrapper.find('fieldset').exists()).toBe(false)
+  expect(wrapper.findAll('button').map(item => item.text())).not.toContain('Save my answers')
+})
+it('practice: a failed read preserves the waiting change and isolates the practice error', async () => {
+  const wrapper = screen(Assistants, practiceBackend({ practiceRound: vi.fn().mockRejectedValue({ message: 'The practice round could not be read.' }), waitingChange: vi.fn().mockResolvedValue(waits) })); await flushPromises()
+  expect(wrapper.get('.alert-danger.small').text()).toBe('The practice round could not be read.')
+  expect(button(wrapper, 'Approve').attributes('disabled')).toBeUndefined()
+  expect(button(wrapper, 'Decline').attributes('disabled')).toBeUndefined()
+  expect(wrapper.text()).toContain(waitingChange.summary)
+})
+it('practice: a failed waiting-change read preserves the practice form', async () => {
+  const wrapper = screen(Assistants, practiceBackend({ waitingChange: vi.fn().mockRejectedValue(new Error('private detail')) })); await flushPromises()
+  expect(wrapper.findAll('fieldset')).toHaveLength(2)
+  expect(wrapper.text()).toContain('Example has practice questions for you')
+  expect(wrapper.text()).not.toContain('private detail')
+})
+it('practice: same-id focus reads preserve words and a missing round reports answered elsewhere', async () => {
+  const backend = practiceBackend({ practiceRound: vi.fn().mockResolvedValueOnce(practiceView).mockResolvedValueOnce(practiceView).mockResolvedValue(noPractice) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  await wrapper.get('fieldset input[value="words"]').setValue()
+  await wrapper.get('textarea').setValue('Keep these words.')
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(wrapper.get('textarea').element).toHaveProperty('value', 'Keep these words.')
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(wrapper.text()).toContain('These practice questions were answered somewhere else.')
+  expect(wrapper.find('fieldset').exists()).toBe(false)
+})
+it('practice: a different round resets the choices and words', async () => {
+  const backend = practiceBackend({ practiceRound: vi.fn().mockResolvedValueOnce(practiceView).mockResolvedValue({ round: { ...practiceRound, id: 'practice-2026-12-10' }, refused: null }) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  await wrapper.get('fieldset input[value="words"]').setValue()
+  await wrapper.get('textarea').setValue('Old words.')
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(wrapper.get('fieldset input[value="skip"]').element).toHaveProperty('checked', true)
+  await wrapper.get('fieldset input[value="words"]').setValue()
+  expect(wrapper.get('textarea').element).toHaveProperty('value', '')
+})
+it('practice: partial refusal shows the returned warning line', async () => {
+  const result = { kept: 0, refused: 1, unanswered: 1, line: '0 answers became tests, Voice refused 1, and 1 question had no answer.' }
+  const wrapper = screen(Assistants, practiceBackend({ practiceRound: vi.fn().mockResolvedValueOnce(practiceView).mockResolvedValue(noPractice), answerPracticeRound: vi.fn().mockResolvedValue(result) })); await flushPromises()
+  await wrapper.get('fieldset input[value="a"]').setValue()
+  await button(wrapper, 'Save my answers').trigger('click'); await flushPromises()
+  expect(wrapper.get('p.text-warning').text()).toBe(result.line)
+})
+it('practice: radio groups belong to their assistant and question', async () => {
+  const wrapper = screen(Assistants, practiceBackend({ listAssistants: vi.fn().mockResolvedValue([assistant, { ...assistant, slug: 'another', name: 'Another' }]) })); await flushPromises()
+  const names = wrapper.findAll('fieldset').map(field => field.get('input').attributes('name'))
+  expect(new Set(names).size).toBe(4)
+})
+it('practice: drops stale reads started before saving', async () => {
+  const read = deferred<typeof practiceView>()
+  const backend = practiceBackend({ practiceRound: vi.fn().mockResolvedValueOnce(practiceView).mockReturnValueOnce(read.promise).mockResolvedValue(noPractice), answerPracticeRound: vi.fn().mockResolvedValue(practiceSaved) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  window.dispatchEvent(new Event('focus'))
+  await wrapper.get('fieldset input[value="a"]').setValue()
+  await button(wrapper, 'Save my answers').trigger('click'); await flushPromises()
+  read.resolve(practiceView); await flushPromises()
+  expect(wrapper.get('p.text-success').text()).toBe(practiceSaved.line)
+  expect(wrapper.find('fieldset').exists()).toBe(false)
+})

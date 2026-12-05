@@ -108,6 +108,8 @@ fn lockdown_1_command_lists_agree_in_order() {
             "answer_refresh",
             "waiting_change",
             "answer_waiting_change",
+            "practice_round",
+            "answer_practice_round",
             "apply_refresh",
             "convene_panel",
             "resume_panel",
