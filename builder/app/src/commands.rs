@@ -447,6 +447,20 @@ pub fn answer_waiting_change(
 }
 
 #[tauri::command(async)]
+pub fn practice_round(
+    request: voice_api::dto::SlugRequest,
+) -> Result<voice_api::dto::PracticeRoundView, voice_api::dto::Failure> {
+    voice_api::practice_round(request)
+}
+
+#[tauri::command(async)]
+pub fn answer_practice_round(
+    request: voice_api::dto::PracticeAnswerRequest,
+) -> Result<voice_api::dto::PracticeAnswered, voice_api::dto::Failure> {
+    voice_api::answer_practice_round(request)
+}
+
+#[tauri::command(async)]
 pub fn apply_refresh(
     request: voice_api::dto::RefreshApplyRequest,
     on_progress: tauri::ipc::Channel<voice_api::dto::BuildProgress>,

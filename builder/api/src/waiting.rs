@@ -21,7 +21,7 @@ use voice_grow::{
 type Result<T> = std::result::Result<T, Failure>;
 const CHANGE_UNREADABLE: &str =
     "Voice couldn't read the change that's waiting. Use the voice command to see what's wrong.";
-const ANSWER_SAVE: &str = "Voice couldn't save your answer. Try again.";
+pub(crate) const ANSWER_SAVE: &str = "Voice couldn't save your answer. Try again.";
 
 pub fn waiting_change_in(
     home: &Path,

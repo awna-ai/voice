@@ -261,6 +261,14 @@ pub const PARITY: &[Parity] = &[
         cli: &[&["growth", "answer"]],
     },
     Parity {
+        app: "practice_round",
+        cli: &[&["growth", "show"]],
+    },
+    Parity {
+        app: "answer_practice_round",
+        cli: &[&["growth", "practice"]],
+    },
+    Parity {
         app: "apply_refresh",
         cli: &[&["refresh", "apply"]],
     },

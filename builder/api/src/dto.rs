@@ -1397,3 +1397,68 @@ pub struct HistoryStatus {
     pub last_sent: Option<Sent>,
     pub computers: Vec<SentFrom>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PracticeRoundView {
+    pub round: Option<PracticeRound>,
+    pub refused: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PracticeRound {
+    pub id: String,
+    pub drafted: String,
+    pub questions: Vec<PracticeQuestion>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PracticeQuestion {
+    pub n: u8,
+    pub kind: String,
+    pub question: String,
+    pub options: Vec<PracticeOption>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PracticeOption {
+    pub letter: String,
+    pub label: String,
+    pub description: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct PracticeAnswerRequest {
+    pub slug: String,
+    pub round: String,
+    pub picks: Vec<PracticePick>,
+    pub words: Vec<PracticeWords>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct PracticePick {
+    pub n: u8,
+    pub letter: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct PracticeWords {
+    pub n: u8,
+    pub text: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PracticeAnswered {
+    pub kept: u32,
+    pub refused: u32,
+    pub unanswered: u32,
+    pub line: String,
+}

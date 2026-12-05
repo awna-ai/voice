@@ -65,6 +65,8 @@ pub const COMMANDS: &[&str] = &[
     "answer_refresh",
     "waiting_change",
     "answer_waiting_change",
+    "practice_round",
+    "answer_practice_round",
     "apply_refresh",
     "convene_panel",
     "resume_panel",

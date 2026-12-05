@@ -110,6 +110,8 @@ fn main() {
             commands::answer_refresh,
             commands::waiting_change,
             commands::answer_waiting_change,
+            commands::practice_round,
+            commands::answer_practice_round,
             commands::apply_refresh,
             commands::convene_panel,
             commands::resume_panel,

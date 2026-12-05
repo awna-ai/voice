@@ -40,6 +40,8 @@ pub mod review;
 pub use review::*;
 pub mod waiting;
 pub use waiting::*;
+pub mod practice_round;
+pub use practice_round::*;
 
 pub mod panels;
 pub use panels::*;
