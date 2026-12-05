@@ -48,7 +48,7 @@ const waiting = ref<Record<string, {
 type PracticeChoice = 'skip' | 'words' | PracticeOption['letter']
 type PracticeState = {
   view: PracticeRoundView
-  shownId: string | null
+  shownKey: string | null
   choices: Record<number, { choice: PracticeChoice; words: string }>
   line: string
   lineClass: string
@@ -66,11 +66,12 @@ async function readPracticeFor(assistant: Assistant, clearError = true) {
     if (state.busy || state.read !== read) return
     state.view = view
     if (clearError) state.error = ''
-    if (view.round && view.round.id !== state.shownId) {
-      state.shownId = view.round.id
+    const shownKey = view.round ? JSON.stringify([view.round.id, view.round.questions.map(q => [q.n, q.question])]) : null
+    if (view.round && shownKey !== state.shownKey) {
+      state.shownKey = shownKey
       state.choices = Object.fromEntries(view.round.questions.map(q => [q.n, { choice: 'skip', words: '' }]))
       state.line = ''
-    } else if (!view.round && !view.refused && state.shownId && !state.line) {
+    } else if (!view.round && !view.refused && state.shownKey && !state.line) {
       state.line = 'These practice questions were answered somewhere else.'
       state.lineClass = 'text-secondary'
     }
@@ -215,7 +216,7 @@ onMounted(async () => {
     }
     for (const assistant of assistants.value) {
       practice.value[assistant.slug] = {
-        view: { round: null, refused: null }, shownId: null, choices: {},
+        view: { round: null, refused: null }, shownKey: null, choices: {},
         line: '', lineClass: '', error: '', busy: false, read: 0,
       }
     }
