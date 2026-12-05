@@ -2,6 +2,35 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF65: the crew_decisions speed checks count CPU time, and the subprocess limit grows with load (2026-12-05, lane: V1)
+
+- **Why:** RU2.6f3's first land (2026-12-05) ran the full gate on Mimi as the fallback host under heavy load, and
+  `tests/crew_decisions_test.py` failed five wall-clock limits, none of them a wrong answer: the equal-pairs key sweep
+  took 203 s against 30 s (about 3 s unloaded), two "match quickly" subtests took 0.85 s and 1.09 s against 0.25 s,
+  and two `mine` subprocesses hit the harness's 60 s timeout.
+- **What (test only):** the six in-process speed bounds in five matcher tests (`test_key_matcher_many_accents` twice,
+  `test_key_matcher_equal_pairs_sweep`, `test_key_matcher_sweeps_characters_nfc_changes`,
+  `test_key_matcher_no_cap_or_blow_up`) now measure `time.process_time()`, this process's CPU time, as the file's
+  `hub_compartment` checks already did; each bound keeps its number. The two sweep prints say `CPU measured`. A new
+  `subprocess_timeout(base=60)` stretches the five 60 s child limits by load1 over the core count, never below the
+  base and never over ten times it, read at each call. A new `LoadProofTiming` class tests the stretch, that no
+  `perf_counter` is left in the file, and that a sleeping process stays under a 0.25 s CPU bound.
+- **Commits:** the brief (`plans/briefs/VF65-timing-tests-under-load.md`), the test change, this record.
+- **Who built it:** Codex, from the brief; V1 checked the diff against it.
+- **Verified:** red first (the new `LoadProofTiming` tests: 1 failure and 4 errors before the change); green, the
+  `LoadProofTiming` and `Compartments` classes on Mimi at load1 about 268% (204 tests OK, 2 skipped, 1682 s); the
+  equal-pairs sweep printed 19.617 s CPU and the NFC sweep 1.002 s CPU (measured). Mutations, each restored with `cp`
+  and `cmp`: a matcher that burns 0.3 s of CPU fails `test_key_matcher_many_accents` on the 0.25 s bound (0.300 s
+  measured); one that sleeps 0.3 s passes both selected tests; `subprocess_timeout` returning `base` alone fails its
+  test. The whole file ran once more as this land's check.
+- **Not load-proof yet (measured):** on Mimi (4 performance and 6 efficiency cores) CPU time still grows under load:
+  the sweep took 19.6 s of CPU at load1 about 268%, against 2.75 s wall at the RU2.6f3 land on Teo, and a fixed
+  reference loop ran 0.136 s to 0.259 s of CPU across 40 tries. The sweep has about 1.5 times headroom left at that
+  load. Follow-up VF66 scales the bounds by a calibration loop.
+- **Gate (test-only, V-Q19):** the `crew_decisions` suite with `VOICE_REQUIRE_PARITY=1 VOICE_REQUIRE_SANDBOX=1`,
+  `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`, run by `direct-to-main.sh land
+  --check`. Security review: a sub-agent read the diff: no high or medium findings; three lows accepted (a hang now waits up to 600 s before it fails, a sleeping check is no longer caught though these checks are pure in-process matching, and the `perf_counter` count test fails on any later mention of the word). Verifier: not required by the spec.
+
 ## RU2.6f3: the Assistants page shows a waiting practice round and the person answers it there (2026-12-05, lane: V1)
 
 - **Status: built and verified, not landed.** Card `guRLXK2p` (In Review); branch `lane-v1/RU2.6f3`. Briefs
