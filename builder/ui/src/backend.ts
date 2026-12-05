@@ -1,3 +1,6 @@
+import type { PracticeRoundView } from './types/generated/PracticeRoundView'
+import type { PracticeAnswerRequest } from './types/generated/PracticeAnswerRequest'
+import type { PracticeAnswered } from './types/generated/PracticeAnswered'
 import type { Roles } from './types/generated/Roles'
 import type { SaveRolesRequest } from './types/generated/SaveRolesRequest'
 import type { TasteRequest } from './types/generated/TasteRequest'
@@ -125,6 +128,8 @@ export interface Backend {
   answerRefresh(request: RefreshAnswerRequest): Promise<ReviewStatus>
   waitingChange(request: SlugRequest): Promise<WaitingChangeView>
   answerWaitingChange(request: WaitingAnswerRequest): Promise<WaitingChangeView>
+  practiceRound(request: SlugRequest): Promise<PracticeRoundView>
+  answerPracticeRound(request: PracticeAnswerRequest): Promise<PracticeAnswered>
   applyRefresh(request: RefreshApplyRequest, onProgress: (progress: BuildProgress) => void): Promise<RefreshApplied>
   buildAssistant(request: BuildRequest, onProgress: (progress: BuildProgress) => void): Promise<BuildDone>
   stopBuild(request: SlugRequest): Promise<void>

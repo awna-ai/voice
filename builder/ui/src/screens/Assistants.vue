@@ -2,6 +2,8 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
+import type { PracticeRoundView } from '../types/generated/PracticeRoundView'
+import type { PracticeOption } from '../types/generated/PracticeOption'
 import type { Assistant } from '../types/generated/Assistant'
 import type { WaitingClosed } from '../types/generated/WaitingClosed'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
@@ -42,6 +44,79 @@ const waiting = ref<Record<string, {
   busy: boolean
   read: number
 }>>({})
+
+type PracticeChoice = 'skip' | 'words' | PracticeOption['letter']
+type PracticeState = {
+  view: PracticeRoundView
+  shownId: string | null
+  choices: Record<number, { choice: PracticeChoice; words: string }>
+  line: string
+  lineClass: string
+  error: string
+  busy: boolean
+  read: number
+}
+const practice = ref<Record<string, PracticeState>>({})
+async function readPracticeFor(assistant: Assistant, clearError = true) {
+  const state = practice.value[assistant.slug]!
+  if (state.busy) return
+  const read = ++state.read
+  try {
+    const view = await backend.practiceRound({ slug: assistant.slug })
+    if (state.busy || state.read !== read) return
+    state.view = view
+    if (clearError) state.error = ''
+    if (view.round && view.round.id !== state.shownId) {
+      state.shownId = view.round.id
+      state.choices = Object.fromEntries(view.round.questions.map(q => [q.n, { choice: 'skip', words: '' }]))
+      state.line = ''
+    } else if (!view.round && !view.refused && state.shownId && !state.line) {
+      state.line = 'These practice questions were answered somewhere else.'
+      state.lineClass = 'text-secondary'
+    }
+  } catch (failure) {
+    if (state.busy || state.read !== read) return
+    if (clearError || !state.error) {
+      state.error = failureMessage(failure, "Your assistant's kept answers can't be read, so nothing was changed. Use the voice command to see what's wrong.")
+    }
+  }
+}
+async function readPractice() {
+  await Promise.allSettled(assistants.value.map(assistant => readPracticeFor(assistant)))
+}
+function hasPracticeAnswer(state: PracticeState) {
+  return state.view.round?.questions.some(q => {
+    const answer = state.choices[q.n]!
+    return answer.choice !== 'skip' && (answer.choice !== 'words' || answer.words.trim() !== '')
+  }) ?? false
+}
+async function answerPractice(assistant: Assistant) {
+  const state = practice.value[assistant.slug]!
+  if (state.busy || !state.view.round || !hasPracticeAnswer(state)) return
+  state.busy = true
+  state.read++
+  state.error = ''
+  const questions = [...state.view.round.questions].sort((a, b) => a.n - b.n)
+  const picks = questions.flatMap(q => {
+    const { choice } = state.choices[q.n]!
+    return choice !== 'skip' && choice !== 'words' ? [{ n: q.n, letter: choice }] : []
+  })
+  const words = questions.flatMap(q => {
+    const answer = state.choices[q.n]!
+    const text = answer.words.trim()
+    return answer.choice === 'words' && text ? [{ n: q.n, text }] : []
+  })
+  try {
+    const result = await backend.answerPracticeRound({ slug: assistant.slug, round: state.view.round.id, picks, words })
+    state.line = result.line
+    state.lineClass = result.refused === 0 ? 'text-success' : 'text-warning'
+  } catch (failure) {
+    state.error = failureMessage(failure, "Voice couldn't save your answers. Try again.")
+  } finally {
+    state.busy = false
+  }
+  await Promise.allSettled([readPracticeFor(assistant, false)])
+}
 
 function decisionLine(name: string, closed: WaitingClosed) {
   const { decision, next } = closed
@@ -97,6 +172,7 @@ async function readWaiting() {
 }
 function onFocus() {
   void readWaiting()
+  void readPractice()
 }
 onMounted(() => window.addEventListener('focus', onFocus))
 onUnmounted(() => window.removeEventListener('focus', onFocus))
@@ -137,7 +213,14 @@ onMounted(async () => {
         line: '', lineClass: '', error: '', busy: false, read: 0,
       }
     }
+    for (const assistant of assistants.value) {
+      practice.value[assistant.slug] = {
+        view: { round: null, refused: null }, shownId: null, choices: {},
+        line: '', lineClass: '', error: '', busy: false, read: 0,
+      }
+    }
     void readWaiting()
+    void readPractice()
     void Promise.allSettled(assistants.value.map(readRoles))
   } catch (failure) {
     error.value = failureMessage(failure, "Voice couldn't look for your assistants. Close it and open it again.")
@@ -199,6 +282,36 @@ async function showFolder(assistant: Assistant) {
                 <p class="text-secondary mt-2 mb-0">Approve: {{ assistant.name }} changes only after the change is tested on all your answers and nothing gets worse. Decline: nothing changes, and your answers stay saved for the next change.</p>
               </template>
               <div v-if="waiting[assistant.slug]!.error" class="alert alert-danger small mt-2" role="alert">{{ waiting[assistant.slug]!.error }}</div>
+            </div>
+            <div v-if="practice[assistant.slug] && (practice[assistant.slug]!.view.round || practice[assistant.slug]!.view.refused || practice[assistant.slug]!.line || practice[assistant.slug]!.error)" class="mb-3" aria-live="polite">
+              <div v-if="practice[assistant.slug]!.view.refused" class="alert alert-warning small" role="alert">{{ practice[assistant.slug]!.view.refused }}</div>
+              <p v-else-if="practice[assistant.slug]!.line" :class="practice[assistant.slug]!.lineClass">{{ practice[assistant.slug]!.line }}</p>
+              <template v-else-if="practice[assistant.slug]!.view.round">
+                <p><strong>{{ assistant.name }} has practice questions for you</strong></p>
+                <p class="text-secondary">Drafted {{ practice[assistant.slug]!.view.round!.drafted.slice(0, 10) }}. Answer the ones you want and leave the rest. Each answer becomes a test that {{ assistant.name }}'s changes must pass.</p>
+                <fieldset v-for="question in practice[assistant.slug]!.view.round!.questions" :key="question.n" class="mb-3" :disabled="practice[assistant.slug]!.busy">
+                  <legend class="form-label">{{ question.n }}. {{ question.question }}</legend>
+                  <label class="form-check">
+                    <input v-model="practice[assistant.slug]!.choices[question.n]!.choice" class="form-check-input" type="radio" :name="`practice-${assistant.slug}-${question.n}`" value="skip">
+                    <span class="form-check-label">Skip this question</span>
+                  </label>
+                  <label v-for="option in question.options" :key="option.letter" class="form-check">
+                    <input v-model="practice[assistant.slug]!.choices[question.n]!.choice" class="form-check-input" type="radio" :name="`practice-${assistant.slug}-${question.n}`" :value="option.letter">
+                    <span class="form-check-label"><strong>{{ option.label }}</strong> <span v-if="option.description" class="text-secondary">{{ option.description }}</span></span>
+                  </label>
+                  <label class="form-check">
+                    <input v-model="practice[assistant.slug]!.choices[question.n]!.choice" class="form-check-input" type="radio" :name="`practice-${assistant.slug}-${question.n}`" value="words">
+                    <span class="form-check-label">Answer in my own words</span>
+                  </label>
+                  <template v-if="practice[assistant.slug]!.choices[question.n]!.choice === 'words'">
+                    <label class="visually-hidden" :for="`practice-${assistant.slug}-${question.n}-words`">Your own words for question {{ question.n }}</label>
+                    <textarea :id="`practice-${assistant.slug}-${question.n}-words`" v-model="practice[assistant.slug]!.choices[question.n]!.words" class="form-control mt-2" rows="3" maxlength="2000"></textarea>
+                  </template>
+                </fieldset>
+                <button type="button" class="btn btn-primary" :disabled="practice[assistant.slug]!.busy || !hasPracticeAnswer(practice[assistant.slug]!)" @click="answerPractice(assistant)">Save my answers</button>
+                <p class="text-secondary mt-2 mb-0">Only you answer these. {{ assistant.name }} never answers its own practice questions.</p>
+              </template>
+              <div v-if="practice[assistant.slug]!.error" class="alert alert-danger small mt-2" role="alert">{{ practice[assistant.slug]!.error }}</div>
             </div>
             <div class="btn-list">
               <button type="button" class="btn btn-outline-primary" @click="emit('open', assistant)">Open</button>

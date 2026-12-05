@@ -1,3 +1,5 @@
+import type { PracticeRoundView } from '../types/generated/PracticeRoundView'
+import type { PracticeAnswered } from '../types/generated/PracticeAnswered'
 import type { Roles } from '../types/generated/Roles'
 import type { TasteText } from '../types/generated/TasteText'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
@@ -94,6 +96,8 @@ export const tauriBackend: Backend = {
   answerRefresh: request => invoke<ReviewStatus>('answer_refresh', { request }),
   waitingChange: request => invoke<WaitingChangeView>('waiting_change', { request }),
   answerWaitingChange: request => invoke<WaitingChangeView>('answer_waiting_change', { request }),
+  practiceRound: request => invoke<PracticeRoundView>('practice_round', { request }),
+  answerPracticeRound: request => invoke<PracticeAnswered>('answer_practice_round', { request }),
   applyRefresh: (request, onProgress) => {
     const channel = new Channel<BuildProgress>()
     channel.onmessage = onProgress
