@@ -14,6 +14,9 @@ Skills, read first:
 
 Read the repo's `AGENTS.md` too. It means no real people, and invented fixtures only.
 
+**Rebased on `e04460ca`.** AF2.2b (`3617125b` and its two fix-ups) added roles to the same Assistants page. Leave its
+roles parts alone, and place the practice block below the waiting-change block as written here.
+
 **The pattern to copy is RU2.6c.** Its brief, `plans/briefs/RU2.6c-assistants-approve-decline.md`, built the same thing for the
 waiting change: `waiting_change` and `answer_waiting_change`.
 
@@ -136,6 +139,7 @@ generated `builder/ui/src/types/generated/*.ts`, since `ci-local.sh` checks them
    - `Ok(round)`: return counts from `round.kept.len()`, `round.refused.len()` and `round.questions.len()`.
    - `Err(Error::Invalid(message))`: `failure(&message)`.
    - Anything else: `failure(ANSWER_SAVE)`, the same constant `waiting.rs` uses. Reuse it; don't copy it.
+     It is a private `const` in `builder/api/src/waiting.rs` today: make it `pub(crate)` and import it.
 
 Tauri: register `practice_round(request: SlugRequest)` and `answer_practice_round(request: PracticeAnswerRequest)` everywhere
 `waiting_change` and `answer_waiting_change` are registered:
@@ -240,7 +244,7 @@ From the repo root:
 - `cargo test --locked -p voice-api`
 - `cargo test --locked -p voice-app`
 - `cargo clippy --all-targets --locked -- -D warnings`
-- in `builder/ui`: `npm test`, then `npm run typecheck`
+- in `builder/ui`: `pnpm test`, then `pnpm run typecheck` (the UI uses pnpm: `builder/ui/pnpm-lock.yaml`)
 
 Use at most 2 test threads, because this Mac is load-throttled: `--test-threads=2` / `RUST_TEST_THREADS=2`.
 
