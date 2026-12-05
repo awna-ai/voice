@@ -39,6 +39,15 @@ HOME_PATCH = patch.dict(os.environ, {"HOME": str(TEST_HOME), "CLAUDE_PROJECT_DIR
 HOME_PATCH.start()
 
 
+def subprocess_timeout(base=60):
+    """A child's time limit: base seconds, stretched by how far the load average is over this machine's cores."""
+    try:
+        load = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return base
+    return base * min(10, max(1, load / (os.cpu_count() or 1)))
+
+
 def tearDownModule():
     HOME_PATCH.stop()
     TEST_HOME_DIR.cleanup()
@@ -94,7 +103,7 @@ class Harness:
 
     def run(self, script, *args, env=None):
         return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True,
-                              cwd=self.root, timeout=60, env={**os.environ, "HOME": str(TEST_HOME), **(env or {})})
+                              cwd=self.root, timeout=subprocess_timeout(), env={**os.environ, "HOME": str(TEST_HOME), **(env or {})})
 
     def crew(self, member, *args):
         return self.run(CREW, "--member", member, *args)
@@ -126,7 +135,7 @@ def tripwire_crew(h, member, fences, *args, allow_root_metadata=False):
     profile = tripwire_profile(fences, allow_root_metadata)
     return subprocess.run([shutil.which("sandbox-exec"), "-p", profile, sys.executable,
                            str(CREW), "--member", member, *args], capture_output=True, text=True,
-                          cwd=h.root, env={**os.environ, "HOME": str(TEST_HOME)}, timeout=60)
+                          cwd=h.root, env={**os.environ, "HOME": str(TEST_HOME)}, timeout=subprocess_timeout())
 
 
 def claude_name(path):
@@ -254,7 +263,7 @@ class StdinTexts(unittest.TestCase):
     def stdin(self, command, payload, *flags):
         data = payload if isinstance(payload, bytes) else payload.encode("utf-8")
         return subprocess.run([sys.executable, str(CREW), "--member", self.member, command, *flags],
-                              input=data, capture_output=True, cwd=self.h.root, timeout=60)
+                              input=data, capture_output=True, cwd=self.h.root, timeout=subprocess_timeout())
 
     def test_record_stdin_matches_flags_and_keeps_optional_nulls(self):
         for optional in ({}, {"rule": None, "answer": None}, {"rule": HOSTILE, "answer": HOSTILE},
@@ -670,7 +679,7 @@ class BadConfig(unittest.TestCase):
         h = Harness()
         env = {k: v for k, v in os.environ.items() if k != "CREW_MEMBER"}
         proc = subprocess.run([sys.executable, str(CREW), "mine", "--out", "d.jsonl"], capture_output=True,
-                              text=True, cwd=h.root, env=env, timeout=60)
+                              text=True, cwd=h.root, env=env, timeout=subprocess_timeout())
         self.assertEqual(proc.returncode, 1)
         self.assertIn("crew_decisions: no member config (--member or CREW_MEMBER)", proc.stderr)
 
@@ -687,6 +696,28 @@ class BadConfig(unittest.TestCase):
         proc = h.crew(member, "mine", "--out", "d.jsonl")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("filters.personal", proc.stderr)
+
+
+class LoadProofTiming(unittest.TestCase):
+    def test_subprocess_timeout_grows_with_load(self):
+        cores = 4
+        with patch("os.cpu_count", return_value=cores):
+            for load, expected in ((4 * cores, 240), (1.0, 60), (1000.0, 600)):
+                with self.subTest(load=load), patch("os.getloadavg", return_value=(load, 0, 0)):
+                    self.assertEqual(subprocess_timeout(), expected)
+            with patch("os.getloadavg", side_effect=OSError):
+                self.assertEqual(subprocess_timeout(), 60)
+            with patch("os.getloadavg", return_value=(cores, 0, 0)):
+                self.assertEqual(subprocess_timeout(5), 5)
+
+    def test_no_wall_clock_speed_bounds(self):
+        # The count is 1 because this assertion contains the only allowed literal.
+        self.assertEqual(Path(__file__).read_text().count("perf_counter"), 1)
+
+    def test_speed_bound_counts_cpu_not_waiting(self):
+        started = time.process_time()
+        time.sleep(0.3)
+        self.assertLess(time.process_time() - started, 0.25)
 
 
 class FenceLinks(unittest.TestCase):
@@ -1864,7 +1895,7 @@ class FenceLinks(unittest.TestCase):
             with self.subTest(argv=argv):
                 proc = subprocess.run([shutil.which("sandbox-exec"), "-p",
                                        tripwire_profile([fence], allow_root_metadata=True), *argv],
-                                      capture_output=True, text=True, timeout=60)
+                                      capture_output=True, text=True, timeout=subprocess_timeout())
                 self.assertEqual(proc.returncode, expected, proc.stderr)
                 if expected == -9:
                     self.assertEqual(proc.stdout, "")
@@ -3347,9 +3378,9 @@ class Compartments(unittest.TestCase):
                                  "Voice can't check it quickly. Rename the folder or fence the folder around it.")
             for name in ("", "anything", "-" * 14 + "c"):
                 with self.subTest(check="fail closed", leaf=leaf, name=name):
-                    started = time.perf_counter()
+                    started = time.process_time()
                     self.assertTrue(self.c.key_in(self.c.fence_key(fence), name))
-                    self.assertLess(time.perf_counter() - started, 0.25)
+                    self.assertLess(time.process_time() - started, 0.25)
         self.c.key_producers()
         for leaf, miss in (("a" + marks(0x0300, 0x030c) + "b", "a" + "-" * 12 + "c"),
                            ("a" + "".join(chr(cp) * 2 for cp in range(0x0300, 0x0306)) + "b",
@@ -3360,9 +3391,9 @@ class Compartments(unittest.TestCase):
                 self.config["fenced"] = ["~/projects/work/" + leaf]
                 c = self.c.check_compartments(self.config)
                 near_miss = claude_code_spelling("~/projects/work/" + miss)
-                started = time.perf_counter()
+                started = time.process_time()
                 self.assertNotEqual(self.c.folder_compartment(c, near_miss), "fenced")
-                self.assertLess(time.perf_counter() - started, 0.25)
+                self.assertLess(time.process_time() - started, 0.25)
         with self.subTest(check="producer span bound"):
             self.assertLessEqual(max(len(clusters) for entries in self.c.key_producers().values()
                                      for clusters, _, _ in entries), self.c.MAX_PRODUCER_SPAN)
@@ -3371,7 +3402,7 @@ class Compartments(unittest.TestCase):
 
     def test_key_matcher_equal_pairs_sweep(self):
         self.assertTrue(hasattr(self.c, "key_in"), "key_in is missing")
-        started = time.perf_counter()
+        started = time.process_time()
         groups = {}
         marks = tuple(map(chr, range(0x0300, 0x0370)))
         double_marks = tuple(chr(a) + chr(b) for a in (0x0300, 0x0301, 0x0307, 0x0308, 0x030c, 0x0323, 0x0313, 0x0342)
@@ -3393,8 +3424,8 @@ class Compartments(unittest.TestCase):
             for spelling in {self.c.fold(claude_code_spelling(text)) for text in texts}:
                 if not self.c.key_in(fence, spelling):
                     failures.append((key, spelling))
-        elapsed = time.perf_counter() - started
-        print(f"key sweep: {pairs} ordered pairs; {elapsed:.3f}s measured", flush=True)
+        elapsed = time.process_time() - started
+        print(f"key sweep: {pairs} ordered pairs; {elapsed:.3f}s CPU measured", flush=True)
         self.assertEqual(failures, [])
         self.assertLess(elapsed, 30)
 
@@ -3476,7 +3507,7 @@ class Compartments(unittest.TestCase):
                 self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
 
     def test_key_matcher_sweeps_characters_nfc_changes(self):
-        started = time.perf_counter()
+        started = time.process_time()
         failures = []
         swept = 0
         for cp in range(0x110000):
@@ -3492,8 +3523,8 @@ class Compartments(unittest.TestCase):
                 key = self.c.fence_key("~/w/" + text + "x")
                 if not self.c.key_in(key, spelling):
                     failures.append(hex(cp))
-        elapsed = time.perf_counter() - started
-        print(f"NFC changes sweep: {swept} characters; {elapsed:.3f}s measured", flush=True)
+        elapsed = time.process_time() - started
+        print(f"NFC changes sweep: {swept} characters; {elapsed:.3f}s CPU measured", flush=True)
         self.assertEqual(failures, [])
         self.assertLess(elapsed, 30)
 
@@ -3680,7 +3711,8 @@ class Compartments(unittest.TestCase):
 
     def test_key_matcher_no_cap_or_blow_up(self):
         # The near miss is not fenced, so the key matcher runs to the end instead of stopping at an existing spelling.
-        # The limit is loose on purpose: a blow-up would take seconds, and a loaded machine slows even a fast check.
+        # The limit is loose on purpose: a blow-up would take seconds. It counts this process's CPU
+        # time, so a loaded machine doesn't slow it.
         for name, near_miss in (("ş" * 7 + "-notes", "-" * 7 + "-notez"), ("śa" * 18, "-a" * 17 + "-b")):
             with self.subTest(name=name):
                 self.config["fenced"] = ["~/projects/work/" + name]
@@ -3688,9 +3720,9 @@ class Compartments(unittest.TestCase):
                 self.assertTrue(hasattr(self.c, "key_producers"), "key_producers is missing")
                 self.c.key_producers()
                 self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + name)), "fenced")
-                started = time.perf_counter()
+                started = time.process_time()
                 self.assertNotEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + near_miss)), "fenced")
-                self.assertLess(time.perf_counter() - started, 0.25)
+                self.assertLess(time.process_time() - started, 0.25)
 
     def test_fence_encodings_share_a_spelling_for_every_equal_pair(self):
         groups = {}
