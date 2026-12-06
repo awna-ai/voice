@@ -3631,6 +3631,23 @@ class Compartments(unittest.TestCase):
             with self.subTest(head_ends=end):
                 self.assertEqual(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))), fenced)
 
+    def test_cut_folder_name_guard_reads_the_first_folder_from_the_fence_path(self):
+        # A dot or a space in the first folder name spells a dash, so the guard can't be read from the spelling.
+        for fence, cases in (
+                ("~/.config/" + "a" * 230 + "/secret", (("/.zzz/", "--", False), ("/.config/", "--config-a", True))),
+                ("~/my notes/" + "a" * 230 + "/secret", (("/my/", "-my-", False), ("/my notes/", "-my-notes-a", True)))):
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            self.assertTrue(self.c.stored_folder_fenced(
+                c, self.c.fold(cut(claude_code_spelling("/Users/other" + fence[1:])))))
+            for middle, end, fenced in cases:
+                count = 200 - len("-Users-other-") - len(end)
+                spelled = claude_code_spelling("/Users/other/" + "b" * count + middle + "a" * 30)
+                self.assertGreater(len(spelled), 200)
+                self.assertTrue(spelled[:200].endswith("b" + end), spelled[180:200])
+                with self.subTest(fence=fence[:12], head_ends=end):
+                    self.assertEqual(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))), fenced)
+
     def test_cut_folder_name_with_a_folded_letter(self):
         fence = "~/projects/work/s" + "a" * 230 + "/secret"
         cwd = "~/projects/work/ſ" + "a" * 230 + "/secret"

@@ -480,6 +480,7 @@ class CompartmentMap(dict):
     _stored_keys = None
     _stored_tails = None
     _stored_key_tails = None
+    _stored_tail_folders = None
     _name_keys = None
     _resolved_home = None
     _lexical_fenced_roots = None
@@ -920,19 +921,53 @@ def stored_fence_key_tails(c):
     return cached
 
 
+def stored_tail_folders(c):
+    """The spellings of the first folder name of each fence beneath this computer's home, with the home taken off,
+    and whether it is the fence's only folder name; computed once per validated map. Reads no file or folder."""
+    cached = getattr(c, "_stored_tail_folders", None)
+    if cached is None:
+        home = str(Path.home())
+        roots = (*(path for f in c["fenced"] for path in (str(Path(f).expanduser()),
+                                                           os.path.abspath(Path(f).expanduser()))),
+                 *map(str, fenced_forms(c, "/")))
+        folders = []
+        for root in roots:
+            if root.startswith(home + "/"):
+                parts = [part for part in root[len(home):].split("/") if part]
+                if parts:
+                    first = "/" + parts[0]
+                    folders.extend((s, len(parts) == 1)
+                                   for s in (fold(encode(first)), *map(fold, fence_encodings(first))))
+        cached = tuple(dict.fromkeys(folders))
+        if isinstance(c, CompartmentMap):
+            c._stored_tail_folders = cached
+    return cached
+
+
+def stored_tail_first_end(c, tail):
+    """Where a home-less spelling tail's first folder name ends (the index of the dash after it), or -1 for a tail
+    that is the fence's only folder name. The folder name comes from the fence's path, since a dot, dash or space
+    in it spells a dash too. Where two fences disagree, the shorter end wins, so the cut rule fails closed."""
+    ends = [len(first) for first, _ in stored_tail_folders(c) if tail.startswith(first + "-")]
+    if ends:
+        return min(ends)
+    if any(only and tail == first for first, only in stored_tail_folders(c)):
+        return -1
+    return tail.find("-", 1)
+
+
 OTHER_HOME = re.compile(r"-(?:users|home)-[a-z0-9]+(?=-)|[a-z]--users-[a-z0-9]+(?=-)|-root(?=-)")
 
 
-def tail_starts(head, tail, separator):
+def tail_starts(head, first_end):
     """Where a home-less tail may start in a cut name's head: right after another computer's home spelled with a
-    login holding no dash, and, for a tail of more than one folder name, at any dash leaving the tail's whole first
-    folder name and the separator after it in the head."""
+    login holding no dash, and, for a tail of more than one folder name (first_end is where its first folder name
+    ends, -1 when it has one), at any dash leaving that whole first folder name and the separator after it."""
     home = OTHER_HOME.match(head)
     anchor = (home.end(),) if home else ()
-    second = tail.find(separator, 1)
-    if second == -1:
+    if first_end == -1:
         return anchor
-    return tuple(dict.fromkeys((*anchor, *(j for j in range(1, len(head) - second) if head[j] == "-"))))
+    return tuple(dict.fromkeys((*anchor, *(j for j in range(1, len(head) - first_end) if head[j] == "-"))))
 
 
 def stored_fence_runs(c):
@@ -983,9 +1018,9 @@ def stored_folder_fenced(c, folded):
         return (any(dashed_prefix(s, head, runs) for s in stored_cut_spellings(c)) or
                 any(key_in(k, head, anchored=True, prefix=True) for k in stored_fence_keys(c)) or
                 any(dashed_prefix(t, head[j:], runs)
-                    for t in stored_fence_tails(c) for j in tail_starts(head, t, "-")) or
+                    for t in stored_fence_tails(c) for j in tail_starts(head, stored_tail_first_end(c, t))) or
                 any(key_in(k, head[j:], anchored=True, prefix=True)
-                    for k in stored_fence_key_tails(c) for j in tail_starts(head, k, "/")))
+                    for k in stored_fence_key_tails(c) for j in tail_starts(head, k.find("/", 1))))
     return False
 
 
