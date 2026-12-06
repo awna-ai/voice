@@ -43,3 +43,17 @@ Red first (the new canaries and counts fail before the lists change). Then `carg
 -p voice-agent` with `VOICE_REQUIRE_SANDBOX=1`, `python3 -m unittest tests/read_fence_probe_test.py` (the whole
 file), `cargo clippy --all-targets --locked -- -D warnings`, `cargo fmt --check`, a mutation per entry (drop it from
 `deny.rs`, then from a profile, and see a test go red), then the full `bash scripts/ci-local.sh`.
+
+## After the security review (fix-up 1, settled by the runner)
+
+The review found two medium gaps, now fixed, and one low gap, now recorded:
+
+- git's credential store also writes `~/.config/git/credentials` by default (git-credential-store's docs). The run
+  `.config/git/credentials` joins the end of `SEQUENCES`, both profiles, the probe and the canaries;
+  `.config/git/config` is an allowed control.
+- Other kubeconfigs (`config.bak`, one file per cluster) and token caches (`cache/oidc-login`) sit beside
+  `.kube/config`. The whole `.kube` folder is now a built-in name, right after `.git-credentials`, in place of the
+  `.kube/config` run. `.kube-notes/x` is the allowed control.
+- KDE 4's older wallet folder (`.kde/share/apps/kwallet`) is named in `.ai/SECURITY.md`'s known limits.
+
+Counts: rules 50, canaries 32, the Glob's denied names 30, failed lines 33.

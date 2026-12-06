@@ -40,6 +40,9 @@ fn builtin_entries_deny_canaries() {
         ".local/share/kwalletd/kdewallet.kwl",
         ".kube/config",
         ".config/gcloud/application_default_credentials.json",
+        ".kube/config.bak",
+        ".kube/cache/oidc-login/token",
+        ".config/git/credentials",
     ] {
         assert!(deny.denied(&canary(&home.0, name)), "{name}");
     }
@@ -62,7 +65,8 @@ fn allowed_controls_are_not_denied() {
         ".password-store-notes.md",
         ".git-credentials-notes.md",
         ".local/share/kwalletd-notes/x",
-        ".kube/cache/x",
+        ".kube-notes/x",
+        ".config/git/config",
         ".config/gcloud-notes/x",
     ] {
         assert!(!deny.denied(&canary(&home.0, name)), "{name}");

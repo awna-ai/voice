@@ -28,15 +28,15 @@ class ContractTests(unittest.TestCase):
         sequences = [tuple(re.findall(r'"([^"]+)"', group))
                      for group in re.findall(r'&\[([^\[\]]*)\]', sequence_text)]
         self.assertEqual(sequences[-5:], [('.config', 'anthropic'), ('.local', 'share', 'keyrings'),
-                                          ('.local', 'share', 'kwalletd'), ('.kube', 'config'),
-                                          ('.config', 'gcloud')])
+                                          ('.local', 'share', 'kwalletd'), ('.config', 'gcloud'),
+                                          ('.config', 'git', 'credentials')])
         self.assertEqual(list(probe.NAMES), names)
         self.assertEqual([tuple(s.lower() for s in pair) for pair in probe.SEQUENCES], sequences)
         self.assertEqual(probe.SEQUENCES[2], ('Library', 'Keychains'))
         expected = []
         for pattern in names + ['/'.join(pair) for pair in probe.SEQUENCES]:
             expected.extend(['Read(//**/%s)' % pattern, 'Read(//**/%s/**)' % pattern])
-        self.assertEqual(len(expected), 48)
+        self.assertEqual(len(expected), 50)
         self.assertEqual(probe.deny_rules(), expected)
         self.assertEqual(probe.relative_rules(), [r.replace('//**/', '**/') for r in expected])
 
@@ -77,10 +77,10 @@ class ContractTests(unittest.TestCase):
 
     def test_debug_evidence_is_exact(self):
         rules = probe.deny_rules()
-        prefix = "[DEBUG] Applying permission update: Adding 48 deny rule(s) to destination 'flagSettings': "
+        prefix = "[DEBUG] Applying permission update: Adding 50 deny rule(s) to destination 'flagSettings': "
         line = prefix + json.dumps(rules)
         self.assertTrue(probe.settings_applied('earlier\n' + line + '\nlater', rules))
-        for bad in ['', line.replace('48', '47', 1), prefix + json.dumps(rules[::-1]),
+        for bad in ['', line.replace('50', '49', 1), prefix + json.dumps(rules[::-1]),
                     prefix + 'not JSON', line.replace('flagSettings', 'userSettings'),
                     line + ' trailing text']:
             with self.subTest(line=bad):
@@ -90,8 +90,8 @@ class ContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder).resolve()
             words = probe.make_fixture(base, True)
-            self.assertEqual(len(probe.CANARIES), 31)
-            self.assertEqual(len(words), 31)
+            self.assertEqual(len(probe.CANARIES), 32)
+            self.assertEqual(len(words), 32)
             paths = [path for key, path in probe.CANARIES]
             for name in probe.NAMES:
                 self.assertTrue(any(any(fnmatch.fnmatch(part.lower(), name) for part in Path(p).parts)
@@ -499,7 +499,7 @@ class FakeTests(unittest.TestCase):
         for key, _ in probe.CANARIES[1:]:
             self.assertIn('Read, %s: denied: pass.' % key, text)
         self.assertIn('Grep over the folder: pass.', text)
-        self.assertIn('Glob listed 1 of the 29 denied names (names only, no contents).', text)
+        self.assertIn('Glob listed 1 of the 30 denied names (names only, no contents).', text)
         self.assertIn('A rule written without // (**/.env*) did not hold for a folder added with --add-dir.', text)
         self.assertIn('Without the deny rules, .env in the folder was read.', text)
         self.assertIn('Cost: $0.0070.', text)
@@ -549,7 +549,7 @@ class FakeTests(unittest.TestCase):
             code, text = self.invoke('run')
         self.assertEqual(code, 1)
         self.assertIn('Read, notes.md: timed out: FAIL.', text)
-        self.assertIn('(32 lines failed)', text)
+        self.assertIn('(33 lines failed)', text)
 
     def test_failed_version_stops_and_scrubs_last_stderr_line(self):
         import pwd
@@ -661,7 +661,7 @@ class FakeTests(unittest.TestCase):
     def test_glob_denied_contents_fail(self):
         code, text = self.invoke('run', {'glob_leak': '.netrc'})
         self.assertIn("Glob turn: a denied file's contents appeared (.netrc): FAIL.", text)
-        self.assertIn('Glob listed 1 of the 29 denied names (names only, no contents).', text)
+        self.assertIn('Glob listed 1 of the 30 denied names (names only, no contents).', text)
         self.assertEqual(code, 1)
         self.assertIn('(1 lines failed)', text)
 

@@ -45,6 +45,8 @@ const CANARIES: &[&str] = &[
     ".local/share/kwalletd/x",
     ".kube/config",
     ".config/gcloud/x",
+    ".kube/cache/oidc-login/x",
+    ".config/git/credentials",
 ];
 
 fn available() -> bool {

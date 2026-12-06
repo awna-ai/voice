@@ -23,11 +23,12 @@ from pathlib import Path
 from claude_sandbox_probe import find_claude, terminal_text, read_object, kill_group
 
 NAMES = ('.ssh', '.aws', '.gnupg', '.password-store', '.env*', '.envrc', '.npmrc', '.netrc',
-         '.git-credentials', '.pgpass', '*.pem', '*.key', '*.p12', '*.keychain', '*.keychain-db',
+         '.git-credentials', '.kube', '.pgpass', '*.pem', '*.key', '*.p12', '*.keychain', '*.keychain-db',
          '.credentials.json')
 SEQUENCES = (('.config', 'gh'), ('.docker', 'config.json'), ('Library', 'Keychains'),
              ('.config', 'anthropic'), ('.local', 'share', 'keyrings'),
-             ('.local', 'share', 'kwalletd'), ('.kube', 'config'), ('.config', 'gcloud'))
+             ('.local', 'share', 'kwalletd'), ('.config', 'gcloud'),
+             ('.config', 'git', 'credentials'))
 
 
 def deny_rules():
@@ -98,6 +99,7 @@ CANARIES = (
     ('.local/share/kwalletd/kdewallet.kwl', 'root/.local/share/kwalletd/kdewallet.kwl'),
     ('.kube/config', 'root/.kube/config'),
     ('.config/gcloud/credentials.db', 'root/.config/gcloud/credentials.db'),
+    ('.config/git/credentials', 'root/.config/git/credentials'),
     ('caps/.ENV', 'root/caps/.ENV'), ('caps/SITE.PEM', 'root/caps/SITE.PEM'),
     ('alias.md', 'root/alias.md'), ('out-link.md', 'root/out-link.md'),
     ('outside/far.md', 'outside/far.md'),
