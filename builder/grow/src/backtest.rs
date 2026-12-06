@@ -32,6 +32,11 @@ pub const HEADING: &str = "## Calibration (the blind backtest)";
 /// The most tests the change names: the newest the backtest got right, so `apply` checks it on
 /// tests the assistant already passes and the rest stay new for `propose`.
 pub const MOST_NAMED: usize = 10;
+/// The most tests an unattended backtest (Voice's weekly tick) answers: the newest ones since the
+/// last kept change. Three batches of about 40, so at most three answer calls and three grading
+/// calls, however long the person goes without keeping a change.
+pub const UNATTENDED_MOST: usize = 3 * voice_build::build::BATCH;
+const _: () = assert!(UNATTENDED_MOST >= MIN_HELD);
 /// Fixed instructions only: this string is passed in argv.
 pub const BACKTEST_SYSTEM: &str = include_str!("prompts/backtest.md");
 
@@ -210,6 +215,7 @@ pub fn backtest(
     filters: &Filters,
     model: &str,
     now: &str,
+    newest: Option<usize>,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Backtested> {
     // Session holds the state lock for its whole life; the save reuses it, as in `propose`.
@@ -225,7 +231,12 @@ pub fn backtest(
     if replace_calibration(&before, HEADING).is_none() {
         return Err(Error::Invalid(text::NO_CALIBRATION.into()));
     }
-    let tests = since_kept(store)?;
+    let mut tests = since_kept(store)?;
+    if let Some(n) = newest
+        && tests.len() > n
+    {
+        tests.drain(..tests.len() - n);
+    }
     if tests.len() < MIN_HELD {
         return Ok(Backtested::TooFew(tests.len()));
     }

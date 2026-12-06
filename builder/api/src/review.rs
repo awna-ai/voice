@@ -344,6 +344,8 @@ pub fn backtest_refresh_in(
         &filters,
         claude::DEFAULT_MODEL,
         &store::utc_now(),
+        // Only the weekly tick calls this backtest.
+        Some(backtest::UNATTENDED_MOST),
         &mut |_| {},
     )
     .map_err(|e| call_failure(e, &session, REFRESH_FAILED))?;

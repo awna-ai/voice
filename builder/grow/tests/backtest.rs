@@ -112,6 +112,9 @@ impl Setup {
         Guard::new(vec![claude], Ceilings::defaults())
     }
     fn backtest(&self) -> Result<Backtested> {
+        self.backtest_with_newest(None)
+    }
+    fn backtest_with_newest(&self, newest: Option<usize>) -> Result<Backtested> {
         let session = Session::open(&self.f.home, &self.f.member.slug, Cap::default()).unwrap();
         backtest::backtest(
             &self.guard(),
@@ -123,6 +126,7 @@ impl Setup {
             &self.filters(),
             "sonnet",
             NOW,
+            newest,
             &mut |_| {},
         )
     }
@@ -196,6 +200,89 @@ fn too_few_tests_draft_nothing_and_ask_nothing() {
     assert!(matches!(s.backtest().unwrap(), Backtested::TooFew(29)));
     assert!(s.prompts().is_empty());
     assert!(s.store().proposals().unwrap().is_empty());
+}
+
+fn answered_batches(s: &Setup) -> Vec<Vec<String>> {
+    s.prompts()
+        .iter()
+        .filter(|prompt| prompt.starts_with("Answer each test"))
+        .map(|prompt| {
+            prompt
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter_map(|row| row.get("id").map(|id| id.as_str().unwrap().to_owned()))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_cap_answers_only_the_newest_tests() {
+    let s = Setup::new();
+    for day in ["2026-03-01", "2026-03-02", "2026-03-03"] {
+        s.keep_tests(day, 45);
+    }
+    let tests = backtest::since_kept(&s.store()).unwrap();
+    assert_eq!(tests.len(), 135);
+    let p = match s.backtest_with_newest(Some(120)).unwrap() {
+        Backtested::Drafted(p) => p,
+        other => panic!("expected a change, got {other:?}"),
+    };
+    let batches = answered_batches(&s);
+    let ids: Vec<_> = batches.iter().flatten().cloned().collect();
+    let expected: Vec<_> = tests[15..].iter().map(|case| case.id.clone()).collect();
+    assert_eq!(ids, expected);
+    assert_eq!(batches.len(), 3);
+    let after = diff::apply(&s.decisions(), &p.changes[0].diff, "decisions.md").unwrap();
+    assert!(section(&after).contains("Measured on 120 growth tests"));
+}
+
+#[test]
+fn no_cap_answers_every_test() {
+    let s = Setup::new();
+    for day in ["2026-03-01", "2026-03-02", "2026-03-03"] {
+        s.keep_tests(day, 45);
+    }
+    let expected: Vec<_> = backtest::since_kept(&s.store())
+        .unwrap()
+        .into_iter()
+        .map(|case| case.id)
+        .collect();
+    assert_eq!(expected.len(), 135);
+    s.drafted();
+    let batches = answered_batches(&s);
+    assert_eq!(
+        batches.iter().flatten().cloned().collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(batches.len(), 4);
+}
+
+#[test]
+fn a_list_under_the_cap_is_unchanged() {
+    let run = |newest| {
+        let s = Setup::new();
+        s.keep_tests("2026-03-02", 30);
+        s.keep_tests("2026-03-03", 30);
+        let expected: Vec<_> = backtest::since_kept(&s.store())
+            .unwrap()
+            .into_iter()
+            .map(|case| case.id)
+            .collect();
+        assert_eq!(expected.len(), 60);
+        let p = match s.backtest_with_newest(newest).unwrap() {
+            Backtested::Drafted(p) => p,
+            other => panic!("expected a change, got {other:?}"),
+        };
+        let batches = answered_batches(&s);
+        assert_eq!(
+            batches.iter().flatten().cloned().collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(batches.len(), 2);
+        p.changes
+    };
+    assert_eq!(run(Some(120)), run(None));
 }
 
 #[test]

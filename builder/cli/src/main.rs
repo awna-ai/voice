@@ -2427,6 +2427,7 @@ fn refresh_backtest(
                 filters,
                 &model,
                 &utc_now(),
+                None,
                 &mut |line| println!("{line}"),
             )? {
                 Backtested::TooFew(n) => println!("{}", text::too_few_to_backtest(n)),
