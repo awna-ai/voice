@@ -3564,6 +3564,49 @@ class Compartments(unittest.TestCase):
                 self.assertNotEqual(self.c.folder_compartment(c, folder), "fenced")
                 self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
 
+    def test_cut_folder_name_beneath_another_home_is_fenced(self):
+        long_fence = "~/projects/" + "a" * 230 + "/secret"
+        split_fence = "~/projects/" + "a" * 150 + "/" + "b" * 60
+        cases = ((long_fence, "/Users/other"), (long_fence, "/Users/first.last"), (long_fence, "/home/other"),
+                 (split_fence, "/Users/other"))
+        for fence, home in cases:
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            for cwd in (home + fence[1:], home + fence[1:] + "/x"):
+                spelled = claude_code_spelling(cwd)
+                self.assertGreater(len(spelled), 200)
+                with self.subTest(fence=fence[:20], cwd=cwd[:30] + "…" + cwd[-8:]):
+                    self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))))
+
+    def test_cut_folder_name_beneath_another_home_one_folder_fence(self):
+        fence = "~/" + "a" * 230
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        fenced = claude_code_spelling("/Users/other/" + "a" * 230 + "/x")
+        self.assertGreater(len(fenced), 200)
+        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(fenced))))
+        # A known limit: a fence directly in the home folder is matched only after a login with no dash in its
+        # spelling, so beneath a dotted login on another computer the cut name stays unfenced.
+        dotted = claude_code_spelling("/Users/first.last/" + "a" * 230)
+        self.assertGreater(len(dotted), 200)
+        self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(cut(dotted))))
+
+    def test_cut_folder_name_beneath_another_home_elsewhere_is_not_fenced(self):
+        self.config["fenced"] = ["~/projects/" + "a" * 230 + "/secret"]
+        c = self.c.check_compartments(self.config)
+        for cwd in ("/Users/other/projects-old/" + "a" * 230, "/Users/other/play/" + "a" * 230):
+            spelled = claude_code_spelling(cwd)
+            self.assertGreater(len(spelled), 200)
+            with self.subTest(cwd=cwd[:30]):
+                self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))))
+        self.assertEqual(len(claude_code_spelling("/Users/other")), 12)
+        for count, end, fenced in ((182, "-proj", False), (176, "-projects-a", True)):
+            spelled = claude_code_spelling("/Users/other/" + "b" * count + "/projects/" + "a" * 230 + "/secret")
+            self.assertGreater(len(spelled), 200)
+            self.assertTrue(spelled[:200].endswith(end))
+            with self.subTest(head_ends=end):
+                self.assertEqual(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))), fenced)
+
     def test_cut_folder_name_with_a_folded_letter(self):
         fence = "~/projects/work/s" + "a" * 230 + "/secret"
         cwd = "~/projects/work/ſ" + "a" * 230 + "/secret"

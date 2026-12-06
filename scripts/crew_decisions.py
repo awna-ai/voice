@@ -478,6 +478,8 @@ class CompartmentMap(dict):
     _stored_cut_spellings = None
     _folder_keys = None
     _stored_keys = None
+    _stored_tails = None
+    _stored_key_tails = None
     _name_keys = None
     _resolved_home = None
     _lexical_fenced_roots = None
@@ -896,6 +898,42 @@ def stored_fence_keys(c):
     return cached
 
 
+def stored_fence_tails(c):
+    """The home-less spellings stored_fence_spellings adds, for the cut rule; computed once per validated map."""
+    cached = getattr(c, "_stored_tails", None)
+    if cached is None:
+        home = fold(encode(Path.home()))
+        cached = tuple(dict.fromkeys(s[len(home):] for s in stored_fence_spellings(c) if s.startswith(home + "-")))
+        if isinstance(c, CompartmentMap):
+            c._stored_tails = cached
+    return cached
+
+
+def stored_fence_key_tails(c):
+    """The home-less keys stored_fence_keys adds, for the cut rule; computed once per validated map."""
+    cached = getattr(c, "_stored_key_tails", None)
+    if cached is None:
+        home = fence_key(Path.home())
+        cached = tuple(dict.fromkeys(k[len(home):] for k in stored_fence_keys(c) if k.startswith(home + "/")))
+        if isinstance(c, CompartmentMap):
+            c._stored_key_tails = cached
+    return cached
+
+
+OTHER_HOME = re.compile(r"-(?:users|home)-[a-z0-9]+(?=-)|[a-z]--users-[a-z0-9]+(?=-)")
+
+
+def tail_starts(head, tail, separator):
+    """Where a home-less tail may start in a cut name's head: at a dash, leaving the tail's whole first folder
+    name and the separator after it in the head. A tail of one folder name starts only right after another
+    computer's home spelled with a login holding no dash."""
+    second = tail.find(separator, 1)
+    if second == -1:
+        home = OTHER_HOME.match(head)
+        return (home.end(),) if home else ()
+    return tuple(j for j in range(1, len(head) - second) if head[j] == "-")
+
+
 def stored_fence_runs(c):
     """fence_folder_runs plus the runs each fenced_forms root holds, the texts stored_fence_spellings
     spells; computed once per validated map."""
@@ -934,14 +972,19 @@ def stored_cut_spellings(c):
 def stored_folder_fenced(c, folded):
     """Check a stored spelling lexically, including fences under another home. A cut name is fenced when its
     head starts a fence spelling with one dash per UTF-16 unit or from the fence written decomposed,
-    or a typed spelling of a fence's key."""
+    or a typed spelling of a fence's key. It is also fenced when, after a dash, its head starts a fence's spelling
+    or key with this computer's home taken off, holding at least that tail's first folder name."""
     runs = stored_fence_runs(c)
     if (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
             any(key_in(k, folded) for k in stored_fence_keys(c))):
         return True
     if (head := cut_head(folded)) is not None:
         return (any(dashed_prefix(s, head, runs) for s in stored_cut_spellings(c)) or
-                any(key_in(k, head, anchored=True, prefix=True) for k in stored_fence_keys(c)))
+                any(key_in(k, head, anchored=True, prefix=True) for k in stored_fence_keys(c)) or
+                any(dashed_prefix(t, head[j:], runs)
+                    for t in stored_fence_tails(c) for j in tail_starts(head, t, "-")) or
+                any(key_in(k, head[j:], anchored=True, prefix=True)
+                    for k in stored_fence_key_tails(c) for j in tail_starts(head, k, "/")))
     return False
 
 
