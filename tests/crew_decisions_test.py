@@ -3578,6 +3578,26 @@ class Compartments(unittest.TestCase):
                 with self.subTest(fence=fence[:20], cwd=cwd[:30] + "…" + cwd[-8:]):
                     self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))))
 
+    def test_cut_folder_name_beneath_another_home_long_first_folder_is_fenced(self):
+        # The first folder name is too long to fit in the head after a dash, so it is matched right after the home.
+        for count in (190, 250):
+            fence = "~/" + "a" * count + "/secret"
+            self.config["fenced"] = [fence]
+            c = self.c.check_compartments(self.config)
+            spelled = claude_code_spelling("/Users/other" + fence[1:])
+            self.assertGreater(len(spelled), 200)
+            with self.subTest(count=count):
+                self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))))
+
+    def test_cut_folder_name_beneath_another_home_decomposed_is_fenced(self):
+        # Spelled decomposed, the accent takes a dash of its own, so only the key's tail matches it.
+        fence = "~/projects/café" + "a" * 230
+        self.config["fenced"] = [fence]
+        c = self.c.check_compartments(self.config)
+        spelled = claude_code_spelling("/Users/other" + fence[1:] + "/x", form="NFD")
+        self.assertGreater(len(spelled), 200)
+        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))))
+
     def test_cut_folder_name_beneath_another_home_one_folder_fence(self):
         fence = "~/" + "a" * 230
         self.config["fenced"] = [fence]
@@ -3585,8 +3605,11 @@ class Compartments(unittest.TestCase):
         fenced = claude_code_spelling("/Users/other/" + "a" * 230 + "/x")
         self.assertGreater(len(fenced), 200)
         self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(fenced))))
-        # A known limit: a fence directly in the home folder is matched only after a login with no dash in its
-        # spelling, so beneath a dotted login on another computer the cut name stays unfenced.
+        root = claude_code_spelling("/root/" + "a" * 230 + "/x")
+        self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(root))))
+        # A known limit: a fence directly in the home folder is matched only after another home whose login spells
+        # no dash (a dot, dash, underscore or non-ASCII letter in it does), so beneath such a login on another
+        # computer the cut name stays unfenced, as it does beneath a home outside /Users, /home and /root.
         dotted = claude_code_spelling("/Users/first.last/" + "a" * 230)
         self.assertGreater(len(dotted), 200)
         self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(cut(dotted))))
@@ -3600,7 +3623,8 @@ class Compartments(unittest.TestCase):
             with self.subTest(cwd=cwd[:30]):
                 self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(cut(spelled))))
         self.assertEqual(len(claude_code_spelling("/Users/other")), 12)
-        for count, end, fenced in ((182, "-proj", False), (176, "-projects-a", True)):
+        for count, end, fenced in ((182, "-proj", False), (178, "-projects", False), (177, "-projects-", True),
+                                   (176, "-projects-a", True)):
             spelled = claude_code_spelling("/Users/other/" + "b" * count + "/projects/" + "a" * 230 + "/secret")
             self.assertGreater(len(spelled), 200)
             self.assertTrue(spelled[:200].endswith(end))

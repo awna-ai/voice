@@ -920,18 +920,19 @@ def stored_fence_key_tails(c):
     return cached
 
 
-OTHER_HOME = re.compile(r"-(?:users|home)-[a-z0-9]+(?=-)|[a-z]--users-[a-z0-9]+(?=-)")
+OTHER_HOME = re.compile(r"-(?:users|home)-[a-z0-9]+(?=-)|[a-z]--users-[a-z0-9]+(?=-)|-root(?=-)")
 
 
 def tail_starts(head, tail, separator):
-    """Where a home-less tail may start in a cut name's head: at a dash, leaving the tail's whole first folder
-    name and the separator after it in the head. A tail of one folder name starts only right after another
-    computer's home spelled with a login holding no dash."""
+    """Where a home-less tail may start in a cut name's head: right after another computer's home spelled with a
+    login holding no dash, and, for a tail of more than one folder name, at any dash leaving the tail's whole first
+    folder name and the separator after it in the head."""
+    home = OTHER_HOME.match(head)
+    anchor = (home.end(),) if home else ()
     second = tail.find(separator, 1)
     if second == -1:
-        home = OTHER_HOME.match(head)
-        return (home.end(),) if home else ()
-    return tuple(j for j in range(1, len(head) - second) if head[j] == "-")
+        return anchor
+    return tuple(dict.fromkeys((*anchor, *(j for j in range(1, len(head) - second) if head[j] == "-"))))
 
 
 def stored_fence_runs(c):
