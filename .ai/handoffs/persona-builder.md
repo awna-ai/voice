@@ -2,6 +2,45 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF61: a failed apply's retry cap holds across launches of Voice (2026-12-06, lane: V1)
+
+- **Why:** the weekly tick tries a failed approved change again after an hour, three tries at most, but the count
+  lived only in memory (`FAILED_APPLY`), so each launch of Voice gave a change that kept failing three more tries.
+  A follow-up from RU2.6d1's security review (low).
+- **Settled at pickup:** keep the count in the assistant's private growth state,
+  `~/.claude/state/<slug>/growth/apply-retry.json` (0600, written atomically by `write_private_at`, never in the
+  member's repo folder), one record per assistant, counting only for the waiting change's proposal id and its
+  approval id, so a new approval starts at zero. Fail closed: a damaged or unsafe record, or a missing approval,
+  skips that assistant with the log line; a count that can't be saved stops trying for this launch and says so once
+  (`APPLY_UNCOUNTED`).
+- **What changed:** `builder/grow/src/store.rs` gains `ApplyRetry` (`voice.apply-retry.v1`, `deny_unknown_fields`,
+  failures 1 to 3, both ids checked against the store's id patterns) with `Store::apply_retry` and
+  `Store::save_apply_retry`, each under the store lock. `builder/api/src/weekly.rs` `apply_approved_in` reads the
+  record before applying, skips a change at three failures or within the hour, and writes the new count after each
+  counted failure, taking the larger of the saved and in-memory counts.
+- **Who built it:** Codex wrote the tests and the code from `plans/briefs/VF61-apply-retry-cap-persists.md` and fix-up
+  1 from `plans/briefs/VF61-fixup-1-strict-read.md`. Her sandbox can't write the worktree's git index or open the
+  stub's socket, so Claude made the commits and ran the stub-backed suites.
+- **Verified (measured, on Mimi):** five new tests in `builder/api/tests/weekly.rs` run a child process per launch:
+  the cap holds across a restart, the hour holds across a restart, a new approval starts again, a damaged record fails
+  closed, and a failed write stops the process. Fix-up 1: red on its assertion first, and a `Mode(_) → Ok(None)`
+  mutation caught (Codex). Claude, after rebasing on `ece1223d`: `cargo test --locked -p voice-grow` all passed and
+  `cargo test --locked -p voice-api --features claude-subscription --test weekly` 56 of 56, outside the sandbox.
+  Mutation (Claude): ignoring the saved record turned `apply_retry_cap_holds_across_restart` and
+  `apply_retry_hour_holds_across_restart` red; restored and checked with `cmp`.
+- **Security review** (sub-task) on `git diff origin/main...lane-v1/VF61` before fix-up 1 (`builder/api/src/weekly.rs`,
+  `builder/api/tests/weekly.rs`, `builder/grow/src/store.rs`, the brief; 529 lines): no critical, high or medium,
+  four lows. Fixed one in fix-up 1: the record is read with `read_private_strict_at_max`, as `waiting.rs`,
+  `practice.rs` and `schedule.rs` read theirs, so a group-readable or foreign-owned record fails closed. Accepted the
+  other three, with reasons:
+  - When the save keeps failing while the read works, each relaunch gets one more try. That is bounded by relaunches,
+    as the brief chose, and each one says so once.
+  - One record per assistant, so editing `decisions.md` and reverting it can give an old change three more tries. It
+    takes repeated edits by the person, so it can't run away on its own.
+  - A record whose `at` is in the future blocks that change silently until the clock passes it. That fails closed.
+- **Verifier:** not run; the spec says no (the security review covers it).
+- **Not verified:** a live weekly tick against a real model; `bash scripts/ci-local.sh` runs at the land.
+
 ## VF62: the weekly tick's backtest makes a bounded number of model calls (2026-12-06, lane: V1)
 
 - **Why:** since RU2.6f1 the weekly tick runs the monthly backtest with nobody watching. It answered every new test
