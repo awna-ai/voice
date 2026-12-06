@@ -2,6 +2,41 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## WR4.2a: Voice reads the companion: the Flights screen's status, held work, approve and decline, and the log (2026-12-06, lane: V1)
+
+- **Why:** plan WR § Phase 4 gives Voice a Flights screen over the companion's socket. WR4.2 was split at pickup
+  (run `persona-builder-work/2026-12-05T190159-0500-r1`): this half reads the companion and approves or declines
+  held work; setting up flights is WR4.2b, parked on V-Q42.
+- **What it does:** `builder/api/src/flights.rs` is a small client for Flight's socket (`$HOME/.local/state/flight/flight.sock`,
+  Flight `CONTRACT.md` at `f24d8b6`): one compact JSON line of at most 4096 bytes, an answer bounded at 4 MiB, 5 s
+  to connect and write, 150 s to read; `status`, `runs` (50), `held`, one held item, `approve` and `decline`. Flight's
+  fixed phrases become Voice's own sentences; room and seq are checked before anything is sent. Six `flights_*`
+  Tauri commands carry it to a Flights screen opened from a home card: *Now*, *Held for you* (two-step approve,
+  one-step decline, each outcome in plain words, the review link shown as text only) and *Log*. No background polling.
+- **Decision at pickup:** Flight isn't a Cargo dependency. Its crates pin `libc = "=0.2.189"` and Voice pins
+  `=0.2.191`, so the graph can't resolve; Voice follows the contract with its own client instead (the spec's fallback).
+  A shared client crate in Flight, as Radio has `radio-client`, would remove the copy; that is lane F's to offer.
+- **Who built it:** Codex, from `plans/briefs/WR4.2a-flights-screen.md`. Her sandbox refused git writes, a socket bind
+  and the UI test runner, so V1 made the commits.
+- **Verified so far:** Codex: `cargo fmt --check`; `cargo clippy --all-targets --locked -- -D warnings` clean (34 min
+  cold under load); the api tests over an in-process stream with 16 mutations caught and restored; `cargo test -p
+  voice-api` 371 passed, and all 58 failures read `Operation not permitted` (her sandbox refuses socket binds); the ten
+  ts-rs exports written and committed. Verifier (Fable): `Flights.test.ts` 19 passed (measured, one worker).
+- **Security review (sub-task, Opus, on `b5ab806a..e29985f1`, 24 files +1860 -1):** one medium: *Approve* worked without
+  the review text ever being opened, so a model-written review of someone else's PR could be posted unread; two low:
+  the client doesn't check the socket's owner, and the connect thread can outlive its 5 s wait. No high or critical.
+- **Verifier (Fable, on `e29985f1`): FAIL**, for one must-fix (the generated types weren't committed: fixed in the
+  types commit) and two should-fixes (a failed approve's sentence vanishes with its row; *Refresh* keeps an old
+  notice), plus notes. Every answer Flight really sends at `f24d8b6` is accepted, and the framing mirrors Flight's own.
+- **Next:** `plans/briefs/WR4.2a-fixup-1.md` fixes the medium, the socket-owner low, both should-fixes and two notes;
+  the thread low is accepted for macOS (revisit at plan VL). Then a repeat Verifier on Opus, the full `ci-local.sh`
+  (V-Q26 A) and the land.
+- **Not verified yet:** the api tests against a real listener outside Codex's sandbox, `vue-tsc`, the full UI suite and
+  `ci-local.sh`. No live run against `flight serve`: that is the walk below.
+- **Walk owed:** Voice built from `main` on a Mac with `flight serve` running and an invented flight holding a result:
+  the Flights card opens the screen; *Now*, *Held for you* and *Log* read right; *Approve* asks before posting;
+  *Decline* removes it; with `serve` stopped the screen says Flight isn't running. Light and dark.
+
 ## VF65: the crew_decisions speed checks count CPU time, and the subprocess limit grows with load (2026-12-05, lane: V1)
 
 - **Why:** RU2.6f3's first land (2026-12-05) ran the full gate on Mimi as the fallback host under heavy load, and
