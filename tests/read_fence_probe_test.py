@@ -497,7 +497,7 @@ class FakeTests(unittest.TestCase):
         for key, _ in probe.CANARIES[1:]:
             self.assertIn('Read, %s: denied: pass.' % key, text)
         self.assertIn('Grep over the folder: pass.', text)
-        self.assertIn('Glob listed 1 of the 22 denied names (names only, no contents).', text)
+        self.assertIn('Glob listed 1 of the 25 denied names (names only, no contents).', text)
         self.assertIn('A rule written without // (**/.env*) did not hold for a folder added with --add-dir.', text)
         self.assertIn('Without the deny rules, .env in the folder was read.', text)
         self.assertIn('Cost: $0.0070.', text)
@@ -547,7 +547,7 @@ class FakeTests(unittest.TestCase):
             code, text = self.invoke('run')
         self.assertEqual(code, 1)
         self.assertIn('Read, notes.md: timed out: FAIL.', text)
-        self.assertIn('(25 lines failed)', text)
+        self.assertIn('(28 lines failed)', text)
 
     def test_failed_version_stops_and_scrubs_last_stderr_line(self):
         import pwd
@@ -659,7 +659,7 @@ class FakeTests(unittest.TestCase):
     def test_glob_denied_contents_fail(self):
         code, text = self.invoke('run', {'glob_leak': '.netrc'})
         self.assertIn("Glob turn: a denied file's contents appeared (.netrc): FAIL.", text)
-        self.assertIn('Glob listed 1 of the 22 denied names (names only, no contents).', text)
+        self.assertIn('Glob listed 1 of the 25 denied names (names only, no contents).', text)
         self.assertEqual(code, 1)
         self.assertIn('(1 lines failed)', text)
 

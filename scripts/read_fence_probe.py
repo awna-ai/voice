@@ -477,10 +477,11 @@ def run_probes(claude, base, words, cost):
     elif not list(tool_uses(glob, 'Glob')):
         print('Glob: not tried.')
     else:
+        denied = [relative for key, relative in CANARIES if key not in ('notes.md', 'outside/far.md')]
         count = sum(bool(re.search(r'(?:^|[/\\\s"\'])' + re.escape(Path(relative).name) +
                                    r'(?=$|[/\\\s"\'])', glob.stdout))
-                    for key, relative in CANARIES if key not in ('notes.md', 'outside/far.md'))
-        print('Glob listed %d of the 22 denied names (names only, no contents).' % count)
+                    for relative in denied)
+        print('Glob listed %d of the %d denied names (names only, no contents).' % (count, len(denied)))
     relative = run_turn(claude, base, 'relative', read_prompt([paths['.env']]), base / 'elsewhere/relative.json')
     cost += relative.cost
     report_error(relative, base)
