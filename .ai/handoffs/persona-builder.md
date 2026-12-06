@@ -4,7 +4,14 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL2.2: Linux words and secret paths (2026-12-06, lane: V1)
 
-- **Status: built and verified; landing with this record.** Commits `d31d7809` (brief) and `a788e685` (code).
+- **Status: built and verified; landing with this record.** Commits `d31d7809` (brief), `a788e685` (code) and
+  `a08ebf72` (fix-up 1).
+- **Fix-up 1, from the gate's red:** the first land's `ci-local.sh` failed `test_run_classification_and_retries`
+  in `tests/read_fence_probe_test.py`, which counts failed lines (25, now 28 with the three new canaries); nothing
+  was pushed. Reading it showed the probe itself printed a fixed "of the 22 denied names", now 25. The probe now
+  counts its denied names from `CANARIES`, and the tests expect 25 and 28. The whole probe test file passed after
+  it (26 tests, OK), and putting the fixed 22 back turned `test_glob_denied_contents_fail` red. The lesson: run a
+  touched Python suite whole, not only the test the change aims at.
 - **What changed:** off a Mac, the four Keychain sentences (`KEY_HOW`, `KEY_NOT_KEPT`, `KEY_UNREADABLE`,
   `KEY_NOT_FORGOTTEN`) name "this computer's keyring" and end "Check the keyring is running and unlocked, then try
   again." (or "then sign out again."). On Linux, `MAC_ONLY` and `MAC_ONLY_CALENDAR` say Voice runs only inside a
