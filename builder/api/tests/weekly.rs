@@ -2067,16 +2067,27 @@ fn apply_retry_damaged_record_fails_closed() {
         retry_tick(&h, 0, 0);
         return;
     }
-    for linked in [false, true] {
+    for case in ["garbage", "link", "group-readable"] {
         let h = Home::new(1);
         let proposal = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
         voice_grow::waiting::settle(&h.store(), &h.dir(), &utc_stamp(slot())).unwrap();
-        if linked {
+        if case == "link" {
             let approval = h.store().approvals().unwrap().pop().unwrap().id;
             let target = h.path.join("retry-target.json");
             fs::write(&target, serde_json::to_vec(&json!({"schema":"voice.apply-retry.v1", "proposal":proposal, "approval":approval, "failures":1, "at":0})).unwrap()).unwrap();
             fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
             symlink(target, retry_path(&h)).unwrap();
+        } else if case == "group-readable" {
+            let approval = h.store().approvals().unwrap().pop().unwrap().id;
+            write_private_at(
+                &h.path,
+                "wren",
+                Some("growth"),
+                "apply-retry.json",
+                &serde_json::to_vec(&json!({"schema":"voice.apply-retry.v1", "proposal":proposal, "approval":approval, "failures":1, "at":0})).unwrap(),
+            )
+            .unwrap();
+            fs::set_permissions(retry_path(&h), fs::Permissions::from_mode(0o640)).unwrap();
         } else {
             write_private_at(
                 &h.path,

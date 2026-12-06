@@ -131,20 +131,27 @@ impl Store {
     /// Read the retry count, refusing damaged or unsafe state.
     pub fn apply_retry(&self) -> Result<Option<ApplyRetry>> {
         let _lock = self.lock()?;
-        read_private_optional_at_max(
+        use voice_ingest::private::Strict;
+        match voice_ingest::private::read_private_strict_at_max(
             &self.home,
             &self.slug,
             Some("growth"),
             "apply-retry.json",
             4096,
-        )?
-        .map(|bytes| {
-            let record: ApplyRetry = serde_json::from_slice(&bytes)
-                .map_err(|_| Error::Invalid(text::damaged("apply-retry.json", 1)))?;
-            record.check()?;
-            Ok(record)
-        })
-        .transpose()
+        )? {
+            Strict::Missing => Ok(None),
+            Strict::Bytes(bytes) => {
+                let record: ApplyRetry = serde_json::from_slice(&bytes)
+                    .map_err(|_| Error::Invalid(text::damaged("apply-retry.json", 1)))?;
+                record.check()?;
+                Ok(Some(record))
+            }
+            Strict::Link
+            | Strict::NotRegular
+            | Strict::Mode(_)
+            | Strict::Owner
+            | Strict::TooBig => Err(Error::Invalid(text::damaged("apply-retry.json", 1))),
+        }
     }
     /// Atomically replace the private retry count after validating it.
     pub fn save_apply_retry(&self, record: &ApplyRetry) -> Result<()> {
