@@ -84,7 +84,7 @@ onMounted(refresh)
         <h3 class="card-title">Held for you</h3>
         <p v-if="!held.length">Nothing is waiting for your approval.</p>
         <ul v-else class="list-unstyled mb-0">
-          <HeldRow v-for="item in held" :key="JSON.stringify([item.room, item.seq])" :item="item" :busy="activeRequests > 0" @changed="changed" @running="running" />
+          <HeldRow v-for="item in held" :key="JSON.stringify([item.room, item.seq])" :item="item" :busy="loading || activeRequests > 0" @changed="changed" @running="running" />
         </ul>
       </div></section>
       <section class="card"><div class="card-body">

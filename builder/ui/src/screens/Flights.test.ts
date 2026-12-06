@@ -10,6 +10,33 @@ const row = { room: 'desk', seq: 12, flight: 'review', action: 'pr.review', repo
 const detail = { summary: row, body: 'Review body.', lineComments: [{ path: 'src/lib.rs', line: 3, side: 'RIGHT', body: 'A comment.' }] }
 const backendWithRow = () => fakeBackend({ flightsHeld: vi.fn().mockResolvedValue([row]), flightsHeldItem: vi.fn().mockResolvedValue(detail) })
 
+it('blocks row actions while Refresh is reading and enables them when it finishes', async () => {
+  const pending = deferred<typeof row[]>()
+  const backend = backendWithRow()
+  backend.flightsHeld = vi.fn().mockResolvedValueOnce([row]).mockReturnValueOnce(pending.promise)
+  const wrapper = screen(Flights, backend); await flushPromises()
+  await button(wrapper, 'Open').trigger('click'); await flushPromises()
+  const heldRow = wrapper.findComponent(HeldRow)
+  for (const label of ['Open', 'Approve', 'Decline']) expect(button(heldRow, label).attributes('disabled')).toBeUndefined()
+  await button(wrapper, 'Refresh').trigger('click'); await flushPromises()
+  expect(backend.flightsHeld).toHaveBeenCalledTimes(2)
+  for (const label of ['Open', 'Approve', 'Decline']) expect(button(heldRow, label).attributes('disabled')).toBeDefined()
+  await button(heldRow, 'Decline').trigger('click')
+  expect(backend.flightsDecline).not.toHaveBeenCalled()
+  pending.resolve([row]); await flushPromises()
+  for (const label of ['Open', 'Approve', 'Decline']) expect(button(heldRow, label).attributes('disabled')).toBeUndefined()
+})
+it('keeps a failed Open sentence in its row without a page alert', async () => {
+  const sentence = 'Flight is busy. Try again in a moment.'
+  const backend = backendWithRow()
+  backend.flightsHeldItem = vi.fn().mockRejectedValue({ message: sentence })
+  const wrapper = screen(Flights, backend); await flushPromises()
+  await button(wrapper, 'Open').trigger('click'); await flushPromises()
+  expect(wrapper.get('[data-held-row] [role="alert"]').text()).toBe(sentence)
+  const pageAlerts = wrapper.findAll('[role="alert"]').filter(alert => !alert.element.closest('[data-held-row]'))
+  expect(pageAlerts).toHaveLength(0)
+})
+
 it('shows only the not-running sentence and Refresh when Flight is absent', async () => {
   const backend = fakeBackend({ flightsStatus: vi.fn().mockRejectedValue({ message: "Flight isn't running on this computer." }) })
   const wrapper = screen(Flights, backend); await flushPromises()
