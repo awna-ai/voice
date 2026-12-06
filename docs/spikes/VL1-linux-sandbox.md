@@ -63,8 +63,8 @@ bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-sess
 | reads of `/usr/bin`, `/usr/lib`, `/usr/libexec`, `/usr/sbin`, `/usr/share` | `--ro-bind /usr /usr` and the merged-`/usr` links: **wider**, it also shows `/usr/local`, `/usr/src` and `/usr/include`; VL1.3 should bind the five folders only (and `/usr/lib64`) | Claude Code and Python start |
 | `/System` | none (no Linux equivalent) | — |
 | `/private/etc` | `--ro-bind /etc /etc`. Seatbelt's denied names apply there too; the masks here cover only the bound writable folders, and Linux `/etc` more often holds credential-shaped files, so VL1.3 should bind only the entries needed (the loader cache, `passwd`, `nsswitch.conf`, the certificates) | Claude Code's TLS to the API works through the proxy |
-| `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`, `/dev/fd`; writes to `/dev/null` only | `--dev /dev` (a fresh minimal `/dev`), then `--remount-ro /dev` | writing `/dev/x` and `/dev/shm/x`: `EROFS` (both succeeded before `--remount-ro /dev`) |
-| `process-info*`, `signal` to the same sandbox | `--unshare-pid --proc /proc` (in `--unshare-all`): only the sandbox's own processes | `/proc/1` is `bwrap` itself |
+| `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`, `/dev/fd`; writes to `/dev/null` only | `--dev /dev` (a fresh minimal `/dev`), then `--remount-ro /dev`: **wider**, the device nodes (`full` and `tty` too) stay writable and `/dev/pts` can make terminals; only the `/dev` folder and `/dev/shm` become read-only | writing `/dev/x` and `/dev/shm/x`: `EROFS` (both succeeded before `--remount-ro /dev`) |
+| `process-info*`, `signal` to the same sandbox | `--unshare-pid --proc /proc` (in `--unshare-all`): only the sandbox's own processes; **wider** on host facts (mount table, kernel version and command line, host name unless `--hostname` is set), and bwrap's own argument list is readable at `/proc/1/cmdline`, so nothing secret may go on it | `/proc/1` is `bwrap` itself |
 | the program file, read-only | `--ro-bind <PROGRAM> <PROGRAM>`; the path must be the resolved file (`Can't mount on symlink destination` otherwise), as `resolve_program` already gives | `claude --version` prints `2.1.292 (Claude Code)` |
 | `PROFILE_DIR`, `RUN_DIR` read and write | `--bind` each | writes inside both succeed |
 | the two folders themselves can't be moved or removed | they are mount points | rename the run folder, remove the profile folder: `EROFS` |
@@ -107,8 +107,8 @@ any kind, as `reader.sb` says). Run with the same flags as the final `claude-cod
 
 - **The folders' own mode.** Seatbelt denies every write to the profile and run folders themselves, mode included.
   Under bwrap the child owns them and `chmod` works (so would access lists and `user.*` extended attributes, not
-  probed). Neither bwrap nor Landlock (which has no mode right) stops it, and during a run a `chmod 0755` would open
-  `.credentials.json` to other accounts on the computer. What works, for VL1.3: keep each folder inside a 0700
+  probed). Neither bwrap nor Landlock (which has no mode right) stops it, and during a run the child, which owns
+  `.credentials.json`, could open it and the folder to other accounts on the computer. What works, for VL1.3: keep each folder inside a 0700
   parent that Voice owns and never binds into the sandbox, so a mode change on the folder exposes nothing (no other
   account can pass the parent); and also check the folders with `private_folder` after each run, refusing the next
   launch if they changed.
@@ -125,6 +125,13 @@ any kind, as `reader.sb` says). Run with the same flags as the final `claude-cod
 - **No system-call filter.** Seatbelt's `(deny default)` also closes non-file operations. The spike adds no
   `--seccomp` filter, so the child keeps the whole system-call surface (less user namespaces, which
   `--disable-userns` closes). VL1.3 should decide on a filter and say so in `.ai/SECURITY.md`.
+- **What the mask pass must do that the spike's does not.** The spike masks the profile and run folders only. The
+  reader must mask `MEMBER_DIR`, `STATE_DIR`, `RUN_DIR` and every source, where the person's own files are; masks
+  inside a read-only bind were not measured. It must also: refuse to launch when the scan fails (the spike ignores
+  `find`'s exit status); prune below a masked folder and refuse or skip a link with a denied name (otherwise bwrap
+  cannot place the mask and the launch fails, so a child could plant one in the profile folder and stop every later
+  launch; reasoned from bwrap's source, not run); check each folder for a leading `-` (the spike tests only the
+  joined string); and refuse to bind any folder whose own path the deny list matches.
 - **The masks are a launch-time snapshot.** Seatbelt matches names on every access; bwrap covers only the names that
   exist at launch. The profile and run folders are Voice's own, so a later name there is the child's own file. For
   the reader, sources are bound read-only, so the child can't add names, but a file another program adds to a source
@@ -135,12 +142,14 @@ any kind, as `reader.sb` says). Run with the same flags as the final `claude-cod
 
 ## Not measured
 
-- **Claude Code's own sign-in under bwrap.** The run's permission check refused starting a real
-  `claude auth login` on the server, so the callback bridge was measured with a stand-in listener inside the sandbox
+- **Claude Code's own sign-in under bwrap.** A real sign-in was not started on the server, so the callback bridge was measured with a stand-in listener inside the sandbox
   in Claude Code's place, reached through the same helper and bridges. That a real sign-in completes is owed to
   VL1.5's live proof.
 - The callback bridge's hardening (a Voice-owned socket, a checked port): written above as what VL1.5 must build,
   not built here.
+- The recommendations for VL1.3: binding only the five `/usr` folders and named `/etc` entries, a Landlock execute
+  rule, and the 0700 parent. And `/etc` can't take the denied names literally: Linux's certificates under
+  `/etc/ssl/certs` are `*.pem`, so VL1.3 must decide that case.
 - The proxy here is a stand-in that allows the three hosts Voice's egress proxy allows; Voice's own proxy and its
   tests are unchanged.
 - Ubuntu (VL1.2), and any desktop session (the server has none).
@@ -169,6 +178,13 @@ SIGN_IN=yes setsid nohup ./sandbox.sh $PY $SPIKE/profile $SPIKE/run 18443 -- \
   /bin/sh $SPIKE/run/callback-standin.sh 38123 > cb.out 2>&1 </dev/null &
 timeout 10 python3 outside-callback.py 38123 $SPIKE/run/callback.sock &
 curl -sS "http://localhost:38123/callback?code=made-up&state=x"    # stand-in callback got /callback?…
+# 4b. the reader list (member/a.md a decoy; member, state and rrun made 0700); expect the reader results above
+env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 bwrap --unshare-all --unshare-user --disable-userns \
+  --die-with-parent --new-session --cap-drop ALL --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+  --symlink usr/lib64 /lib64 --symlink usr/sbin /sbin --ro-bind /etc /etc --dev /dev --proc /proc --ro-bind $PY $PY \
+  --ro-bind $SPIKE/member $SPIKE/member --bind $SPIKE/state $SPIKE/state --bind $SPIKE/rrun $SPIKE/rrun \
+  --remount-ro /dev --remount-ro / --chdir $SPIKE/rrun -- $PY -c '<read member, write member/state/rrun, list ~/.ssh,
+  connect 1.1.1.1:443 and 127.0.0.1:18443, printing each result>'
 # 5. afterwards: stop the proxy and any bridge left running, and remove the scratch folder
 pkill -u "$USER" -f "proxy.py $SPIKE"; pkill -u "$USER" -f /run/voice/bridge.py; rm -rf "$SPIKE"
 ```
@@ -216,7 +232,7 @@ make a user namespace: failed ENOSPC (No space left on device)
 ```sh
 #!/bin/bash
 # Spike: the bwrap argument list that mirrors claude-code.sb. Usage: sandbox.sh <program> <profile> <run> <port> -- <command...>
-# Prints the argv it runs (one per line) to $RUN/../argv.txt for the record.
+# Prints the argv it runs (one per line) to $SPIKE/argv.txt for the record.
 set -euo pipefail
 program=$1 profile=$2 run=$3 port=$4; shift 5
 args=(
