@@ -33,8 +33,9 @@ pub const HEADING: &str = "## Calibration (the blind backtest)";
 /// tests the assistant already passes and the rest stay new for `propose`.
 pub const MOST_NAMED: usize = 10;
 /// The most tests an unattended backtest (Voice's weekly tick) answers: the newest ones since the
-/// last kept change. Three batches of about 40, so at most three answer calls and three grading
-/// calls, however long the person goes without keeping a change.
+/// last kept change. Three batches of about 40 to answer and at most three to grade, each asked at
+/// most twice when a reply doesn't fit, so at most twelve model calls, however long the person goes
+/// without keeping a change.
 pub const UNATTENDED_MOST: usize = 3 * voice_build::build::BATCH;
 const _: () = assert!(UNATTENDED_MOST >= MIN_HELD);
 /// Fixed instructions only: this string is passed in argv.
