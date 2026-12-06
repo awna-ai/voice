@@ -560,3 +560,13 @@ fn damaged_grants_advice_names_the_terminal_recovery() {
         "Voice's permissions file for this assistant is damaged, so it read nothing. To see where it is, run voice grants show in a terminal, delete it, then give permission again."
     );
 }
+
+#[test]
+fn the_mac_only_calendar_words_say_what_linux_is_missing() {
+    let expected = if cfg!(target_os = "linux") {
+        "Voice reads your calendar only inside a sandbox, and its sandbox for Linux isn't ready yet, so for now calendar reading works on a Mac only."
+    } else {
+        "Voice reads your calendar inside the Mac's own sandbox, so for now it works on a Mac only."
+    };
+    assert_eq!(MAC_ONLY_CALENDAR, expected);
+}

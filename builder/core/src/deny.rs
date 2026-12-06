@@ -9,6 +9,7 @@ const NAMES: &[&str] = &[
     ".ssh",
     ".aws",
     ".gnupg",
+    ".password-store",
     ".env*",
     ".envrc",
     ".npmrc",
@@ -25,6 +26,8 @@ const SEQUENCES: &[&[&str]] = &[
     &[".config", "gh"],
     &[".docker", "config.json"],
     &["library", "keychains"],
+    &[".config", "anthropic"],
+    &[".local", "share", "keyrings"],
 ];
 pub const TOO_MANY: &str = "member config: filters.denied_paths holds more than 200 entries.";
 pub fn bad_entry(entry: &str) -> String {

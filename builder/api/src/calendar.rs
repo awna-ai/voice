@@ -42,8 +42,11 @@ pub const LOG: &str = "Voice couldn't write down that it read your calendar, so 
 pub const BAD_GRANTS: &str = "Voice's permissions file for this assistant is damaged, so it read nothing. To see where it is, run voice grants show in a terminal, delete it, then give permission again.";
 pub const NO_STATE: &str =
     "This assistant has no private state yet. Build it once, then choose your calendar.";
-pub const MAC_ONLY_CALENDAR: &str =
-    "Voice reads your calendar inside the Mac's own sandbox, so for now it works on a Mac only.";
+pub const MAC_ONLY_CALENDAR: &str = if cfg!(target_os = "linux") {
+    "Voice reads your calendar only inside a sandbox, and its sandbox for Linux isn't ready yet, so for now calendar reading works on a Mac only."
+} else {
+    "Voice reads your calendar inside the Mac's own sandbox, so for now it works on a Mac only."
+};
 /// Find this assistant without requiring consent to read conversation history.
 pub(crate) fn member_in(home: &Path, slug: &str) -> Result<Member> {
     assistants::assistant_dir(home, slug).map_err(|_| failure(history::FIND))?;

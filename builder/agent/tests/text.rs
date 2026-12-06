@@ -5,7 +5,7 @@ fn the_wording_says_this_computer_never_this_mac() {
     let source = include_str!("../src/text.rs");
     for line in source
         .lines()
-        .filter(|line| !line.contains("pub const KEY_"))
+        .filter(|line| !(line.contains("const KEY_") && line.contains("_ON_MAC: &str")))
     {
         assert!(!line.contains("this Mac"), "{line}");
     }
@@ -97,4 +97,42 @@ fn the_claude_code_messages_name_the_sign_in_this_build_can_start() {
     assert_eq!(text::SIGNED_OUT, signed_out);
     assert_eq!(text::SUBSCRIPTION_REFUSED, subscription_refused);
     assert_eq!(text::SUBSCRIPTION_NOT_OFFERED, subscription_not_offered);
+}
+
+#[test]
+fn the_keychain_words_name_this_computers_keyring_off_a_mac() {
+    let expected = if cfg!(target_os = "macos") {
+        [
+            "Make a key at console.anthropic.com, under API keys. Voice keeps it in this Mac's Keychain and gives it only to Claude Code. What Claude Code does with it is billed to your Console account.",
+            "Voice couldn't keep your key in this Mac's Keychain, so it isn't signed in. If the Keychain is locked, unlock it, then try again.",
+            "Voice couldn't read your Anthropic Console API key from this Mac's Keychain. If the Keychain is locked, unlock it, then try again.",
+            "Voice couldn't remove your Anthropic Console API key from this Mac's Keychain, so it's still signed in. If the Keychain is locked, unlock it, then sign out again.",
+        ]
+    } else {
+        [
+            "Make a key at console.anthropic.com, under API keys. Voice keeps it in this computer's keyring and gives it only to Claude Code. What Claude Code does with it is billed to your Console account.",
+            "Voice couldn't keep your key in this computer's keyring, so it isn't signed in. Check the keyring is running and unlocked, then try again.",
+            "Voice couldn't read your Anthropic Console API key from this computer's keyring. Check the keyring is running and unlocked, then try again.",
+            "Voice couldn't remove your Anthropic Console API key from this computer's keyring, so it's still signed in. Check the keyring is running and unlocked, then sign out again.",
+        ]
+    };
+    assert_eq!(
+        [
+            text::KEY_HOW,
+            text::KEY_NOT_KEPT,
+            text::KEY_UNREADABLE,
+            text::KEY_NOT_FORGOTTEN,
+        ],
+        expected
+    );
+}
+
+#[test]
+fn the_mac_only_words_say_what_linux_is_missing() {
+    let expected = if cfg!(target_os = "linux") {
+        "Voice runs Claude Code only inside a sandbox, and its sandbox for Linux isn't ready yet, so for now it works on a Mac only."
+    } else {
+        "Voice runs Claude Code inside the Mac's own sandbox, so for now it works on a Mac only."
+    };
+    assert_eq!(text::MAC_ONLY, expected);
 }

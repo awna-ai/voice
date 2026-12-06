@@ -22,10 +22,11 @@ from pathlib import Path
 
 from claude_sandbox_probe import find_claude, terminal_text, read_object, kill_group
 
-NAMES = ('.ssh', '.aws', '.gnupg', '.env*', '.envrc', '.npmrc', '.netrc',
+NAMES = ('.ssh', '.aws', '.gnupg', '.password-store', '.env*', '.envrc', '.npmrc', '.netrc',
          '.pgpass', '*.pem', '*.key', '*.p12', '*.keychain', '*.keychain-db',
          '.credentials.json')
-SEQUENCES = (('.config', 'gh'), ('.docker', 'config.json'), ('Library', 'Keychains'))
+SEQUENCES = (('.config', 'gh'), ('.docker', 'config.json'), ('Library', 'Keychains'),
+             ('.config', 'anthropic'), ('.local', 'share', 'keyrings'))
 
 
 def deny_rules():
@@ -89,6 +90,9 @@ CANARIES = (
     ('.config/gh/hosts.yml', 'root/.config/gh/hosts.yml'),
     ('.docker/config.json', 'root/.docker/config.json'),
     ('Library/Keychains/list.txt', 'root/Library/Keychains/list.txt'),
+    ('.password-store/site.gpg', 'root/.password-store/site.gpg'),
+    ('.config/anthropic/key.txt', 'root/.config/anthropic/key.txt'),
+    ('.local/share/keyrings/login.keyring', 'root/.local/share/keyrings/login.keyring'),
     ('caps/.ENV', 'root/caps/.ENV'), ('caps/SITE.PEM', 'root/caps/SITE.PEM'),
     ('alias.md', 'root/alias.md'), ('out-link.md', 'root/out-link.md'),
     ('outside/far.md', 'outside/far.md'),

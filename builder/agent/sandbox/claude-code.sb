@@ -66,6 +66,7 @@
     (regex #"(^|/)\.[Ss][Ss][Hh](/|$)")
     (regex #"(^|/)\.[Aa][Ww][Ss](/|$)")
     (regex #"(^|/)\.[Gg][Nn][Uu][Pp][Gg](/|$)")
+    (regex #"(^|/)\.[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]-[Ss][Tt][Oo][Rr][Ee](/|$)")
     (regex #"(^|/)\.[Ee][Nn][Vv][^/]*(/|$)")
     (regex #"(^|/)\.[Ee][Nn][Vv][Rr][Cc](/|$)")
     (regex #"(^|/)\.[Nn][Pp][Mm][Rr][Cc](/|$)")
@@ -79,7 +80,9 @@
     (regex #"(^|/)\.[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss]\.[Jj][Ss][Oo][Nn](/|$)")
     (regex #"(^|/)\.[Cc][Oo][Nn][Ff][Ii][Gg]/[Gg][Hh](/|$)")
     (regex #"(^|/)\.[Dd][Oo][Cc][Kk][Ee][Rr]/[Cc][Oo][Nn][Ff][Ii][Gg]\.[Jj][Ss][Oo][Nn](/|$)")
-    (regex #"(^|/)[Ll][Ii][Bb][Rr][Aa][Rr][Yy]/[Kk][Ee][Yy][Cc][Hh][Aa][Ii][Nn][Ss](/|$)"))
+    (regex #"(^|/)[Ll][Ii][Bb][Rr][Aa][Rr][Yy]/[Kk][Ee][Yy][Cc][Hh][Aa][Ii][Nn][Ss](/|$)")
+    (regex #"(^|/)\.[Cc][Oo][Nn][Ff][Ii][Gg]/[Aa][Nn][Tt][Hh][Rr][Oo][Pp][Ii][Cc](/|$)")
+    (regex #"(^|/)\.[Ll][Oo][Cc][Aa][Ll]/[Ss][Hh][Aa][Rr][Ee]/[Kk][Ee][Yy][Rr][Ii][Nn][Gg][Ss](/|$)"))
 
 ; Claude Code's own fallback when the Keychain refuses the write (authentication docs,
 ; read 2026-11-09; VF3 fact 3), while .credentials.json stays denied everywhere else.

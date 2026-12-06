@@ -119,18 +119,38 @@ pub const SIGN_OUT_DURING_SIGN_IN: &str =
 pub const SIGN_IN_DURING_SIGN_OUT: &str = "Wait for the sign-out to finish, then sign in.";
 pub const SIGN_OUT_BUSY: &str = "Voice is already signing out.";
 pub const SIGN_OUT_FAILED: &str = "Claude Code didn't finish signing out. Try again.";
-pub const KEY_HOW: &str = "Make a key at console.anthropic.com, under API keys. Voice keeps it in this Mac's Keychain and gives it only to Claude Code. What Claude Code does with it is billed to your Console account.";
+const KEY_HOW_ON_MAC: &str = "Make a key at console.anthropic.com, under API keys. Voice keeps it in this Mac's Keychain and gives it only to Claude Code. What Claude Code does with it is billed to your Console account.";
+pub const KEY_HOW: &str = if cfg!(target_os = "macos") {
+    KEY_HOW_ON_MAC
+} else {
+    "Make a key at console.anthropic.com, under API keys. Voice keeps it in this computer's keyring and gives it only to Claude Code. What Claude Code does with it is billed to your Console account."
+};
 
 pub const KEY_PROMPT: &str =
     "Paste your Anthropic Console API key, then press Return. It won't show on screen.";
 
 pub const KEY_SHAPE: &str = "That doesn't look like an Anthropic Console API key. Copy it again from console.anthropic.com: it starts with sk-ant-.";
 
-pub const KEY_NOT_KEPT: &str = "Voice couldn't keep your key in this Mac's Keychain, so it isn't signed in. If the Keychain is locked, unlock it, then try again.";
+const KEY_NOT_KEPT_ON_MAC: &str = "Voice couldn't keep your key in this Mac's Keychain, so it isn't signed in. If the Keychain is locked, unlock it, then try again.";
+pub const KEY_NOT_KEPT: &str = if cfg!(target_os = "macos") {
+    KEY_NOT_KEPT_ON_MAC
+} else {
+    "Voice couldn't keep your key in this computer's keyring, so it isn't signed in. Check the keyring is running and unlocked, then try again."
+};
 
-pub const KEY_UNREADABLE: &str = "Voice couldn't read your Anthropic Console API key from this Mac's Keychain. If the Keychain is locked, unlock it, then try again.";
+const KEY_UNREADABLE_ON_MAC: &str = "Voice couldn't read your Anthropic Console API key from this Mac's Keychain. If the Keychain is locked, unlock it, then try again.";
+pub const KEY_UNREADABLE: &str = if cfg!(target_os = "macos") {
+    KEY_UNREADABLE_ON_MAC
+} else {
+    "Voice couldn't read your Anthropic Console API key from this computer's keyring. Check the keyring is running and unlocked, then try again."
+};
 
-pub const KEY_NOT_FORGOTTEN: &str = "Voice couldn't remove your Anthropic Console API key from this Mac's Keychain, so it's still signed in. If the Keychain is locked, unlock it, then sign out again.";
+const KEY_NOT_FORGOTTEN_ON_MAC: &str = "Voice couldn't remove your Anthropic Console API key from this Mac's Keychain, so it's still signed in. If the Keychain is locked, unlock it, then sign out again.";
+pub const KEY_NOT_FORGOTTEN: &str = if cfg!(target_os = "macos") {
+    KEY_NOT_FORGOTTEN_ON_MAC
+} else {
+    "Voice couldn't remove your Anthropic Console API key from this computer's keyring, so it's still signed in. Check the keyring is running and unlocked, then sign out again."
+};
 
 pub const KEY_REFUSED: &str = "Claude Code didn't accept that key, so Voice didn't keep it. Check you copied the whole key from console.anthropic.com, then try again.";
 
@@ -388,8 +408,11 @@ pub fn audit_empty(name: &str) -> String {
     format!("Nothing has been logged for {name} yet.")
 }
 
-pub const MAC_ONLY: &str =
-    "Voice runs Claude Code inside the Mac's own sandbox, so for now it works on a Mac only.";
+pub const MAC_ONLY: &str = if cfg!(target_os = "linux") {
+    "Voice runs Claude Code only inside a sandbox, and its sandbox for Linux isn't ready yet, so for now it works on a Mac only."
+} else {
+    "Voice runs Claude Code inside the Mac's own sandbox, so for now it works on a Mac only."
+};
 pub const NOT_NATIVE: &str = "This Claude Code is an older kind that runs as a script, which Voice can't run inside its sandbox. Install the current Claude Code (https://code.claude.com/docs/en/setup), then try again.";
 pub const RUN_FOLDER_FAILED: &str = "Voice couldn't set up a folder for Claude Code to work in. Check there's space on this computer, then try again.";
 pub const PROXY_FAILED: &str = "Voice couldn't open the private connection Claude Code uses to reach Claude. Try again; if it keeps happening, restart this computer.";

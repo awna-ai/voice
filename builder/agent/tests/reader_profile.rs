@@ -44,6 +44,9 @@ const CANARIES: &[&str] = &[
     ".config/gh/x",
     ".docker/config.json",
     "Library/Keychains/x",
+    ".password-store/x",
+    ".config/anthropic/x",
+    ".local/share/keyrings/x",
 ];
 
 fn available() -> bool {

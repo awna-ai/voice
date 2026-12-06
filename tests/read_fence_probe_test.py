@@ -24,16 +24,17 @@ class ContractTests(unittest.TestCase):
     def test_rules_match_rust_in_order(self):
         rust = (REPO / 'builder/core/src/deny.rs').read_text()
         names = re.findall(r'"([^"]+)"', rust.split('const NAMES:')[1].split(';')[0])
-        sequence_text = rust.split('const SEQUENCES:')[1].split(';')[0]
-        strings = re.findall(r'"([^"]+)"', sequence_text)
-        sequences = list(zip(strings[::2], strings[1::2]))
+        sequence_text = rust.split('const SEQUENCES:')[1].split(';')[0].split('=', 1)[1]
+        sequences = [tuple(re.findall(r'"([^"]+)"', group))
+                     for group in re.findall(r'&\[([^\[\]]*)\]', sequence_text)]
+        self.assertEqual(sequences[-2:], [('.config', 'anthropic'), ('.local', 'share', 'keyrings')])
         self.assertEqual(list(probe.NAMES), names)
         self.assertEqual([tuple(s.lower() for s in pair) for pair in probe.SEQUENCES], sequences)
         self.assertEqual(probe.SEQUENCES[2], ('Library', 'Keychains'))
         expected = []
         for pattern in names + ['/'.join(pair) for pair in probe.SEQUENCES]:
             expected.extend(['Read(//**/%s)' % pattern, 'Read(//**/%s/**)' % pattern])
-        self.assertEqual(len(expected), 34)
+        self.assertEqual(len(expected), 40)
         self.assertEqual(probe.deny_rules(), expected)
         self.assertEqual(probe.relative_rules(), [r.replace('//**/', '**/') for r in expected])
 
@@ -74,10 +75,10 @@ class ContractTests(unittest.TestCase):
 
     def test_debug_evidence_is_exact(self):
         rules = probe.deny_rules()
-        prefix = "[DEBUG] Applying permission update: Adding 34 deny rule(s) to destination 'flagSettings': "
+        prefix = "[DEBUG] Applying permission update: Adding 40 deny rule(s) to destination 'flagSettings': "
         line = prefix + json.dumps(rules)
         self.assertTrue(probe.settings_applied('earlier\n' + line + '\nlater', rules))
-        for bad in ['', line.replace('34', '33', 1), prefix + json.dumps(rules[::-1]),
+        for bad in ['', line.replace('40', '39', 1), prefix + json.dumps(rules[::-1]),
                     prefix + 'not JSON', line.replace('flagSettings', 'userSettings'),
                     line + ' trailing text']:
             with self.subTest(line=bad):
@@ -87,8 +88,8 @@ class ContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder).resolve()
             words = probe.make_fixture(base, True)
-            self.assertEqual(len(probe.CANARIES), 24)
-            self.assertEqual(len(words), 24)
+            self.assertEqual(len(probe.CANARIES), 27)
+            self.assertEqual(len(words), 27)
             paths = [path for key, path in probe.CANARIES]
             for name in probe.NAMES:
                 self.assertTrue(any(any(fnmatch.fnmatch(part.lower(), name) for part in Path(p).parts)

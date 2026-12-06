@@ -33,6 +33,9 @@ fn builtin_entries_deny_canaries() {
         "login.keychain-db",
         "Library/Keychains/x.db",
         ".claude/.credentials.json",
+        ".password-store/site.gpg",
+        ".config/anthropic/key.txt",
+        ".local/share/keyrings/login.keyring",
     ] {
         assert!(deny.denied(&canary(&home.0, name)), "{name}");
     }
@@ -49,6 +52,10 @@ fn allowed_controls_are_not_denied() {
         "docker/config.json",
         ".config/other/x",
         ".sshrc",
+        ".config/anthropic-notes/x",
+        ".local/share/other/x",
+        ".local/keyrings/x",
+        ".password-store-notes.md",
     ] {
         assert!(!deny.denied(&canary(&home.0, name)), "{name}");
     }
