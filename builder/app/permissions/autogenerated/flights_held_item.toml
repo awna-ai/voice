@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flights-held-item"
+description = "Enables the flights_held_item command without any pre-configured scope."
+commands.allow = ["flights_held_item"]
+
+[[permission]]
+identifier = "deny-flights-held-item"
+description = "Denies the flights_held_item command without any pre-configured scope."
+commands.deny = ["flights_held_item"]

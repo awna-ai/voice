@@ -628,3 +628,51 @@ pub fn ask_assistant(
 ) -> Result<voice_api::dto::AskAnswer, voice_api::dto::Failure> {
     voice_api::ask(request)
 }
+
+#[tauri::command(async)]
+pub fn flights_status() -> Result<voice_api::dto::FlightsStatus, voice_api::dto::Failure> {
+    voice_api::flights_status().map_err(|error| voice_api::dto::Failure {
+        message: error.to_string(),
+    })
+}
+
+#[tauri::command(async)]
+pub fn flights_runs() -> Result<Vec<voice_api::dto::FlightRun>, voice_api::dto::Failure> {
+    voice_api::flights_runs().map_err(|error| voice_api::dto::Failure {
+        message: error.to_string(),
+    })
+}
+
+#[tauri::command(async)]
+pub fn flights_held() -> Result<Vec<voice_api::dto::HeldSummary>, voice_api::dto::Failure> {
+    voice_api::flights_held().map_err(|error| voice_api::dto::Failure {
+        message: error.to_string(),
+    })
+}
+
+#[tauri::command(async)]
+pub fn flights_held_item(
+    request: voice_api::dto::HeldRequest,
+) -> Result<voice_api::dto::HeldDetail, voice_api::dto::Failure> {
+    voice_api::flights_held_item(request).map_err(|error| voice_api::dto::Failure {
+        message: error.to_string(),
+    })
+}
+
+#[tauri::command(async)]
+pub fn flights_approve(
+    request: voice_api::dto::HeldRequest,
+) -> Result<voice_api::dto::Approved, voice_api::dto::Failure> {
+    voice_api::flights_approve(request).map_err(|error| voice_api::dto::Failure {
+        message: error.to_string(),
+    })
+}
+
+#[tauri::command(async)]
+pub fn flights_decline(
+    request: voice_api::dto::HeldRequest,
+) -> Result<voice_api::dto::Declined, voice_api::dto::Failure> {
+    voice_api::flights_decline(request).map_err(|error| voice_api::dto::Failure {
+        message: error.to_string(),
+    })
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flights-status"
+description = "Enables the flights_status command without any pre-configured scope."
+commands.allow = ["flights_status"]
+
+[[permission]]
+identifier = "deny-flights-status"
+description = "Denies the flights_status command without any pre-configured scope."
+commands.deny = ["flights_status"]
