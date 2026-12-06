@@ -4,14 +4,16 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL2.1: Linux install places and permission checks (2026-12-06, lane: V1)
 
-- **Status: built and verified, not landed yet.** Commits `f7535d2f` (brief), `54941327` (code), `21a1cdcc`
-  (`.ai/SECURITY.md` and this record), `2b5902c7` (fix-up 1, the Verifier's should-fixes) and this record update, on
+- **Status: built and verified; landing.** Commits `f7535d2f` (brief), `54941327` (code), `21a1cdcc`
+  (`.ai/SECURITY.md` and this record), `2b5902c7` (fix-up 1, the Verifier's should-fixes) and the record updates, on
   `lane-v1/VL2.1-r2` (the first push, `lane-v1/VL2.1` at `28696c16`, is from before a rebase; never force it).
-  Written by Claude: Codex is at her usage limit until 2026-12-10. **Owed before the land:** fix-up 1 was written
-  while Mimi's resource gate held every test command (load1 near 480%), so it is not yet run: run
-  `cargo test --locked -p voice-core --lib cli_command` and `cargo clippy -p voice-core --all-targets --locked -- -D
-  warnings` on Mimi and on Grandma (`~ai/vl2.1-V1`, rsync the worktree there first), then land with the full
-  `ci-local.sh` (about 50 minutes through the remote gate on Teo).
+  Written by Claude: Codex is at her usage limit until 2026-12-10. Landed with the full `ci-local.sh` (direct to
+  main, through the remote gate).
+- **Fix-up 1 run (measured, run `2026-12-06T163140-0500-r1`):** fix-up 1 was written while Mimi's resource gate held
+  every test command, so this run ran it at `aafe417f`: `cargo test --locked -p voice-core --lib cli_command` passed
+  23 of 23 on Mimi and 22 of 22 on Grandma (Debian 13, as `ai`, umask 022, rsync to `~ai/vl2.1-V1`, a 0755 folder;
+  the 23rd test is Apple-only); `cargo clippy --locked -p voice-core --all-targets -- -D warnings` clean on both;
+  `cargo fmt --check` clean on Mimi.
 - **Verifier** (Fable, installer path): PASS-WITH-SHOULD-FIX, no must-fix, code read at `28696c16` (patch-id equal
   to `54941327`); she could not run tests (the same hold). Fixed in `2b5902c7` (25 lines, inside the 60 a pass
   covers): `lasting_scratch` now checks every folder above `target/` against `folder_safe` and names the first one
