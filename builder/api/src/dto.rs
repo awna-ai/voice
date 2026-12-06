@@ -1462,3 +1462,112 @@ pub struct PracticeAnswered {
     pub unanswered: u32,
     pub line: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunningFlight {
+    pub room: String,
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub flight: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FlightsStatus {
+    pub running: Option<RunningFlight>,
+    pub waiting: u32,
+    pub held: u32,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FlightRun {
+    pub room: String,
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub flight: String,
+    #[ts(type = "number")]
+    pub started: u64,
+    #[ts(type = "number | null")]
+    pub ended: Option<u64>,
+    pub status: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HeldSummary {
+    pub room: String,
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub flight: String,
+    pub action: String,
+    pub repo: String,
+    #[ts(type = "number")]
+    pub pr: u64,
+    #[ts(type = "number")]
+    pub held_at: u64,
+    #[ts(type = "number")]
+    pub expires_at: u64,
+    pub head_moved: bool,
+    pub summary: String,
+    pub comments: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FlightLineComment {
+    pub path: String,
+    #[ts(type = "number")]
+    pub line: u64,
+    pub side: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HeldDetail {
+    pub summary: HeldSummary,
+    pub body: Option<String>,
+    pub line_comments: Vec<FlightLineComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct HeldRequest {
+    pub room: String,
+    #[ts(type = "number")]
+    pub seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Approved {
+    pub outcome: ApprovalOutcome,
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Declined {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ApprovalOutcome {
+    Posted,
+    Expired,
+    Closed,
+    HeadMoved,
+}
