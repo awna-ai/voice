@@ -2,6 +2,34 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL1.1: spike, bubblewrap in place of Seatbelt (2026-12-06, lane: V1)
+
+- **Status: built and verified, not landed yet.** Commits `a89b7a28` (the spike record), `c6863318` (fix-up 1, from
+  the security review), `6fd06519` (fix-up 2, from the Verifier and the repeat review) and this record, on
+  `lane-v1/VL1.1`. Only `docs/spikes/VL1-linux-sandbox.md` changed. Measured by Claude directly: a spike is research
+  and has no code for Codex (who is at her usage limit until 2026-12-10 anyway), so no brief was written.
+  **Owed:** the full `ci-local.sh` land (the file is not under `.ai/` or `plans/`).
+- **What it found (measured on the Debian 13 build server, kernel 6.12.116, bwrap 0.12.0, Claude Code 2.1.292 ELF,
+  as the build account with umask 022 in a 0700 scratch folder):** `claude --version` runs under the bwrap list;
+  `claude -p` with a made-up key gets `Invalid API key`, with the proxy logging only `CONNECT api.anthropic.com:443`,
+  reached through a Unix socket bound read-only and a bridge inside on `127.0.0.1:<port>`; `~/.ssh` gives `ENOENT`;
+  writes outside the two folders give `EROFS`; `1.1.1.1:443` and the host's own address give `ENETUNREACH`. The
+  sign-in callback bridged inward to a stand-in listener. Two Seatbelt rules have no bwrap equivalent (the folders'
+  own mode; what may start), and there is no system-call filter yet: all stated for VL1.3.
+- **Security review** (sub-task, on `a89b7a28`, 1 file, +373): one high (the masks covered part of the built-in
+  list), three medium (the callback bridge's child-owned socket and port; the mode gap understated; no
+  `--disable-userns` or seccomp), six low. Fixed in `c6863318`: the full list masked and re-measured,
+  `--unshare-user --disable-userns` (`ENOSPC`) and `--remount-ro /dev` (`EROFS`) added and measured with Claude Code
+  re-run, the rest stated. **Repeat review** on `c6863318` (+76 -28): every earlier finding resolved or stated; one
+  medium (the reader's masks never measured) and lows, all stated in `6fd06519`.
+- **Verifier** (Fable, on `c6863318`; the doc adds over 400 lines): PASS-WITH-SHOULD-FIX, no must-fix, acceptance
+  met on every point, bwrap semantics checked against bubblewrap 0.12.0's source. Her six should-fixes are in
+  `6fd06519` (+23 -7, inside the 60 lines a pass covers).
+- **Not verified:** a real `claude auth login` under bwrap (this run's permission check refused starting one on the
+  server; owed to VL1.5's live proof); masks over read-only binds; Ubuntu (VL1.2); the unmeasured VL1.3
+  recommendations listed in the doc. Spike processes were stopped; the scratch folder `~/vl1.1-V1` on the server is
+  left for VL1.3 to re-run from.
+
 ## VL2.1: Linux install places and permission checks (2026-12-06, lane: V1)
 
 - **Status: built and verified; landing.** Commits `f7535d2f` (brief), `54941327` (code), `21a1cdcc`
