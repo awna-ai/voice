@@ -34,6 +34,7 @@ const savedRoles = ref<RoleMap>()
 const buildOpened = ref(false)
 const buildRunning = ref(false)
 const panelsRunning = ref(false)
+const flightsRunning = ref(false)
 const askRunning = ref(false)
 const openingRunning = ref(false)
 const reviewOpened = ref(false)
@@ -53,7 +54,7 @@ function forgotten() {
 }
 const assistant = ref<Assistant | null>(null)
 function open(chosen: Assistant) {
-  if (panelsRunning.value || askRunning.value) return
+  if (panelsRunning.value || flightsRunning.value || askRunning.value) return
   buildOpened.value = false
   reviewOpened.value = false
   reviewRunning.value = false
@@ -70,7 +71,7 @@ function made(chosen: Assistant) {
   view.value = 'consent'
 }
 function openRoles(chosen: Assistant, suggest = false, next = false) {
-  if (buildRunning.value || reviewRunning.value || panelsRunning.value || askRunning.value || openingRunning.value) return
+  if (buildRunning.value || reviewRunning.value || panelsRunning.value || flightsRunning.value || askRunning.value || openingRunning.value) return
   assistant.value = chosen
   savedRoles.value = undefined
   suggestingRoles.value = suggest
@@ -95,7 +96,7 @@ function agreed(consent: ConsentAnswer) {
   if (consent.agreed) view.value = 'connect'
 }
 function goToStep(step: string) {
-  if (!assistant.value || panelsRunning.value || askRunning.value || openingRunning.value) return
+  if (!assistant.value || panelsRunning.value || flightsRunning.value || askRunning.value || openingRunning.value) return
   if (step === 'roles' && view.value === 'roles') return
   if (step !== 'roles') savedRoles.value = undefined
   if (step === 'roles') {
@@ -112,11 +113,12 @@ function goToStep(step: string) {
   }
 }
 function disabled(step: string) {
-  if (step === 'roles') return !assistant.value || buildRunning.value || reviewRunning.value || panelsRunning.value || askRunning.value || openingRunning.value
+  if (step === 'roles') return !assistant.value || buildRunning.value || reviewRunning.value || panelsRunning.value || flightsRunning.value || askRunning.value || openingRunning.value
   if (step === 'consent' || step === 'save') return !assistant.value
   return !assistant.value?.consent.agreed
 }
 function home() {
+  if (flightsRunning.value) return
   askRunning.value = false
   openingRunning.value = false
   panelsRunning.value = false
@@ -154,9 +156,10 @@ function home() {
             </ol>
           </aside>
           <main class="col-9">
-            <div v-if="view !== 'home'" class="mb-4"><button type="button" class="btn btn-link p-0" :disabled="buildRunning || reviewRunning || panelsRunning || askRunning || openingRunning" @click="home">Your assistants</button>
+            <div v-if="view !== 'home'" class="mb-4"><button type="button" class="btn btn-link p-0" :disabled="buildRunning || reviewRunning || panelsRunning || flightsRunning || askRunning || openingRunning" @click="home">Your assistants</button>
             <Badge kind="changed" /></div>
             <p v-if="openingRunning" class="text-secondary">Wait for Voice to finish opening it before you leave.</p>
+            <p v-if="flightsRunning" class="text-secondary">Wait for Flight to answer before you leave.</p>
             <p v-if="askRunning" class="text-secondary">Wait for the answer before you leave.</p>
             <p v-if="panelsRunning" class="text-secondary">Stop the panel first to leave Panels.</p>
             <p v-if="reviewRunning" class="text-secondary">Wait for the test to finish to choose another assistant.</p>
@@ -186,7 +189,7 @@ function home() {
                 </div>
               </section>
             </template>
-            <Flights v-else-if="view === 'flights'" />
+            <Flights v-else-if="view === 'flights'" @running="flightsRunning = $event" />
             <Ask v-else-if="view === 'ask'" @running="askRunning = $event" />
             <Panels v-else-if="view === 'panels'" @running="panelsRunning = $event" />
             <NewAssistant v-else-if="view === 'new'" @created="created" @made="made" @cancel="home" @running="openingRunning = $event" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import type { FlightsStatus } from '../types/generated/FlightsStatus'
@@ -7,6 +7,10 @@ import type { FlightRun } from '../types/generated/FlightRun'
 import type { HeldSummary } from '../types/generated/HeldSummary'
 import HeldRow from './flights/HeldRow.vue'
 
+const emit = defineEmits<{ running: [value: boolean] }>()
+const activeRequests = ref(0)
+watch(activeRequests, value => emit('running', value > 0), { flush: 'sync' })
+function running(value: boolean) { activeRequests.value += value ? 1 : -1 }
 const backend = useBackend()
 const status = ref<FlightsStatus | null>(null)
 const held = ref<HeldSummary[]>([])
@@ -29,6 +33,7 @@ async function refresh() {
   if (loading.value) return
   loading.value = true
   error.value = ''
+  notice.value = ''
   try {
     const [now, waiting, log] = await Promise.all([backend.flightsStatus(), backend.flightsHeld(), backend.flightsRuns()])
     status.value = now
@@ -41,12 +46,13 @@ async function refresh() {
 }
 async function changed(message: string) {
   notice.value = message
+  running(true)
   try { await readStatusAndHeld() }
   catch (failure) {
     error.value = failureMessage(failure, fallback)
     status.value = null
     held.value = []
-  }
+  } finally { running(false) }
 }
 onMounted(refresh)
 </script>
@@ -74,7 +80,7 @@ onMounted(refresh)
         <h3 class="card-title">Held for you</h3>
         <p v-if="!held.length">Nothing is waiting for your approval.</p>
         <ul v-else class="list-unstyled mb-0">
-          <HeldRow v-for="item in held" :key="JSON.stringify([item.room, item.seq])" :item="item" @changed="changed" />
+          <HeldRow v-for="item in held" :key="JSON.stringify([item.room, item.seq])" :item="item" @changed="changed" @running="running" />
         </ul>
       </div></section>
       <section class="card"><div class="card-body">
