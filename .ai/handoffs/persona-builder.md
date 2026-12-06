@@ -28,11 +28,43 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier (Fable, on `e29985f1`): FAIL**, for one must-fix (the generated types weren't committed: fixed in the
   types commit) and two should-fixes (a failed approve's sentence vanishes with its row; *Refresh* keeps an old
   notice), plus notes. Every answer Flight really sends at `f24d8b6` is accepted, and the framing mirrors Flight's own.
-- **Next:** `plans/briefs/WR4.2a-fixup-1.md` fixes the medium, the socket-owner low, both should-fixes and two notes;
-  the thread low is accepted for macOS (revisit at plan VL). Then a repeat Verifier on Opus, the full `ci-local.sh`
-  (V-Q26 A) and the land.
-- **Not verified yet:** the api tests against a real listener outside Codex's sandbox, `vue-tsc`, the full UI suite and
-  `ci-local.sh`. No live run against `flight serve`: that is the walk below.
+- **Fix-up 1** (`plans/briefs/WR4.2a-fixup-1.md`, `8277b4eb` and `7ef14647`) fixed the medium, the socket-owner low
+  (`getpeereid` on the connected socket, before any write), both should-fixes and two notes; the thread low is accepted
+  for macOS (revisit at plan VL). Delta security review (Opus, on `d78a5392..7ef14647`): both fixes sound, one low (a
+  row removed mid-request could keep the screen locked). Repeat Verifier (Opus, on `7ef14647`): **FAIL**, on that same
+  lock as a must-fix, plus two should-fixes (a failed action's sentence showed twice; deleting the peer check left every
+  test green).
+- **Found by V1 outside the sandbox:** the listener tests had never run on a real socket, and 1 to 3 of them failed on
+  every run. On macOS, `set_read_timeout` returns `EINVAL` once Flight has closed its end, even with unread bytes
+  buffered (measured: os error 22 after 0, 4,186,112 and 4,194,304 bytes), so any answer that took more than one read
+  became *Flight didn't answer*. Flight answers once and closes, so this would have hit real use.
+- **Fix-up 2** (`plans/briefs/WR4.2a-fixup-2.md`, `1cda9e33`; api `c8bd0948`, ui `950f786a`, both by Codex, committed by
+  V1 because her sandbox refused git writes): `read_line` and the write timeout carry on past `InvalidInput` (a closed
+  peer never blocks: bytes, then 0; any other error is still *didn't answer*; the 4 MiB cap and the deadline unchanged);
+  `exchange_as` takes the user id so a test proves a mismatch writes nothing; one Flight request at a time on the screen
+  (*Refresh* and every row's buttons wait), and a row that goes away mid-request lets go in `onBeforeUnmount`; a failed
+  approve or decline shows once, as `role="alert"`. Delta security review (Opus, on `7ef14647..950f786a`, 6 files
+  +244 -31): no findings (it probed `SO_RCVTIMEO` on this Mac: `EINVAL` only after the peer has fully closed).
+  Repeat Verifier (Opus, on `950f786a`): **PASS-WITH-SHOULD-FIX**: the leave block always clears and the count stays
+  balanced on every path; one should-fix (row buttons stayed enabled while *Refresh* was reading, so a row could go
+  away mid-request and its outcome sentence was lost; reproduced with a probe test) and notes (five defence-in-depth
+  guards have no test of their own; nothing proved a failed *Open* stays in its row). It probed `SO_RCVTIMEO` and
+  `SO_SNDTIMEO` on this Mac too: `EINVAL` only once the peer has fully closed, and the next read returns at once.
+- **Fix-up 3** (`plans/briefs/WR4.2a-fixup-3.md`, `0135584f`; `816b2387` by Codex, committed by V1): row buttons also wait while
+  *Refresh* reads (`busy` is `loading || activeRequests > 0`), with a test, and a test that a failed *Open* stays in
+  its row. Under 60 added lines in files the Verifier saw, so her pass holds.
+- **Verified (V1, measured, at `950f786a`):** `cargo test --locked -p voice-api --lib flights` 28 passed, three runs in
+  a row; reverting the `InvalidInput` tolerance turns `buffered_status_is_read_after_peer_closes` and
+  `answer_at_bound_is_accepted` red (restored, `cmp` clean). The whole UI suite, 866 tests in 62 files, passed (two
+  workers), and `vue-tsc --noEmit` exits 0. Codex: fmt, clippy `-D warnings`, and a mutation caught per item.
+  At `816b2387`: `Flights.test.ts` and `VoiceApp.test.ts` 60 passed and `vue-tsc --noEmit` exits 0 (V1, measured);
+  Codex saw the new Refresh test go red with `loading ||` removed (restored, `cmp` clean).
+- **Land (run `persona-builder-work/2026-12-05T204254-0500-r1`):** the full `ci-local.sh` through
+  `direct-to-main.sh land`, started detached under V-Q26 A with all three gate slots busy; log
+  `~/.local/state/flightdeck-lane-v/land-V1.log`. `~/.flightdeck` was not fast-forwarded first: its checkout held
+  someone else's uncommitted edit.
+- **Not verified yet:** `ci-local.sh` until that land's `EXIT` line. No live run against `flight serve`: that is the
+  walk below.
 - **Walk owed:** Voice built from `main` on a Mac with `flight serve` running and an invented flight holding a result:
   the Flights card opens the screen; *Now*, *Held for you* and *Log* read right; *Approve* asks before posting;
   *Decline* removes it; with `serve` stopped the screen says Flight isn't running. Light and dark.
