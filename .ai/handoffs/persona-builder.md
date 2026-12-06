@@ -2,6 +2,42 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL2.2b: more password and key stores on the built-in list (2026-12-06, lane: V1)
+
+- **Status: built and verified, not landed yet.** Commits `25d79dcd` (brief), `f365e99d` (code) and `2db9dc02`
+  (fix-up 1, from the security review), on `lane-v1/VL2.2b`. The full `bash scripts/ci-local.sh` did not fit in the
+  run that built it (it takes over an hour on Mimi), so the next session runs it and lands.
+- **What changed:** the built-in list of password and key files gains the names `.git-credentials` and `.kube` (the
+  whole folder) and the runs `.local/share/kwalletd`, `.config/gcloud` and `.config/git/credentials`, with one
+  matching rule in each Seatbelt profile, the read-fence probe's mirror and `.ai/SECURITY.md`. The known limits now
+  say a store moved by `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `PASSWORD_STORE_DIR`, `KUBECONFIG` or `CLOUDSDK_CONFIG`,
+  and KDE 4's older wallet folder under `.kde`, are covered only by the person's own `filters.denied_paths`.
+- **Settled at pickup** (brief `plans/briefs/VL2.2b-more-key-stores.md`): `.git-credentials` follows `.netrc`; the
+  runs go at the end of `SEQUENCES`, so `SEQUENCES[2]` stays `Library/Keychains`. The card asked for `.kube/config`;
+  the review showed backup kubeconfigs and token caches beside it, so the whole `.kube` folder is fenced instead.
+- **Who built it:** Claude, directly. Codex is at a hard usage limit until 2026-12-10 (probed this run, in the repo).
+- **Verified (measured, Mimi):** red first: `builtin_entries_deny_canaries`, both profiles' secret tests (`cat` read
+  `.git-credentials` as `canary` under each profile) and the probe test (5 failures on the counts and the sequence
+  parity). Green with `VOICE_REQUIRE_SANDBOX=1`: the core `deny` tests (14), `denies_every_secret_in_both_letter_cases`,
+  `secrets_stay_closed_inside_source_and_state`, `profile_template_and_generated_rules`, the whole probe test file
+  (26 tests) and `cargo fmt --check`. Mutations through `mutate-check.sh`, all killed: each first-pass entry dropped
+  from `deny.rs` (4) and from `claude-code.sb` (4), a rule dropped from `reader.sb` (the parity test), a sequence
+  dropped from the probe's mirror, then after fix-up 1 `.kube` and `.config/git/credentials` from `deny.rs` and
+  `.kube` from `claude-code.sb`.
+- **Not verified:** clippy and the full `ci-local.sh` (owed before the land). On Mimi under heavy load (Spotlight
+  indexing), the pre-existing tests `trustd_services_are_refused_only_under_the_profile` and `trustd_is_refused` hung
+  in the sandboxed `bootstrap_look_up` call for over 8 minutes until their child was killed; this slice touches
+  neither test nor the mach rules. If the gate goes red there, rerun it on a quiet machine before suspecting the slice.
+- **Security review** (sub-task, on `git diff origin/main...HEAD` at `f365e99d`, 10 files, 94 insertions, 14
+  deletions): every new regex matches what `deny.rs` matches, and the profiles' blocks are identical. Two medium
+  findings, both fixed in `2db9dc02` (git's default `.config/git/credentials`; other kubeconfigs and token caches in
+  `.kube`), and one low, recorded as a known limit (KDE 4's wallet folder). No high or critical, so no second pass.
+- **Verifier:** not run. The diff hits no trigger path in the gate's default list, adds well under 400 lines, and
+  VL2.2b isn't one of the lane's Verifier slices.
+- **Skills Review:** ✅ tdd-skill (red, green, 13 mutations killed) · ✅ security-and-hardening (review as a
+  sub-task; its mediums fixed) · ✅ code-quality (mirrors kept in one order) · ⚠️ project-config: the full gate takes
+  over an hour on a loaded Mimi, so start it early in the run.
+
 ## VL2.2: Linux words and secret paths (2026-12-06, lane: V1)
 
 - **Status: built and verified; landing with this record.** Commits `d31d7809` (brief), `a788e685` (code) and
