@@ -36,6 +36,10 @@ fn builtin_entries_deny_canaries() {
         ".password-store/site.gpg",
         ".config/anthropic/key.txt",
         ".local/share/keyrings/login.keyring",
+        ".git-credentials",
+        ".local/share/kwalletd/kdewallet.kwl",
+        ".kube/config",
+        ".config/gcloud/application_default_credentials.json",
     ] {
         assert!(deny.denied(&canary(&home.0, name)), "{name}");
     }
@@ -56,6 +60,10 @@ fn allowed_controls_are_not_denied() {
         ".local/share/other/x",
         ".local/keyrings/x",
         ".password-store-notes.md",
+        ".git-credentials-notes.md",
+        ".local/share/kwalletd-notes/x",
+        ".kube/cache/x",
+        ".config/gcloud-notes/x",
     ] {
         assert!(!deny.denied(&canary(&home.0, name)), "{name}");
     }
