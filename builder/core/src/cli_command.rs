@@ -55,7 +55,8 @@ pub fn cli_word(path: &Path, home: &Path) -> Result<String> {
 /// build runs from its own build folder, wherever that is; in a release build the word uses the
 /// canonical path the rule checked.
 pub fn shipped_cli_word(home: &Path) -> Result<String> {
-    word_from(&shipped_cli()?, home, !cfg!(debug_assertions))
+    let roots = (!cfg!(debug_assertions)).then(|| lasting_roots(home));
+    word_from(&shipped_cli()?, home, roots.as_deref())
 }
 
 /// `shipped_cli()`, refused with `CLI_PLACE` in a release build unless it is in a place that
@@ -69,22 +70,31 @@ pub fn shipped_lasting_cli(home: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn word_from(path: &Path, home: &Path, lasting_only: bool) -> Result<String> {
-    if lasting_only {
-        cli_word(&lasting_at_home(path, home)?, home)
+/// The word for `path`: with `roots`, only once the place rule (see `lasting`) passes against them, and then for
+/// the canonical path it checked; without, as it is.
+fn word_from(path: &Path, home: &Path, roots: Option<&[PathBuf]>) -> Result<String> {
+    match roots {
+        Some(roots) => cli_word(&lasting(path, roots)?, home),
+        None => cli_word(path, home),
+    }
+}
+
+/// The places a release build's `voice` lasts: on a Mac, the Applications folder in the person's home and
+/// `/Applications`; on Linux, only the root-owned `/usr/lib/voice`, where the `.deb` installs the app, `voice` and
+/// `radio` (plan VL, VL3.3).
+fn lasting_roots(home: &Path) -> Vec<PathBuf> {
+    if cfg!(target_vendor = "apple") {
+        vec![home.join("Applications"), PathBuf::from("/Applications")]
     } else {
-        cli_word(path, home)
+        vec![PathBuf::from("/usr/lib/voice")]
     }
 }
 
 fn lasting_at_home(path: &Path, home: &Path) -> Result<PathBuf> {
-    lasting(
-        path,
-        &[&home.join("Applications"), Path::new("/Applications")],
-    )
+    lasting(path, &lasting_roots(home))
 }
 
-fn lasting(path: &Path, roots: &[&Path]) -> Result<PathBuf> {
+fn lasting<P: AsRef<Path>>(path: &Path, roots: &[P]) -> Result<PathBuf> {
     let metadata = std::fs::symlink_metadata(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
@@ -101,7 +111,7 @@ fn lasting(path: &Path, roots: &[&Path]) -> Result<PathBuf> {
     }
     if !roots
         .iter()
-        .filter_map(|root| root.canonicalize().ok())
+        .filter_map(|root| root.as_ref().canonicalize().ok())
         .any(|root| canonical.starts_with(root))
     {
         return Err(Error::Invalid(CLI_PLACE.into()));
@@ -138,11 +148,12 @@ fn command_safe(owner: u32, mode: u32, euid: u32) -> bool {
 }
 
 /// A folder above the command: owned by the person or root, writable by its group only when the group is
-/// wheel (0) or admin (80), as Radio's handler check allows, and never by others.
+/// wheel or root (0), or admin (80) on a Mac only, as Radio's handler check allows, and never by others. On Linux
+/// gid 80 is an ordinary group.
 #[cfg(unix)]
 fn folder_safe(owner: u32, group: u32, mode: u32, euid: u32) -> bool {
     (owner == euid || owner == 0)
-        && (mode & 0o020 == 0 || matches!(group, 0 | 80))
+        && (mode & 0o020 == 0 || group == 0 || (cfg!(target_vendor = "apple") && group == 80))
         && mode & 0o002 == 0
 }
 
@@ -178,9 +189,14 @@ mod tests {
             !place_safe(true, 501, 80, 0o775, euid),
             "command (501, 80, 0o775)"
         );
-        assert!(
+        assert_eq!(
             place_safe(false, 501, 80, 0o775, euid),
+            cfg!(target_vendor = "apple"),
             "folder (501, 80, 0o775)"
+        );
+        assert!(
+            place_safe(false, 501, 0, 0o775, euid),
+            "folder (501, 0, 0o775)"
         );
         assert!(
             place_safe(true, 501, 20, 0o755, euid),
@@ -208,10 +224,13 @@ mod tests {
     #[test]
     fn a_folder_is_group_writable_only_for_wheel_or_admin() {
         let euid = 501;
+        // Admin (80) is a group only a Mac reserves; on Linux it is an ordinary group anyone may be in.
+        let admin = cfg!(target_vendor = "apple");
         assert!(folder_safe(501, 20, 0o755, euid), "(501, 20, 0o755)");
         assert!(!folder_safe(501, 20, 0o775, euid), "(501, 20, 0o775)");
-        assert!(folder_safe(501, 80, 0o775, euid), "(501, 80, 0o775)");
-        assert!(folder_safe(0, 80, 0o775, euid), "(0, 80, 0o775)");
+        assert_eq!(folder_safe(501, 80, 0o775, euid), admin, "(501, 80, 0o775)");
+        assert_eq!(folder_safe(0, 80, 0o775, euid), admin, "(0, 80, 0o775)");
+        assert!(folder_safe(501, 80, 0o755, euid), "(501, 80, 0o755)");
         assert!(folder_safe(0, 0, 0o775, euid), "(0, 0, 0o775)");
         assert!(!folder_safe(501, 80, 0o777, euid), "(501, 80, 0o777)");
         assert!(!folder_safe(0, 0, 0o1777, euid), "(0, 0, 0o1777)");
@@ -219,11 +238,10 @@ mod tests {
         assert!(folder_safe(0, 20, 0o755, euid), "(0, 20, 0o755)");
     }
 
-    // macOS has a per-user temp folder; Linux's /tmp is writable by others and refused.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
     fn the_command_is_a_plain_file_not_a_link_or_a_folder() {
-        let root = Scratch::new();
+        let root = lasting_scratch();
         let real = command_at(root.path(), "real/voice");
         assert!(lasting(&real, &[root.path()]).is_ok());
         let app = root.path().join("app");
@@ -242,19 +260,18 @@ mod tests {
         ));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
     fn the_lasting_path_is_the_canonical_one_checked() {
-        let root = Scratch::new();
-        let command = command_at(root.path(), "Applications/Voice.app/Contents/MacOS/voice");
-        let expected = command.canonicalize().unwrap();
-        assert_ne!(
-            command, expected,
-            "the scratch path should go through the /var link"
-        );
+        let root = lasting_scratch();
+        let real = command_at(root.path(), "real/Voice.app/Contents/MacOS/voice");
+        std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
+        let command = root.path().join("alias/Voice.app/Contents/MacOS/voice");
+        let expected = real.canonicalize().unwrap();
+        assert_ne!(command, expected, "the command's path goes through a link");
         assert_eq!(lasting(&command, &[root.path()]).unwrap(), expected);
         assert_eq!(
-            word_from(&command, root.path(), true).unwrap(),
+            word_from(&command, root.path(), Some(&[root.path().to_path_buf()])).unwrap(),
             cli_word(&expected, root.path()).unwrap()
         );
     }
@@ -296,7 +313,7 @@ mod tests {
     #[test]
     fn a_folder_others_can_write_is_refused() {
         use std::os::unix::fs::PermissionsExt;
-        let root = Scratch::new();
+        let root = lasting_scratch();
         let command = command_at(root.path(), "open/voice");
         let open = root.path().join("open");
         fs::set_permissions(&open, fs::Permissions::from_mode(0o757)).unwrap();
@@ -319,11 +336,11 @@ mod tests {
         let home = Scratch::new();
         let command = command_at(place.path(), "voice");
         assert_eq!(
-            word_from(&command, home.path(), false).unwrap(),
+            word_from(&command, home.path(), None).unwrap(),
             cli_word(&command, home.path()).unwrap()
         );
         assert!(matches!(
-            word_from(&command, home.path(), true),
+            word_from(&command, home.path(), Some(&lasting_roots(home.path()))),
             Err(Error::Invalid(message)) if message == CLI_PLACE
         ));
     }
@@ -338,23 +355,54 @@ mod tests {
         );
     }
 
+    /// The command at `relative` under `root`: every folder made for it 0755 and the command 0644, so the place
+    /// rule's answer never depends on the umask.
     fn command_at(root: &Path, relative: &str) -> PathBuf {
         let command = root.join(relative);
         fs::create_dir_all(command.parent().unwrap()).unwrap();
         fs::write(&command, "command").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for folder in command.parent().unwrap().ancestors() {
+                if !folder.starts_with(root) || folder == root {
+                    break;
+                }
+                fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            fs::set_permissions(&command, fs::Permissions::from_mode(0o644)).unwrap();
+        }
         command
     }
 
-    // macOS has a per-user temp folder; Linux's /tmp is writable by others and refused.
-    #[cfg(target_os = "macos")]
+    /// A scratch folder the place rule can pass: inside `target/`, beside the test binary, and 0755. Linux's
+    /// `/tmp`, where `Scratch::new` goes, is writable by others, so the rule refuses everything under it.
+    #[cfg(unix)]
+    fn lasting_scratch() -> Scratch {
+        use std::os::unix::fs::PermissionsExt;
+        let beside = std::env::current_exe().unwrap();
+        let folder = beside.parent().unwrap().join(format!(
+            "cli-command-{}-{}",
+            std::process::id(),
+            LASTING.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        Scratch(folder)
+    }
+
+    #[cfg(unix)]
+    static LASTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    #[cfg(unix)]
     #[test]
     fn a_root_folder_owned_by_the_person_is_lasting() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let root = Scratch::new();
+        let root = lasting_scratch();
         let command = command_at(root.path(), "Applications/Voice.app/Contents/MacOS/voice");
         assert!(lasting(&command, &[root.path()]).is_ok());
         assert_eq!(
-            word_from(&command, root.path(), true).unwrap(),
+            word_from(&command, root.path(), Some(&[root.path().to_path_buf()])).unwrap(),
             cli_word(&command.canonicalize().unwrap(), root.path()).unwrap()
         );
         let applications = root.path().join("Applications");
@@ -370,13 +418,14 @@ mod tests {
         fs::set_permissions(&applications, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     #[test]
     fn only_the_applications_folder_in_home_is_lasting() {
-        let home = Scratch::new();
+        let home = lasting_scratch();
+        let roots = lasting_roots(home.path());
         let command = command_at(home.path(), "Applications/Voice.app/Contents/MacOS/voice");
         assert_eq!(
-            word_from(&command, home.path(), true).unwrap(),
+            word_from(&command, home.path(), Some(&roots)).unwrap(),
             cli_word(&command.canonicalize().unwrap(), home.path()).unwrap()
         );
         let download = command_at(
@@ -384,7 +433,7 @@ mod tests {
             "Downloads/Voice/Voice.app/Contents/MacOS/voice",
         );
         assert!(matches!(
-            word_from(&download, home.path(), true),
+            word_from(&download, home.path(), Some(&roots)),
             Err(Error::Invalid(message)) if message == CLI_PLACE
         ));
         let applications_old = command_at(
@@ -392,9 +441,32 @@ mod tests {
             "ApplicationsOld/Voice.app/Contents/MacOS/voice",
         );
         assert!(matches!(
-            word_from(&applications_old, home.path(), true),
+            word_from(&applications_old, home.path(), Some(&roots)),
             Err(Error::Invalid(message)) if message == CLI_PLACE
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lasting_roots_are_the_platforms_install_places() {
+        let home = lasting_scratch();
+        let expected = if cfg!(target_vendor = "apple") {
+            vec![
+                home.path().join("Applications"),
+                PathBuf::from("/Applications"),
+            ]
+        } else {
+            vec![PathBuf::from("/usr/lib/voice")]
+        };
+        assert_eq!(lasting_roots(home.path()), expected);
+        if !cfg!(target_vendor = "apple") {
+            // On Linux the .deb's root-owned folder is the only lasting place, never a folder in home.
+            let command = command_at(home.path(), "Applications/Voice.app/Contents/MacOS/voice");
+            assert!(matches!(
+                lasting_at_home(&command, home.path()),
+                Err(Error::Invalid(message)) if message == CLI_PLACE
+            ));
+        }
     }
 
     #[test]

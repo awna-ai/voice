@@ -76,7 +76,8 @@ pub mod text {
     }
 }
 
-/// The copy of Radio beside Voice.app's `voice` command (PB8.9c1 puts it there). A release build
+/// The copy of Radio beside the `voice` command: in Voice.app on a Mac (PB8.9c1 puts it there), in
+/// `/usr/lib/voice/` on Linux (the `.deb`, plan VL, VL3.3). A release build
 /// refuses a Voice that isn't in a place that lasts, as turning an assistant on does.
 pub fn shipped_radio(home: &Path) -> Result<PathBuf> {
     radio_beside(&voice_core::cli_command::shipped_lasting_cli(home)?)
