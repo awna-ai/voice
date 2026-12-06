@@ -2,6 +2,49 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF44e: a cut folder name beneath another computer's home is fenced when the fence crosses the cut (2026-12-06, lane: V1)
+
+- **Status: built to fix-up 1 and verified once; not landed.** Owed before the land: the Verifier's guard
+  should-fix (below), then a repeat Verifier on Opus, the full suite, and `ci-local.sh` at the land.
+- **Why:** `stored_folder_fenced` checks folder names stored in records, which may come from another computer. Its
+  cut branch (names Claude Code cut at 200 characters) matched only from position 0 of the head, where another
+  computer's home spelling sits, so a fence crossing the cut was never matched beneath another home. Measured on
+  `main` `93839e39`: fence `~/projects/` + 230 `a` + `/secret` against `/Users/other/projects/` + 230 `a` +
+  `/secret`, cut, gave False, as did the split fence with 150 `a` and 60 `b`.
+- **Settled at pickup** (brief `plans/briefs/VF44e-cut-name-beneath-another-home.md`): the cut branch also matches
+  each fence spelling and key with this computer's home taken off, as a prefix starting at a dash in the head, so long
+  as the remainder holds the tail's whole first folder name. A one-folder tail matches only right after another home
+  spelled with a login holding no dash. Over-matches fail closed.
+- **Who built it:** Claude, directly. Codex was at a hard usage limit (until 2026-12-10), so the brief was
+  implemented under the fallback rule at the same bar.
+- **Verified (measured, on Mimi):** red first: the new tests failed on their assertions on the old code (10
+  failures). Green: the new tests, every `cut_folder` test, and the whole `tests/crew_decisions_test.py` (368 tests,
+  OK, 1 skipped) before fix-up 1, and 370 tests, OK, 1 skipped, after it. Mutations, each restored with `cmp`: dropping the tail clause (10 red), every guard
+  set to 1 (`-proj` red), a one-folder tail at every dash (the dotted-login assertion red); after fix-up 1, no home
+  anchor for long tails (2 red), dropping the key-tail clause (the decomposed test red), and the guard's range off by
+  one either way (the `-projects-` or `-projects` subtest red).
+- **Security review** (sub-task) on `git diff origin/main...HEAD` at `84346fd1` (3 files, +190 -2): one medium and
+  two lows, no injection or other surface (pure string matching).
+  - Medium, fixed in fix-up 1 (`85b234a9`): a fence whose first folder name is too long to fit in the head after a dash
+    (for example `~/` + 190 `a` + `/secret`) was never matched beneath another home (also False on `main`). Every tail
+    now also starts right after another home's spelling, with no guard there.
+  - Low, fixed in part: `/root` now counts as another home. Accepted: a one-folder fence stays unfenced beneath a
+    login that spells a dash (a dot, dash, underscore or non-ASCII letter) or a home outside `/Users`, `/home` and
+    `/root` (WSL, `/var/home`); the test comment says so. It is limited to cut names (over 200 characters) of a fence
+    sitting directly in the home folder.
+  - Low, accepted: the cut branch is slower on adversarial heads (measured 4.9 s against 1.3 s for 50 long fences
+    and an all-dash head). Only cut names pay, and fences come from the person's own settings.
+- **Verifier** (Fable, `84346fd1`): PASS-WITH-SHOULD-FIX. All four claims confirmed; the non-ASCII key tails
+  correct in NFC and NFD. Should-fixes: (1) the boundary of the guard's range was not pinned, and (2) the key-tail
+  clause had no test: both added in fix-up 1. (3) **Open:** the guard takes the first folder name's length from the
+  spelling's second dash, so a first folder with a dot, dash or space (`~/.ssh`, `~/.config/secret`, `~/my notes/x`)
+  gives a guard of 2 or so, and an unrelated cut head ending in `--` or `-my-` is fenced (fail-closed over-fencing).
+  Fix direction: take the first folder name and whether there is more than one from the path or key tail, not from
+  the spelling. Her notes, accepted: the brief's aside that a key's code-point count is never stricter than the
+  spelling is wrong for decomposed keys, with no fail-open result; and a fence at `~/Users/<this login>/…` would yield
+  a tail of a tail (fail-closed, very rare).
+- **Not verified:** real Claude Code cut names (the hash is invented, as in the other tests); Windows or Linux hosts.
+
 ## VF61: a failed apply's retry cap holds across launches of Voice (2026-12-06, lane: V1)
 
 - **Why:** the weekly tick tries a failed approved change again after an hour, three tries at most, but the count
