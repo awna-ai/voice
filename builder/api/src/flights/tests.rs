@@ -677,3 +677,36 @@ fn same_user_socket_can_exchange() {
     );
     worker.join().unwrap();
 }
+
+#[test]
+fn buffered_status_is_read_after_peer_closes() {
+    let (client, mut companion) = UnixStream::pair().unwrap();
+    let status = json!({"ok":true,"running":null,"waiting":0,"held":0,"version":"1"});
+    let mut bytes = serde_json::to_vec(&status).unwrap();
+    bytes.push(b'\n');
+    companion.write_all(&bytes).unwrap();
+    drop(companion);
+    assert_eq!(
+        exchange(client, b"request\n", Duration::from_millis(100)).unwrap(),
+        status
+    );
+}
+
+#[test]
+fn exchange_refuses_other_user_without_writing() {
+    let (client, mut companion) = UnixStream::pair().unwrap();
+    companion.write_all(b"{\"ok\":true}\n").unwrap();
+    companion
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    // SAFETY: geteuid has no preconditions.
+    let current = unsafe { libc::geteuid() } + 1;
+    let result = exchange_as(client, b"request\n", Duration::from_millis(100), current);
+    let mut bytes = [0; 64];
+    assert_eq!(
+        companion.read(&mut bytes).unwrap(),
+        0,
+        "no request may be sent"
+    );
+    assert_eq!(result.unwrap_err().to_string(), text::OTHER_USER);
+}

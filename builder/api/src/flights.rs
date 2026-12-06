@@ -112,21 +112,31 @@ fn require_same_user(peer: libc::uid_t, current: libc::uid_t) -> Result<()> {
     }
     Ok(())
 }
-fn check_peer(stream: &UnixStream) -> Result<()> {
+fn check_peer(stream: &UnixStream, current: libc::uid_t) -> Result<()> {
     let mut uid = 0;
     let mut gid = 0;
     // SAFETY: the stream owns a live socket; uid and gid are writable output pointers.
     if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
         return Err(failure(text::OTHER_USER));
     }
-    // SAFETY: geteuid has no preconditions.
-    require_same_user(uid, unsafe { libc::geteuid() })
+    require_same_user(uid, current)
 }
-fn exchange(mut stream: UnixStream, bytes: &[u8], deadline: Duration) -> Result<Value> {
-    check_peer(&stream)?;
-    stream
-        .set_write_timeout(Some(IO_WAIT))
-        .map_err(|_| no_answer())?;
+fn exchange(stream: UnixStream, bytes: &[u8], deadline: Duration) -> Result<Value> {
+    // SAFETY: geteuid has no preconditions.
+    exchange_as(stream, bytes, deadline, unsafe { libc::geteuid() })
+}
+fn exchange_as(
+    mut stream: UnixStream,
+    bytes: &[u8],
+    deadline: Duration,
+    current: libc::uid_t,
+) -> Result<Value> {
+    check_peer(&stream, current)?;
+    if let Err(error) = stream.set_write_timeout(Some(IO_WAIT))
+        && error.kind() != std::io::ErrorKind::InvalidInput
+    {
+        return Err(no_answer());
+    }
     // A refusal can already be waiting when the peer closes our write side.
     let _ = stream.write_all(bytes);
     let line = read_line(&mut stream, deadline)?;
@@ -150,9 +160,12 @@ fn read_line(stream: &mut UnixStream, deadline: Duration) -> Result<Vec<u8>> {
             .checked_sub(start.elapsed())
             .filter(|d| !d.is_zero())
             .ok_or_else(no_answer)?;
-        stream
-            .set_read_timeout(Some(left))
-            .map_err(|_| no_answer())?;
+        if let Err(error) = stream.set_read_timeout(Some(left)) {
+            // macOS rejects the timeout after peer close, even with buffered bytes to read.
+            if error.kind() != std::io::ErrorKind::InvalidInput {
+                return Err(no_answer());
+            }
+        }
         let count = buffer.len().min(ANSWER_MAX + 1 - line.len());
         let n = match stream.read(&mut buffer[..count]) {
             Ok(0) => return Err(no_answer()),
