@@ -4,9 +4,22 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL2.1: Linux install places and permission checks (2026-12-06, lane: V1)
 
-- **Status: built and verified; landing now.** Commits `f7535d2f` (brief), `54941327` (code), then the
-  `.ai/SECURITY.md` update and this record, on `lane-v1/VL2.1`. Written by Claude: Codex is at her usage limit until
-  2026-12-10.
+- **Status: built and verified, not landed yet.** Commits `f7535d2f` (brief), `54941327` (code), `21a1cdcc`
+  (`.ai/SECURITY.md` and this record), `2b5902c7` (fix-up 1, the Verifier's should-fixes) and this record update, on
+  `lane-v1/VL2.1-r2` (the first push, `lane-v1/VL2.1` at `28696c16`, is from before a rebase; never force it).
+  Written by Claude: Codex is at her usage limit until 2026-12-10. **Owed before the land:** fix-up 1 was written
+  while Mimi's resource gate held every test command (load1 near 480%), so it is not yet run: run
+  `cargo test --locked -p voice-core --lib cli_command` and `cargo clippy -p voice-core --all-targets --locked -- -D
+  warnings` on Mimi and on Grandma (`~ai/vl2.1-V1`, rsync the worktree there first), then land with the full
+  `ci-local.sh` (about 50 minutes through the remote gate on Teo).
+- **Verifier** (Fable, installer path): PASS-WITH-SHOULD-FIX, no must-fix, code read at `28696c16` (patch-id equal
+  to `54941327`); she could not run tests (the same hold). Fixed in `2b5902c7` (25 lines, inside the 60 a pass
+  covers): `lasting_scratch` now checks every folder above `target/` against `folder_safe` and names the first one
+  that fails, so a clone under a group- or world-writable folder (umask 002, `CARGO_TARGET_DIR` in `/tmp`) says why;
+  `a_root_folder_owned_by_the_person_is_lasting` returns early when run as root (its folder's group is then 0, which
+  may write). Passed on to VL3.3 `WUEeYaV4` as a comment: the Linux `CLI_PLACE` sentence, and the real executables
+  (not just links) must sit in `/usr/lib/voice`, since `shipped_cli` canonicalizes the running binary. Her note that
+  the code does not require `/usr/lib/voice` to be root-owned (only that creating it needs root) is accepted.
 - **What changed:** a release build's `voice` command lasts only under the root-owned `/usr/lib/voice` on Linux (the
   `.deb`'s place, VL3.3), never in the home folder; on a Mac the roots stay `~/Applications` and `/Applications`
   (`lasting_roots`). A group-writable folder above the command passes for gid 0 everywhere and for gid 80 only under
