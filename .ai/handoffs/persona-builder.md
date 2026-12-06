@@ -2,6 +2,49 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL2.2: Linux words and secret paths (2026-12-06, lane: V1)
+
+- **Status: built and verified; landing with this record.** Commits `d31d7809` (brief) and `a788e685` (code).
+- **What changed:** off a Mac, the four Keychain sentences (`KEY_HOW`, `KEY_NOT_KEPT`, `KEY_UNREADABLE`,
+  `KEY_NOT_FORGOTTEN`) name "this computer's keyring" and end "Check the keyring is running and unlocked, then try
+  again." (or "then sign out again."). On Linux, `MAC_ONLY` and `MAC_ONLY_CALENDAR` say Voice runs only inside a
+  sandbox and its sandbox for Linux isn't ready yet. On a Mac every sentence is unchanged, word for word. The
+  built-in list of password and key files gains the name `.password-store` and the runs `.config/anthropic` and
+  `.local/share/keyrings`, with one matching rule in each Seatbelt profile, the read-fence probe's mirror and
+  `.ai/SECURITY.md`. `.gnupg` and `.credentials.json` (so `.claude/.credentials.json`) were already on the list.
+- **Settled at pickup** (brief `plans/briefs/VL2.2-linux-words-and-secret-paths.md`): the Mac text moves into private
+  `KEY_*_ON_MAC` consts, chosen with `cfg!`; the this-computer wording test now exempts only those lines. The new
+  runs go at the end of `SEQUENCES`, so `SEQUENCES[2]` stays `Library/Keychains`. The probe test now reads each
+  `&[…]` group of the Rust list as one tuple, since `.local/share/keyrings` has three parts.
+- **Who built it:** Claude, directly. Codex was at a hard usage limit until 2026-12-10 (probed this run), so the brief
+  was implemented under the fallback rule at the same bar.
+- **Verified (measured):** red first on Mimi: `builtin_entries_deny_canaries` failed on the new canaries, and the
+  probe test failed on the rule count, the canary count and the sequence parity. Green on Mimi: the `deny`, `text`,
+  `sandbox_profile` and `reader_profile` tests with `VOICE_REQUIRE_SANDBOX=1` (the Seatbelt tests ran, not skipped),
+  the calendar unit tests, the probe's contract tests, `cargo fmt --check` and `cargo clippy --all-targets --locked
+  -- -D warnings`. On Grandma (Linux, a scratch clone from a bundle under `~ai/scratch/vl2.2-V1`): the new `text`
+  tests pass with the Linux words; `cargo test --locked --no-fail-fast -p voice-core -p voice-agent` gave 435 passed
+  and 60 failed, and `main` (`a7ca28d8`) fails the same 60 tests, identical list (mostly `call`, which needs the
+  sandbox Linux doesn't have yet), so this slice adds no failure. Mutations, each restored by `mutate-check.sh`, all
+  killed: each of the three new `deny.rs` entries removed; each new rule removed from `claude-code.sb` and the
+  keyrings rule from `reader.sb` (the live sandbox tests went red); each new entry removed from the Python mirror; the
+  Rust three-part run cut to two (the parity test went red); and on Grandma, the Linux `MAC_ONLY` and `KEY_HOW`
+  sentences changed back.
+- **Not verified:** the Linux `MAC_ONLY_CALENDAR` sentence on Linux, because `voice-api` doesn't build there yet
+  (`libc::getpeereid` in `builder/api/src/flights.rs`, which is older than this slice); its Mac text is tested. The
+  live read-fence probe was not rerun (it spends Claude usage); its offline tests cover the mirror.
+- **Security review** (sub-task, on `git diff origin/main...HEAD`, 14 files, 189 insertions, 22 deletions): no
+  findings. She noted two gaps that already existed before this slice, accepted here because they are outside the
+  card's list: a keyring or pass store moved by `XDG_DATA_HOME` or `PASSWORD_STORE_DIR` isn't covered (a person's own
+  `filters.denied_paths` can cover it), and `.git-credentials`, `.local/share/kwalletd`, `.kube/config` and
+  `.config/gcloud` aren't on the built-in list. Filed as a follow-up card.
+- **Verifier:** not run. Voice's diff hits no trigger path in the gate's list, adds well under 400 lines, and VL2.2
+  isn't one of the lane's Verifier slices.
+- **Skills Review:** ✅ tdd-skill (red, green, mutations, a live sandbox proof) · ✅ security-and-hardening (the
+  fence proven on the live sandbox, review as a sub-task) · ✅ plain-language (sentences as settled at pickup) · ✅
+  source-driven-development (the code's own lists and tests were the source; no outside API involved) · ⚠️ the
+  Linux calendar sentence can't be tested until `voice-api` builds on Linux.
+
 ## VF44e: a cut folder name beneath another computer's home is fenced when the fence crosses the cut (2026-12-06, lane: V1)
 
 - **Status: built to fix-up 3 and verified twice; not landed.** Owed: `ci-local.sh` at the land. Fix-up 2
