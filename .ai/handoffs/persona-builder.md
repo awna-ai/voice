@@ -2,6 +2,36 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF62: the weekly tick's backtest makes a bounded number of model calls (2026-12-06, lane: V1)
+
+- **Why:** since RU2.6f1 the weekly tick runs the monthly backtest with nobody watching. It answered every new test
+  since the last kept change, so the number of model calls grew without limit when no change was kept; with a
+  subscription sign-in only the per-call cap applies. A follow-up from RU2.6f1's security review (low).
+- **Settled at pickup:** limit, don't skip. The unattended backtest answers only the newest `UNATTENDED_MOST` (120,
+  three batches of 40) tests since the last kept change, so a person who never keeps a change still gets a monthly
+  recalibration on their recent tests. `voice refresh backtest` on the command line stays uncapped.
+- **What changed:** `builder/grow/src/backtest.rs` gains `UNATTENDED_MOST`, a compile-time check that it is at
+  least `MIN_HELD` (so the cap alone never makes a run `TooFew`), and a `newest: Option<usize>` parameter applied
+  right after `since_kept`, keeping the newest n in oldest-first order. `backtest_refresh_in` (only the weekly tick
+  calls it) passes `Some(UNATTENDED_MOST)`; the CLI passes `None`. No new user-facing words: the Calibration line
+  already names the count and the first and last day, which stay true for the capped list. At most twelve model
+  calls (three answer and three grading batches, each asked at most twice on a reply that doesn't fit).
+- **Who built it:** Codex wrote the tests and the code from `plans/briefs/VF62-bounded-unattended-backtest.md`.
+  Her sandbox can't open the stub's socket or write the worktree's git index, so Claude ran every stub-backed test
+  and made the commits.
+- **Verified (measured, on Mimi under load):** red first: `the_cap_answers_only_the_newest_tests` failed on its
+  assertion (the capped run answered the oldest tests) while the other two new tests passed as guards. Green:
+  `voice-grow --test backtest` 23 of 23, `voice-api --test weekly` 51 of 51, `voice-cli --test refresh` 25 of 25;
+  `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` clean (Codex). Mutation: keeping the
+  oldest n instead of the newest turned the cap test red; restored and checked with `cmp`.
+- **Security review** (sub-task) on `origin/main...HEAD` (5 files, +201 -1): no findings beyond one low, fixed in
+  `3c7acac4`: the doc comment said three and three calls without the one retry. It confirmed `backtest_refresh_in`
+  is the only unattended path, that the month record is written before the call so a failing tick can't repeat it,
+  and that the drain can't underflow. It also noted, outside this diff, that applying an approved change measures
+  every active test unattended with no cap; that runs only on a change the person approved.
+- **Verifier:** not run; the spec says no (the security review covers it).
+- **Not verified:** a live weekly tick against a real model; `bash scripts/ci-local.sh` runs at the land.
+
 ## WR4.2a: Voice reads the companion: the Flights screen's status, held work, approve and decline, and the log (2026-12-06, lane: V1)
 
 - **Why:** plan WR § Phase 4 gives Voice a Flights screen over the companion's socket. WR4.2 was split at pickup
