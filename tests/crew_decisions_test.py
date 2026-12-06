@@ -3607,9 +3607,10 @@ class Compartments(unittest.TestCase):
         self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(fenced))))
         root = claude_code_spelling("/root/" + "a" * 230 + "/x")
         self.assertTrue(self.c.stored_folder_fenced(c, self.c.fold(cut(root))))
-        # A known limit: a fence directly in the home folder is matched only after another home whose login spells
-        # no dash (a dot, dash, underscore or non-ASCII letter in it does), so beneath such a login on another
-        # computer the cut name stays unfenced, as it does beneath a home outside /Users, /home and /root.
+        # A known limit: right after another home is matched only for a home whose login spells no dash (a dot, dash,
+        # underscore or non-ASCII letter in it does) under /Users, /home, a drive's Users or /root. Beneath any other
+        # home a cut name stays unfenced for a fence directly in the home folder, and for a longer fence when the cut
+        # falls before the end of its first folder name and the dash after it.
         dotted = claude_code_spelling("/Users/first.last/" + "a" * 230)
         self.assertGreater(len(dotted), 200)
         self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(cut(dotted))))

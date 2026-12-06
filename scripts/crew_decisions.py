@@ -1008,8 +1008,9 @@ def stored_cut_spellings(c):
 def stored_folder_fenced(c, folded):
     """Check a stored spelling lexically, including fences under another home. A cut name is fenced when its
     head starts a fence spelling with one dash per UTF-16 unit or from the fence written decomposed,
-    or a typed spelling of a fence's key. It is also fenced when, after a dash, its head starts a fence's spelling
-    or key with this computer's home taken off, holding at least that tail's first folder name."""
+    or a typed spelling of a fence's key. It is also fenced when its head starts a fence's spelling or key with this
+    computer's home taken off, either right after another home's spelling (tail_starts) or after any dash, holding at
+    least that tail's first folder name and the separator after it."""
     runs = stored_fence_runs(c)
     if (any(dashed_in(s, folded, runs) for s in stored_fence_spellings(c)) or
             any(key_in(k, folded) for k in stored_fence_keys(c))):

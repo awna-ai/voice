@@ -4,8 +4,19 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VF44e: a cut folder name beneath another computer's home is fenced when the fence crosses the cut (2026-12-06, lane: V1)
 
-- **Status: built to fix-up 1 and verified once; not landed.** Owed before the land: the Verifier's guard
-  should-fix (below), then a repeat Verifier on Opus, the full suite, and `ci-local.sh` at the land.
+- **Status: built to fix-up 3 and verified twice; not landed.** Owed: `ci-local.sh` at the land. Fix-up 2
+  (`1267d3dc`) fixed the guard should-fix below by reading each tail's first folder name from the fence's path; the
+  whole `tests/crew_decisions_test.py` passed after it (371 tests, OK, 1 skipped). Fix-up 3 is wording only.
+- **Repeat Verifier** (Opus, on `1267d3dc`): PASS-WITH-SHOULD-FIX. All three fix-up claims confirmed by her own
+  probes and mutations; an old-against-new fuzz of about 3,300 cut names found nothing failing open beneath a home
+  the code anchors, and the first-folder spellings line up with the tails for 87 fences, non-ASCII and NFD included.
+  Should-fix, done in fix-up 3: say that fix-up 2 moves some names from fenced to unfenced beneath a home the code
+  doesn't anchor (a login spelling a dash, or a home outside `/Users`, `/home`, a drive's `Users` and `/root`), for a
+  fence whose first folder name holds a dot, space or dash and crosses the cut. Those names were fenced before only
+  by the too-small guard; it is the same limit a long first folder name has beneath such a home (False at every
+  commit). Accepted, with the reason: the anchored homes are the usual ones, and the alternative is the over-fencing
+  the first pass asked to remove. Her notes, accepted: the docstring now names the anchor (fix-up 3); a login of about
+  190 characters lets a head ending one character after the home match any tail (fails closed).
 - **Why:** `stored_folder_fenced` checks folder names stored in records, which may come from another computer. Its
   cut branch (names Claude Code cut at 200 characters) matched only from position 0 of the head, where another
   computer's home spelling sits, so a fence crossing the cut was never matched beneath another home. Measured on
@@ -28,15 +39,16 @@ One record per slice, newest first. Paraphrase only; no real person.
   - Medium, fixed in fix-up 1 (`85b234a9`): a fence whose first folder name is too long to fit in the head after a dash
     (for example `~/` + 190 `a` + `/secret`) was never matched beneath another home (also False on `main`). Every tail
     now also starts right after another home's spelling, with no guard there.
-  - Low, fixed in part: `/root` now counts as another home. Accepted: a one-folder fence stays unfenced beneath a
-    login that spells a dash (a dot, dash, underscore or non-ASCII letter) or a home outside `/Users`, `/home` and
-    `/root` (WSL, `/var/home`); the test comment says so. It is limited to cut names (over 200 characters) of a fence
-    sitting directly in the home folder.
+  - Low, fixed in part: `/root` now counts as another home. Accepted: beneath a login that spells a dash (a dot,
+    dash, underscore or non-ASCII letter) or a home outside `/Users`, `/home`, a drive's `Users` and `/root` (WSL,
+    `/var/home`), a cut name stays unfenced for a fence directly in the home folder, and for a longer fence whose cut
+    falls before the end of its first folder name and the dash after it; the test comment says so. It is limited to
+    cut names (over 200 characters) stored from another computer.
   - Low, accepted: the cut branch is slower on adversarial heads (measured 4.9 s against 1.3 s for 50 long fences
     and an all-dash head). Only cut names pay, and fences come from the person's own settings.
 - **Verifier** (Fable, `84346fd1`): PASS-WITH-SHOULD-FIX. All four claims confirmed; the non-ASCII key tails
   correct in NFC and NFD. Should-fixes: (1) the boundary of the guard's range was not pinned, and (2) the key-tail
-  clause had no test: both added in fix-up 1. (3) **Open:** the guard takes the first folder name's length from the
+  clause had no test: both added in fix-up 1. (3) fixed in fix-up 2: the guard took the first folder name's length from the
   spelling's second dash, so a first folder with a dot, dash or space (`~/.ssh`, `~/.config/secret`, `~/my notes/x`)
   gives a guard of 2 or so, and an unrelated cut head ending in `--` or `-my-` is fenced (fail-closed over-fencing).
   Fix direction: take the first folder name and whether there is more than one from the path or key tail, not from
