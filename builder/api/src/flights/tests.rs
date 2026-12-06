@@ -645,3 +645,35 @@ fn enum_fields_are_strings_without_a_listener() {
         .unwrap();
     decode::<Comment>(json!({"path":"src/a.rs","line":1,"side":"RIGHT","body":"Comment"})).unwrap();
 }
+
+#[test]
+fn peer_user_must_match_before_sending() {
+    assert!(require_same_user(501, 501).is_ok());
+    assert_eq!(
+        require_same_user(502, 501).unwrap_err().to_string(),
+        text::OTHER_USER
+    );
+}
+
+#[test]
+fn same_user_socket_can_exchange() {
+    let (client, mut companion) = UnixStream::pair().unwrap();
+    let worker = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        BufReader::new(&companion)
+            .read_until(b'\n', &mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"{\"op\":\"status\",\"v\":1}\n");
+        companion.write_all(b"{\"ok\":true}\n").unwrap();
+    });
+    assert_eq!(
+        exchange(
+            client,
+            b"{\"op\":\"status\",\"v\":1}\n",
+            Duration::from_millis(300)
+        )
+        .unwrap(),
+        json!({"ok":true})
+    );
+    worker.join().unwrap();
+}

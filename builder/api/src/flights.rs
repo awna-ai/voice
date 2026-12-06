@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     io::{Read, Write},
-    os::unix::net::UnixStream,
+    os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     sync::mpsc,
     time::{Duration, Instant},
@@ -106,7 +106,24 @@ fn call(path: &Path, request: Value, deadline: Duration) -> Result<Value> {
         })?;
     exchange(stream, &bytes, deadline)
 }
+fn require_same_user(peer: libc::uid_t, current: libc::uid_t) -> Result<()> {
+    if peer != current {
+        return Err(failure(text::OTHER_USER));
+    }
+    Ok(())
+}
+fn check_peer(stream: &UnixStream) -> Result<()> {
+    let mut uid = 0;
+    let mut gid = 0;
+    // SAFETY: the stream owns a live socket; uid and gid are writable output pointers.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(failure(text::OTHER_USER));
+    }
+    // SAFETY: geteuid has no preconditions.
+    require_same_user(uid, unsafe { libc::geteuid() })
+}
 fn exchange(mut stream: UnixStream, bytes: &[u8], deadline: Duration) -> Result<Value> {
+    check_peer(&stream)?;
     stream
         .set_write_timeout(Some(IO_WAIT))
         .map_err(|_| no_answer())?;

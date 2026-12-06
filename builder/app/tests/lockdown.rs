@@ -159,7 +159,17 @@ fn lockdown_1_command_lists_agree_in_order() {
         expected
             .iter()
             .copied()
-            .filter(|command| !command.starts_with("flights_"))
+            .filter(|command| {
+                ![
+                    "flights_status",
+                    "flights_runs",
+                    "flights_held",
+                    "flights_held_item",
+                    "flights_approve",
+                    "flights_decline",
+                ]
+                .contains(command)
+            })
             .collect::<Vec<_>>()
     );
 }
