@@ -1,3 +1,10 @@
+import type { FlightsStatus } from './types/generated/FlightsStatus'
+import type { FlightRun } from './types/generated/FlightRun'
+import type { HeldSummary } from './types/generated/HeldSummary'
+import type { HeldDetail } from './types/generated/HeldDetail'
+import type { HeldRequest } from './types/generated/HeldRequest'
+import type { Approved } from './types/generated/Approved'
+import type { Declined } from './types/generated/Declined'
 import type { PracticeRoundView } from './types/generated/PracticeRoundView'
 import type { PracticeAnswerRequest } from './types/generated/PracticeAnswerRequest'
 import type { PracticeAnswered } from './types/generated/PracticeAnswered'
@@ -101,6 +108,12 @@ import type { MergeCounts } from './types/generated/MergeCounts'
  * A host app must keep the same rule.
  */
 export interface Backend {
+  flightsStatus(): Promise<FlightsStatus>
+  flightsRuns(): Promise<FlightRun[]>
+  flightsHeld(): Promise<HeldSummary[]>
+  flightsHeldItem(request: HeldRequest): Promise<HeldDetail>
+  flightsApprove(request: HeldRequest): Promise<Approved>
+  flightsDecline(request: HeldRequest): Promise<Declined>
   askAssistant(request: AskRequest): Promise<AskAnswer>
   listPermissions(request: SlugRequest): Promise<Permissions>
   givePermission(request: GivePermissionRequest): Promise<PermissionsChanged>

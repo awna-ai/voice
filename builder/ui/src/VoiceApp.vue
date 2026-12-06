@@ -17,6 +17,7 @@ import Build from './screens/Build.vue'
 import Report from './screens/Report.vue'
 import Review from './screens/Review.vue'
 import Panels from './screens/Panels.vue'
+import Flights from './screens/Flights.vue'
 import Ask from './screens/Ask.vue'
 import Roles from './screens/Roles.vue'
 import SuggestRoles from './screens/SuggestRoles.vue'
@@ -26,7 +27,7 @@ import type { Consent as ConsentAnswer } from './types/generated/Consent'
 import type { Roles as RoleMap } from './types/generated/Roles'
 import { steps } from './steps'
 
-const view = ref<'home' | 'new' | 'roles' | 'consent' | 'connect' | 'sources' | 'save' | 'build' | 'report' | 'review' | 'panels' | 'ask'>('home')
+const view = ref<'home' | 'new' | 'roles' | 'consent' | 'connect' | 'sources' | 'save' | 'build' | 'report' | 'review' | 'panels' | 'ask' | 'flights'>('home')
 const suggestingRoles = ref(false)
 const rolesBeforePermission = ref(false)
 const savedRoles = ref<RoleMap>()
@@ -177,7 +178,15 @@ function home() {
                   <button type="button" class="btn btn-primary" @click="view = 'panels'">Ask a panel</button>
                 </div>
               </section>
+              <section class="card mt-4">
+                <div class="card-body">
+                  <h2 class="card-title">Flights</h2>
+                  <p>See what Flight is doing on this computer, approve the work it holds for you, and read its log.</p>
+                  <button type="button" class="btn btn-primary" @click="view = 'flights'">Open Flights</button>
+                </div>
+              </section>
             </template>
+            <Flights v-else-if="view === 'flights'" />
             <Ask v-else-if="view === 'ask'" @running="askRunning = $event" />
             <Panels v-else-if="view === 'panels'" @running="panelsRunning = $event" />
             <NewAssistant v-else-if="view === 'new'" @created="created" @made="made" @cancel="home" @running="openingRunning = $event" />

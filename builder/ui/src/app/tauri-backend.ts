@@ -1,3 +1,9 @@
+import type { FlightsStatus } from '../types/generated/FlightsStatus'
+import type { FlightRun } from '../types/generated/FlightRun'
+import type { HeldSummary } from '../types/generated/HeldSummary'
+import type { HeldDetail } from '../types/generated/HeldDetail'
+import type { Approved } from '../types/generated/Approved'
+import type { Declined } from '../types/generated/Declined'
 import type { PracticeRoundView } from '../types/generated/PracticeRoundView'
 import type { PracticeAnswered } from '../types/generated/PracticeAnswered'
 import type { Roles } from '../types/generated/Roles'
@@ -61,6 +67,12 @@ import type { ClaudeaiCounts } from '../types/generated/ClaudeaiCounts'
 import type { MergeCounts } from '../types/generated/MergeCounts'
 
 export const tauriBackend: Backend = {
+  flightsStatus: () => invoke<FlightsStatus>('flights_status'),
+  flightsRuns: () => invoke<FlightRun[]>('flights_runs'),
+  flightsHeld: () => invoke<HeldSummary[]>('flights_held'),
+  flightsHeldItem: request => invoke<HeldDetail>('flights_held_item', { request }),
+  flightsApprove: request => invoke<Approved>('flights_approve', { request }),
+  flightsDecline: request => invoke<Declined>('flights_decline', { request }),
   askAssistant: request => invoke<AskAnswer>('ask_assistant', { request }),
   listPermissions: request => invoke<Permissions>('list_permissions', { request }),
   givePermission: request => invoke<PermissionsChanged>('give_permission', { request }),

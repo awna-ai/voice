@@ -121,6 +121,12 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     draftInterview: vi.fn().mockResolvedValue({ answered: 0, thinBelow: 150, thinKinds: [], questions: [], answers: [], kept: false }),
     saveInterviewAnswers: vi.fn().mockResolvedValue({ answered: 0, thinBelow: 150, thinKinds: [], questions: [], answers: [], kept: false }),
     keepInterviewAnswers: vi.fn().mockResolvedValue({ kept: 2, unanswered: 18, privateLeftOut: 1 }),
+    flightsStatus: vi.fn().mockResolvedValue({ running: null, waiting: 0, held: 0, version: '1' }),
+    flightsRuns: vi.fn().mockResolvedValue([]),
+    flightsHeld: vi.fn().mockResolvedValue([]),
+    flightsHeldItem: vi.fn().mockRejectedValue({ message: "That result isn't held any more. Refresh to see what is." }),
+    flightsApprove: vi.fn().mockResolvedValue({ outcome: 'posted', link: null }),
+    flightsDecline: vi.fn().mockResolvedValue({}),
     ...overrides,
   }
 }

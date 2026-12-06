@@ -17,6 +17,9 @@ it('asks for app_info and returns its answer', async () => {
 })
 
 it.each([
+  ['flightsStatus', 'flights_status'],
+  ['flightsRuns', 'flights_runs'],
+  ['flightsHeld', 'flights_held'],
   ['listAssistants', 'list_assistants'],
   ['consentText', 'consent_text'],
   ['claudeCheck', 'claude_check'],
@@ -35,6 +38,9 @@ it.each([
   expect(invoke).toHaveBeenCalledExactlyOnceWith(command)
 })
 it.each([
+  ['flightsHeldItem', 'flights_held_item', { room: 'desk', seq: 12 }],
+  ['flightsApprove', 'flights_approve', { room: 'desk', seq: 12 }],
+  ['flightsDecline', 'flights_decline', { room: 'desk', seq: 12 }],
   ['claudeSaveKey', 'claude_save_key', { apiKey: `sk-ant-api03-${'a'.repeat(40)}` }],
   ['claudeSignIn', 'claude_sign_in', { subscription: false }],
   ['claudeSignIn', 'claude_sign_in', { subscription: true }],
