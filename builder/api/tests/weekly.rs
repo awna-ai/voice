@@ -1929,3 +1929,196 @@ fn practice_read_and_keep_errors_print_the_keep_sentence() {
         );
     }
 }
+
+fn retry_path(h: &Home) -> PathBuf {
+    h.path.join(".claude/state/wren/growth/apply-retry.json")
+}
+
+fn retry_child_home() -> Option<std::mem::ManuallyDrop<Home>> {
+    std::env::var_os("VOICE_TEST_RETRY_HOME").map(|path| {
+        // The parent owns cleanup; each child only borrows the fixture on disk.
+        std::mem::ManuallyDrop::new(Home { path: path.into() })
+    })
+}
+
+fn retry_child(h: &Home, test: &str, phase: &str) -> String {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture", "--test-threads=2"])
+        .env("VOICE_TEST_RETRY_HOME", &h.path)
+        .env("VOICE_TEST_RETRY_PHASE", phase)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    stderr
+}
+
+fn retry_tick(h: &Home, minutes: u64, expected: usize) {
+    let mut calls = 0;
+    let ran = apply_approved_in(
+        &h.path,
+        slot() + Duration::from_secs(minutes * 60),
+        Some("Studio"),
+        &mut |_, _| {
+            calls += 1;
+            Err(Failure {
+                message: "Could not test.".into(),
+            })
+        },
+        &mut |_| panic!("A failed apply must not save."),
+    );
+    assert_eq!(calls, expected, "tick at +{minutes} minutes");
+    assert_eq!(ran.len(), expected);
+    for result in ran {
+        assert_eq!(result.after, AfterApply::Failed);
+    }
+}
+
+#[test]
+fn apply_retry_cap_holds_across_restart() {
+    if let Some(h) = retry_child_home() {
+        if std::env::var("VOICE_TEST_RETRY_PHASE").unwrap() == "first" {
+            for minutes in [0, 61, 122] {
+                retry_tick(&h, minutes, 1);
+            }
+        } else {
+            for minutes in [300, 600] {
+                retry_tick(&h, minutes, 0);
+            }
+        }
+        return;
+    }
+    let h = Home::new(1);
+    h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let first = retry_child(&h, "apply_retry_cap_holds_across_restart", "first");
+    let second = retry_child(&h, "apply_retry_cap_holds_across_restart", "second");
+    assert_eq!(format!("{first}{second}").matches("Voice couldn't test an approved change after three tries, so it stopped trying. Open the assistant's Review page to test it.").count(), 1);
+    assert!(!second.contains("try again in an hour"));
+    assert!(!second.contains("stopped trying"));
+    let meta = fs::symlink_metadata(retry_path(&h)).unwrap();
+    assert!(meta.is_file());
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(retry_path(&h)).unwrap()).unwrap();
+    assert_eq!(record["failures"], 3);
+}
+
+#[test]
+fn apply_retry_hour_holds_across_restart() {
+    if let Some(h) = retry_child_home() {
+        match std::env::var("VOICE_TEST_RETRY_PHASE").unwrap().as_str() {
+            "first" => retry_tick(&h, 0, 1),
+            "early" => retry_tick(&h, 10, 0),
+            "later" => retry_tick(&h, 61, 1),
+            _ => panic!("Unexpected phase."),
+        }
+        return;
+    }
+    let h = Home::new(1);
+    h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    for phase in ["first", "early", "later"] {
+        retry_child(&h, "apply_retry_hour_holds_across_restart", phase);
+    }
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(retry_path(&h)).unwrap()).unwrap();
+    assert_eq!(record["failures"], 2);
+    assert_eq!(
+        record["at"],
+        (slot() + Duration::from_secs(61 * 60))
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    );
+}
+
+#[test]
+fn apply_retry_new_approval_starts_again() {
+    for field in ["approval", "proposal"] {
+        let h = Home::new(1);
+        let proposal = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+        voice_grow::waiting::settle(&h.store(), &h.dir(), &utc_stamp(slot())).unwrap();
+        let approval = h.store().approvals().unwrap().pop().unwrap().id;
+        let mut record = json!({"schema":"voice.apply-retry.v1", "proposal":proposal, "approval":approval, "failures":3, "at":slot().duration_since(UNIX_EPOCH).unwrap().as_secs()});
+        record[field] = json!(if field == "approval" {
+            "appr-other"
+        } else {
+            "prop-other"
+        });
+        write_private_at(
+            &h.path,
+            "wren",
+            Some("growth"),
+            "apply-retry.json",
+            &serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        retry_tick(&h, 0, 1);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(retry_path(&h)).unwrap()).unwrap();
+        assert_eq!(saved["failures"], 1);
+        assert_eq!(saved["proposal"], proposal);
+        assert_eq!(saved["approval"], approval);
+    }
+}
+
+#[test]
+fn apply_retry_damaged_record_fails_closed() {
+    if let Some(h) = retry_child_home() {
+        retry_tick(&h, 0, 0);
+        return;
+    }
+    for linked in [false, true] {
+        let h = Home::new(1);
+        let proposal = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+        voice_grow::waiting::settle(&h.store(), &h.dir(), &utc_stamp(slot())).unwrap();
+        if linked {
+            let approval = h.store().approvals().unwrap().pop().unwrap().id;
+            let target = h.path.join("retry-target.json");
+            fs::write(&target, serde_json::to_vec(&json!({"schema":"voice.apply-retry.v1", "proposal":proposal, "approval":approval, "failures":1, "at":0})).unwrap()).unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+            symlink(target, retry_path(&h)).unwrap();
+        } else {
+            write_private_at(
+                &h.path,
+                "wren",
+                Some("growth"),
+                "apply-retry.json",
+                b"not json",
+            )
+            .unwrap();
+        }
+        let stderr = retry_child(&h, "apply_retry_damaged_record_fails_closed", "check");
+        assert!(stderr.contains("Voice couldn't read or save an assistant's weekly learning log, so it skipped that assistant."));
+    }
+}
+
+#[test]
+fn apply_retry_write_failure_stops_process() {
+    if let Some(h) = retry_child_home() {
+        let ran = apply_approved_in(
+            &h.path,
+            slot(),
+            Some("Studio"),
+            &mut |_, _| {
+                // The read has succeeded. A directory now prevents the atomic replacement.
+                fs::create_dir(retry_path(&h)).unwrap();
+                Err(Failure {
+                    message: "Could not test.".into(),
+                })
+            },
+            &mut |_| panic!("A failed apply must not save."),
+        );
+        fs::remove_dir(retry_path(&h)).unwrap();
+        assert_eq!(ran.len(), 1);
+        assert_eq!(ran[0].after, AfterApply::Failed);
+        // Restore readable storage so only the memory floor can block this tick.
+        retry_tick(&h, 120, 0);
+        return;
+    }
+    let h = Home::new(1);
+    h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let stderr = retry_child(&h, "apply_retry_write_failure_stops_process", "check");
+    assert_eq!(stderr.matches("Voice couldn't keep count of a failed approved change, so it stopped trying. Open the assistant's Review page to test it.").count(), 1);
+    assert!(!stderr.contains("try again in an hour"));
+    assert!(!stderr.contains("after three tries"));
+}

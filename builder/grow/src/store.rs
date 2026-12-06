@@ -5,7 +5,7 @@ use crate::{
     text,
 };
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -21,6 +21,35 @@ use voice_ingest::private::{
 };
 static PERSONA_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(PERSONA).expect("persona pattern"));
+
+pub const APPLY_RETRY_V1: &str = "voice.apply-retry.v1";
+
+/// The last counted failure of one approved change across launches.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyRetry {
+    pub schema: String,
+    pub proposal: String,
+    pub approval: String,
+    pub failures: u8,
+    pub at: u64,
+}
+impl ApplyRetry {
+    fn check(&self) -> Result<()> {
+        if self.schema != APPLY_RETRY_V1
+            || !(1..=3).contains(&self.failures)
+            || !Regex::new(&id_pattern("prop"))
+                .expect("id pattern")
+                .is_match(&self.proposal)
+            || !Regex::new(&id_pattern("appr"))
+                .expect("id pattern")
+                .is_match(&self.approval)
+        {
+            return Err(Error::Invalid(text::damaged("apply-retry.json", 1)));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Prefix {
@@ -98,6 +127,39 @@ impl Store {
         let _lock = self.lock()?;
         line.check()?;
         self.append("schedule.jsonl", line, |_| Ok(()))
+    }
+    /// Read the retry count, refusing damaged or unsafe state.
+    pub fn apply_retry(&self) -> Result<Option<ApplyRetry>> {
+        let _lock = self.lock()?;
+        read_private_optional_at_max(
+            &self.home,
+            &self.slug,
+            Some("growth"),
+            "apply-retry.json",
+            4096,
+        )?
+        .map(|bytes| {
+            let record: ApplyRetry = serde_json::from_slice(&bytes)
+                .map_err(|_| Error::Invalid(text::damaged("apply-retry.json", 1)))?;
+            record.check()?;
+            Ok(record)
+        })
+        .transpose()
+    }
+    /// Atomically replace the private retry count after validating it.
+    pub fn save_apply_retry(&self, record: &ApplyRetry) -> Result<()> {
+        let _lock = self.lock()?;
+        record.check()?;
+        let bytes = serde_json::to_vec(record)
+            .map_err(|_| Error::Invalid(text::damaged("apply-retry.json", 1)))?;
+        write_private_at(
+            &self.home,
+            &self.slug,
+            Some("growth"),
+            "apply-retry.json",
+            &bytes,
+        )
+        .map(|_| ())
     }
     pub fn signals(&self) -> Result<Vec<Signal>> {
         self.lines("signals.jsonl")

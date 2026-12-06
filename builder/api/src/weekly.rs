@@ -24,7 +24,7 @@ use voice_grow::{
     record::Status,
     refresh,
     schedule::{self, LocalWall, Outcome, Practice, ScheduleLine},
-    store::{Store, utc_stamp},
+    store::{APPLY_RETRY_V1, ApplyRetry, Store, utc_stamp},
     text,
 };
 use voice_ingest::filters::Filters;
@@ -47,6 +47,7 @@ const SETTLE: &str =
 const APPLY_FAILED: &str =
     "Voice couldn't test an approved change, so it will try again in an hour.";
 const APPLY_STOPPED: &str = "Voice couldn't test an approved change after three tries, so it stopped trying. Open the assistant's Review page to test it.";
+const APPLY_UNCOUNTED: &str = "Voice couldn't keep count of a failed approved change, so it stopped trying. Open the assistant's Review page to test it.";
 const APPLY_UNFINISHED: &str = "Voice tested an approved change but couldn't finish it. Open the assistant's Review page to check it.";
 const SAVE_FAILED: &str =
     "Voice kept an approved change but couldn't save the assistant. Open its Save page to save it.";
@@ -238,6 +239,33 @@ pub fn apply_approved_in(
                 continue;
             }
         };
+        let approval = match store.approvals() {
+            Ok(approvals) => match approvals.into_iter().find(|a| a.proposal == proposal.id) {
+                Some(approval) => approval,
+                None => {
+                    eprintln!("{LOG}");
+                    continue;
+                }
+            },
+            Err(_) => {
+                eprintln!("{LOG}");
+                continue;
+            }
+        };
+        let retry = match store.apply_retry() {
+            Ok(retry) => retry.filter(|r| r.proposal == proposal.id && r.approval == approval.id),
+            Err(_) => {
+                eprintln!("{LOG}");
+                continue;
+            }
+        };
+        let seconds = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        if retry
+            .as_ref()
+            .is_some_and(|r| r.failures >= 3 || seconds.saturating_sub(r.at) < 3600)
+        {
+            continue;
+        }
         let key = (
             home.to_path_buf(),
             listed.member.slug.clone(),
@@ -263,18 +291,49 @@ pub fn apply_approved_in(
                     Ok(_) => false,
                 };
                 if count_failure {
-                    let stopped = if let Ok(mut failed) = FAILED_APPLY.lock() {
-                        let failure = failed.entry(key).or_insert(FailedApply {
+                    let failures = if let Ok(mut failed) = FAILED_APPLY.lock() {
+                        let failure = failed.entry(key.clone()).or_insert(FailedApply {
                             at: now,
                             failures: 0,
                         });
                         failure.at = now;
-                        failure.failures += 1;
-                        failure.failures >= 3
+                        failure.failures = failure
+                            .failures
+                            .max(retry.as_ref().map_or(0, |r| r.failures))
+                            .saturating_add(1)
+                            .min(3);
+                        failure.failures
                     } else {
-                        false
+                        3
                     };
-                    eprintln!("{}", if stopped { APPLY_STOPPED } else { APPLY_FAILED });
+                    let record = ApplyRetry {
+                        schema: APPLY_RETRY_V1.into(),
+                        proposal: proposal.id.clone(),
+                        approval: approval.id,
+                        failures,
+                        at: seconds,
+                    };
+                    if store.save_apply_retry(&record).is_err() {
+                        if let Ok(mut failed) = FAILED_APPLY.lock() {
+                            failed.insert(
+                                key,
+                                FailedApply {
+                                    at: now,
+                                    failures: 3,
+                                },
+                            );
+                        }
+                        eprintln!("{APPLY_UNCOUNTED}");
+                    } else {
+                        eprintln!(
+                            "{}",
+                            if failures >= 3 {
+                                APPLY_STOPPED
+                            } else {
+                                APPLY_FAILED
+                            }
+                        );
+                    }
                 } else {
                     if let Ok(mut failed) = FAILED_APPLY.lock() {
                         failed.remove(&key);
