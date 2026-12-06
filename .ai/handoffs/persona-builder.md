@@ -2,6 +2,37 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL2.1: Linux install places and permission checks (2026-12-06, lane: V1)
+
+- **Status: built and verified; landing now.** Commits `f7535d2f` (brief), `54941327` (code), then the
+  `.ai/SECURITY.md` update and this record, on `lane-v1/VL2.1`. Written by Claude: Codex is at her usage limit until
+  2026-12-10.
+- **What changed:** a release build's `voice` command lasts only under the root-owned `/usr/lib/voice` on Linux (the
+  `.deb`'s place, VL3.3), never in the home folder; on a Mac the roots stay `~/Applications` and `/Applications`
+  (`lasting_roots`). A group-writable folder above the command passes for gid 0 everywhere and for gid 80 only under
+  `target_vendor = "apple"`, Radio's exact rule. `word_from` takes the roots it checks (`None` skips the rule, as a
+  development build does) in place of a flag, so the place tests name their own root on every platform. The four
+  tests gated to macOS for `/tmp` now run on Linux from a 0755 folder beside the test binary in `target/`, and
+  `command_at` sets 0755 folders and a 0644 command, so no umask changes the answer. `shipped_radio`'s comment names
+  both places; `radio_beside` needed no change (it takes the folder `voice` is in). `.ai/SECURITY.md` says the same.
+- **Verified (measured):** red first on Grandma (Debian 13, as `ai`, umask 022, a copy at `~ai/vl2.1-V1`): the gid
+  and Linux-roots tests failed on their assertions (3 of 22). Green after: `cargo test --locked -p voice-core` on
+  Grandma (276 unit tests plus the integration tests) and on Mimi (277: one test is Apple-only);
+  `cargo clippy -p voice-core --all-targets --locked -- -D warnings` clean on both, `-p voice-api` on Mimi,
+  `cargo fmt --check` clean. Four mutations killed with `mutate-check.sh`: `word_from` ignoring its roots and the
+  Mac roots missing the home folder (Mimi); gid 80 trusted everywhere and the Linux roots including the home folder
+  (Grandma, through rsync).
+- **Security review** (sub-task, diff `origin/main...28696c16`, the brief, `cli_command.rs` and `radio.rs`,
+  +184 -41): no findings. One low note, accepted: a POSIX ACL on a root-owned, gid-0 folder can give another user
+  write while the mode reads 0775; only root can set that, and gid 0 was trusted before this change.
+- **Not verified:** the accepting half on Linux (a real `/usr/lib/voice/voice`), which needs root and the `.deb`;
+  VL3.4 proves it on the Ubuntu VM. A Linux `CLI_PLACE` sentence (it still says `install.sh` and the Applications
+  folder) belongs with VL3.3, which writes the Linux install steps.
+- **Found on the way:** on Grandma `~/scratch` is 0775 and `~/.local/share/remote-gate` 0777 (`~/.local` and
+  `~/.local/share` 0775), so these place tests fail under any folder there; commented on VL1.6 `4xvMzM34`, the step
+  that runs the gate on Linux.
+- **VL2.2b landed** at `6b5a6145` (the full `ci-local.sh` passed on Teo through the remote gate), closed this run.
+
 ## VL2.2b: more password and key stores on the built-in list (2026-12-06, lane: V1)
 
 - **Status: built and verified, not landed yet.** Commits `25d79dcd` (brief), `f365e99d` (code) and `2db9dc02`
