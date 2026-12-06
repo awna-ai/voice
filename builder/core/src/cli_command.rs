@@ -376,11 +376,26 @@ mod tests {
     }
 
     /// A scratch folder the place rule can pass: inside `target/`, beside the test binary, and 0755. Linux's
-    /// `/tmp`, where `Scratch::new` goes, is writable by others, so the rule refuses everything under it.
+    /// `/tmp`, where `Scratch::new` goes, is writable by others, so the rule refuses everything under it. The rule
+    /// also checks every folder above `target/`, so a clone under a folder its group or others can write (a umask of
+    /// 002, a `CARGO_TARGET_DIR` in `/tmp`) can't run these tests: this names that folder instead of failing later.
     #[cfg(unix)]
     fn lasting_scratch() -> Scratch {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let beside = std::env::current_exe().unwrap();
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        let euid = unsafe { libc::geteuid() };
+        for folder in beside.parent().unwrap().canonicalize().unwrap().ancestors() {
+            let meta = fs::symlink_metadata(folder).unwrap();
+            assert!(
+                folder_safe(meta.uid(), meta.gid(), meta.mode(), euid),
+                "the place tests need every folder above target/ to pass the place rule; {} is {:o}, owner {}, group {}",
+                folder.display(),
+                meta.mode() & 0o7777,
+                meta.uid(),
+                meta.gid()
+            );
+        }
         let folder = beside.parent().unwrap().join(format!(
             "cli-command-{}-{}",
             std::process::id(),
@@ -407,7 +422,11 @@ mod tests {
         );
         let applications = root.path().join("Applications");
         let gid = fs::symlink_metadata(&applications).unwrap().gid();
-        assert!(!matches!(gid, 0 | 80));
+        if gid == 0 {
+            // Run as root, the folder's group is root's, which may write a folder above the command.
+            return;
+        }
+        assert_ne!(gid, 80);
         // Every member of this folder's group (staff, every account) could swap the command;
         // only a wheel or admin group, as /Applications has, may write a folder above it.
         fs::set_permissions(&applications, fs::Permissions::from_mode(0o775)).unwrap();
