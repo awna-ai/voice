@@ -18,6 +18,7 @@ const runs = ref<FlightRun[]>([])
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+const problem = ref('')
 const absent = "Flight isn't running on this computer."
 const fallback = "Flight didn't answer. Try again in a moment."
 const newest = computed(() => [...runs.value].sort((a, b) => b.started - a.started || b.seq - a.seq))
@@ -30,10 +31,11 @@ async function readStatusAndHeld() {
   held.value = waiting
 }
 async function refresh() {
-  if (loading.value) return
+  if (loading.value || activeRequests.value > 0) return
   loading.value = true
   error.value = ''
   notice.value = ''
+  problem.value = ''
   try {
     const [now, waiting, log] = await Promise.all([backend.flightsStatus(), backend.flightsHeld(), backend.flightsRuns()])
     status.value = now
@@ -44,8 +46,9 @@ async function refresh() {
     status.value = null
   } finally { loading.value = false }
 }
-async function changed(message: string) {
-  notice.value = message
+async function changed(message: string, failed: boolean) {
+  problem.value = failed ? message : ''
+  notice.value = failed ? '' : message
   running(true)
   try { await readStatusAndHeld() }
   catch (failure) {
@@ -59,15 +62,16 @@ onMounted(refresh)
 
 <template>
   <section v-if="error === absent" class="card">
-    <div class="card-body"><p role="status">{{ absent }}</p><button type="button" class="btn btn-outline-secondary" :disabled="loading" @click="refresh">Refresh</button></div>
+    <div class="card-body"><p role="status">{{ absent }}</p><button type="button" class="btn btn-outline-secondary" :disabled="loading || activeRequests > 0" @click="refresh">Refresh</button></div>
   </section>
   <div v-else>
     <div class="d-flex align-items-center justify-content-between mb-3">
       <h2 class="mb-0">Flights</h2>
-      <button type="button" class="btn btn-outline-secondary" :disabled="loading" @click="refresh">Refresh</button>
+      <button type="button" class="btn btn-outline-secondary" :disabled="loading || activeRequests > 0" @click="refresh">Refresh</button>
     </div>
     <p v-if="loading" role="status">Reading Flight…</p>
     <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
+    <p v-if="problem" class="alert alert-danger" role="alert">{{ problem }}</p>
     <p v-if="notice" class="alert alert-info text-break" role="status" style="white-space: pre-wrap">{{ notice }}</p>
     <template v-if="status">
       <section class="card mb-4"><div class="card-body">
@@ -80,7 +84,7 @@ onMounted(refresh)
         <h3 class="card-title">Held for you</h3>
         <p v-if="!held.length">Nothing is waiting for your approval.</p>
         <ul v-else class="list-unstyled mb-0">
-          <HeldRow v-for="item in held" :key="JSON.stringify([item.room, item.seq])" :item="item" @changed="changed" @running="running" />
+          <HeldRow v-for="item in held" :key="JSON.stringify([item.room, item.seq])" :item="item" :busy="activeRequests > 0" @changed="changed" @running="running" />
         </ul>
       </div></section>
       <section class="card"><div class="card-body">

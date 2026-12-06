@@ -1,8 +1,10 @@
 import { flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
 import { button, deferred, fakeBackend, screen } from '../test-support'
 import VoiceApp from '../VoiceApp.vue'
 import Flights from './Flights.vue'
+import HeldRow from './flights/HeldRow.vue'
 
 const row = { room: 'desk', seq: 12, flight: 'review', action: 'pr.review', repo: 'example/widgets', pr: 42, heldAt: 100, expiresAt: 604900, headMoved: false, summary: 'Reviewed.', comments: 1 }
 const detail = { summary: row, body: 'Review body.', lineComments: [{ path: 'src/lib.rs', line: 3, side: 'RIGHT', body: 'A comment.' }] }
@@ -187,4 +189,94 @@ it.each(['open', 'approve', 'decline'])('blocks leaving Flights while %s is pend
   pending.reject({ message: 'Flight is busy. Try again in a moment.' }); await flushPromises()
   expect(button(wrapper, 'Your assistants').attributes('disabled')).toBeUndefined()
   expect(wrapper.text()).not.toContain('Wait for Flight to answer before you leave.')
+})
+
+it.each([false, true])('blocks Refresh and every other row button while approval is pending (other confirming: %s)', async confirming => {
+  const pending = deferred<{ outcome: 'posted', link: null }>()
+  const backend = backendWithRow()
+  backend.flightsHeld = vi.fn().mockResolvedValue([row, { ...row, seq: 13 }])
+  backend.flightsHeldItem = vi.fn().mockImplementation(async key => ({ ...detail, summary: { ...row, ...key } }))
+  backend.flightsApprove = vi.fn().mockReturnValue(pending.promise)
+  const wrapper = screen(Flights, backend); await flushPromises()
+  const rows = wrapper.findAllComponents(HeldRow)
+  for (const item of rows) {
+    await button(item, 'Open').trigger('click'); await flushPromises()
+    if (item === rows[0] || confirming) await button(item, 'Approve').trigger('click')
+  }
+  await button(rows[0]!, 'Post it to GitHub').trigger('click')
+  expect(button(wrapper, 'Refresh').attributes('disabled')).toBeDefined()
+  for (const item of rows[1]!.findAll('button')) expect(item.attributes('disabled')).toBeDefined()
+  pending.resolve({ outcome: 'posted', link: null }); await flushPromises()
+})
+it('unlocks leaving when a pending row is unmounted and does not finish it twice', async () => {
+  const pending = deferred<never>()
+  const backend = backendWithRow()
+  const held = reactive([row])
+  backend.flightsHeld = vi.fn().mockResolvedValue(held)
+  backend.flightsHeldItem = vi.fn().mockReturnValue(pending.promise)
+  const wrapper = screen(VoiceApp, backend); await flushPromises()
+  await button(wrapper, 'Open Flights').trigger('click'); await flushPromises()
+  await button(wrapper, 'Open').trigger('click')
+  expect(button(wrapper, 'Your assistants').attributes('disabled')).toBeDefined()
+  const heldRow = wrapper.findComponent(HeldRow)
+  held.splice(0)
+  await flushPromises()
+  expect(wrapper.findComponent(HeldRow).exists()).toBe(false)
+  expect(button(wrapper, 'Your assistants').attributes('disabled')).toBeUndefined()
+  expect(wrapper.text()).not.toContain('Wait for Flight to answer before you leave.')
+  pending.reject({ message: 'Flight is busy. Try again in a moment.' }); await flushPromises()
+  expect(heldRow.emitted('running')).toEqual([[true], [false]])
+  expect(heldRow.emitted('changed')).toBeUndefined()
+})
+it('blocks leaving while the action reread is pending', async () => {
+  const pending = deferred<typeof row[]>()
+  const backend = backendWithRow()
+  backend.flightsHeld = vi.fn().mockResolvedValueOnce([row]).mockReturnValueOnce(pending.promise)
+  const wrapper = screen(VoiceApp, backend); await flushPromises()
+  await button(wrapper, 'Open Flights').trigger('click'); await flushPromises()
+  await button(wrapper, 'Decline').trigger('click'); await flushPromises()
+  expect(backend.flightsHeld).toHaveBeenCalledTimes(2)
+  expect(button(wrapper, 'Your assistants').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('Wait for Flight to answer before you leave.')
+  pending.resolve([]); await flushPromises()
+  expect(button(wrapper, 'Your assistants').attributes('disabled')).toBeUndefined()
+  expect(wrapper.text()).not.toContain('Wait for Flight to answer before you leave.')
+})
+
+it.each([
+  ['approve', false], ['approve', true], ['decline', false], ['decline', true],
+])('shows one failed %s alert when removal is %s', async (action, removed) => {
+  const sentence = "That result isn't held any more. Refresh to see what is."
+  const backend = backendWithRow()
+  backend.flightsHeld = vi.fn().mockResolvedValueOnce([row]).mockResolvedValue(removed ? [] : [row])
+  backend.flightsApprove = vi.fn().mockRejectedValue({ message: sentence })
+  backend.flightsDecline = vi.fn().mockRejectedValue({ message: sentence })
+  const wrapper = screen(Flights, backend); await flushPromises()
+  if (action === 'approve') {
+    await button(wrapper, 'Open').trigger('click'); await flushPromises()
+    await button(wrapper, 'Approve').trigger('click'); await button(wrapper, 'Post it to GitHub').trigger('click')
+  } else await button(wrapper, 'Decline').trigger('click')
+  await flushPromises()
+  expect(wrapper.findAll('[data-held-row]')).toHaveLength(removed ? 0 : 1)
+  expect(wrapper.text().split(sentence)).toHaveLength(2)
+  const alerts = wrapper.findAll('[role="alert"]')
+  expect(alerts).toHaveLength(1)
+  expect(alerts[0]!.text()).toBe(sentence)
+  expect(alerts[0]!.classes()).toContain('alert-danger')
+  await button(wrapper, 'Refresh').trigger('click'); await flushPromises()
+  expect(wrapper.text()).not.toContain(sentence)
+})
+it('replaces the last failure with an outcome and the last outcome with a failure', async () => {
+  const sentence = 'Flight is busy. Try again in a moment.'
+  const backend = backendWithRow()
+  backend.flightsDecline = vi.fn().mockRejectedValueOnce({ message: sentence }).mockResolvedValueOnce({}).mockRejectedValueOnce({ message: sentence })
+  const wrapper = screen(Flights, backend); await flushPromises()
+  await button(wrapper, 'Decline').trigger('click'); await flushPromises()
+  expect(wrapper.find('[role="alert"]').text()).toBe(sentence)
+  await button(wrapper, 'Decline').trigger('click'); await flushPromises()
+  expect(wrapper.text()).toContain('Declined. Nothing was posted.')
+  expect(wrapper.text()).not.toContain(sentence)
+  await button(wrapper, 'Decline').trigger('click'); await flushPromises()
+  expect(wrapper.text()).not.toContain('Declined. Nothing was posted.')
+  expect(wrapper.find('[role="alert"]').text()).toBe(sentence)
 })
