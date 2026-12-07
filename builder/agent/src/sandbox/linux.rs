@@ -251,7 +251,8 @@ pub fn start_arguments(
 /// mounts: Landlock forbids mounting); refuse every keyring call from then on (a seccomp filter:
 /// the person's keyrings stay reachable by serial number from inside the user namespace); then
 /// start the egress bridge, which shares all of that (VL1.4); then become the program. Returns
-/// only on failure, and then nothing has started.
+/// only on failure, and then nothing has started. Call it only from a single-threaded process (the
+/// starter's `main`): the bridge is forked, and its child goes on running ordinary code.
 pub fn start(arguments: &[OsString]) -> std::io::Error {
     let Some(Start {
         allowed,
@@ -355,12 +356,15 @@ fn parse_port(text: &OsStr) -> Option<u16> {
 /// launch's. The listener is close-on-exec, so the program never holds it.
 fn start_bridge(port: u16, socket: &Path) -> std::io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    // SAFETY: getpid only reads this process's id.
+    let starter = unsafe { libc::getpid() };
     // SAFETY: the starter is single-threaded, so the child may go on running ordinary code.
     match unsafe { libc::fork() } {
         -1 => Err(std::io::Error::last_os_error()),
         0 => {
             // SAFETY: PR_SET_PDEATHSIG takes a signal number; the rest are unused and zero. When
-            // the program ends, so does the bridge (and bubblewrap's exit ends it in any case).
+            // the program ends, so does the bridge. Defence in depth: bubblewrap, the sandbox's
+            // pid 1, exits with the program, and the kernel ends the bridge with it in any case.
             unsafe {
                 libc::prctl(
                     libc::PR_SET_PDEATHSIG,
@@ -370,6 +374,12 @@ fn start_bridge(port: u16, socket: &Path) -> std::io::Result<()> {
                     0 as libc::c_ulong,
                 )
             };
+            // SAFETY: getppid only reads this process's parent's id; a starter already gone
+            // (its exec failed) ends the bridge too.
+            if unsafe { libc::getppid() } != starter {
+                // SAFETY: _exit ends this child at once, running nothing of the parent's.
+                unsafe { libc::_exit(0) }
+            }
             quiet_standard_descriptors();
             serve_bridge(&listener, socket);
             // SAFETY: _exit ends this child at once, running nothing of the parent's.
@@ -464,9 +474,9 @@ fn copy_both_ways<A: End, B: End>(mut a: A, mut b: B) {
     let _ = forward.join();
 }
 
-/// At most this many connections are relayed at once; the proxy has its own caps, and this one
-/// stops a child from making Voice start threads without end.
-const RELAYED: usize = 64;
+/// At most this many connections are relayed at once: as many as the egress proxy itself takes
+/// (`egress.rs`), so a child can hold only so many of Voice's threads and descriptors.
+const RELAYED: usize = 16;
 
 static SOCKETS: AtomicU64 = AtomicU64::new(0);
 
@@ -487,36 +497,99 @@ pub(crate) struct Relay {
     socket: PathBuf,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
+    live: Arc<Live>,
 }
 
-struct Slot(Arc<AtomicUsize>);
+/// The connections being relayed: how many, and each one's two sockets, so dropping the relay
+/// can close them even while the child holds its end open.
+#[derive(Default)]
+struct Live {
+    count: AtomicUsize,
+    next: AtomicU64,
+    sockets: std::sync::Mutex<std::collections::BTreeMap<u64, (UnixStream, TcpStream)>>,
+}
+
+impl Live {
+    fn close(&self) {
+        for (client, proxy) in self.sockets.lock().unwrap().values() {
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = proxy.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// One relayed connection's place: given back, and its sockets forgotten, when it ends.
+struct Slot {
+    live: Arc<Live>,
+    id: u64,
+}
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.live.sockets.lock().unwrap().remove(&self.id);
+        self.live.count.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// Sets a socket's mode without following a link: the name is opened as itself (`O_PATH`,
+/// `O_NOFOLLOW`), checked to be a socket, and changed through that descriptor, so a name swapped
+/// for a link after `bind` never makes Voice change some other file.
+fn private_socket(folder: &File, name: &OsStr) -> io::Result<()> {
+    let name = CString::new(name.as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: folder is an open descriptor and name a live, null-terminated string.
+    let fd = unsafe {
+        libc::openat(
+            folder.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a new descriptor that nothing else owns.
+    let socket = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    if !std::os::unix::fs::FileTypeExt::is_socket(&socket.metadata()?.file_type()) {
+        return Err(io::Error::other(
+            "the egress socket's name is no longer a socket",
+        ));
+    }
+    fs::set_permissions(
+        format!("/proc/self/fd/{}", socket.as_raw_fd()),
+        fs::Permissions::from_mode(0o600),
+    )
 }
 
 impl Relay {
     /// Binds `socket` (which must not exist) and starts relaying to `127.0.0.1:<proxy_port>`.
     pub(crate) fn start(socket: &Path, proxy_port: u16) -> io::Result<Relay> {
-        let listener = through_folder(socket, |short| UnixListener::bind(short))?;
+        let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+            return Err(io::Error::other("a socket needs a folder and a name"));
+        };
+        let folder = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+            .open(folder)?;
+        let mut short = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+        short.push(name);
+        let listener = UnixListener::bind(&short)?;
         let started = (|| {
-            // The run folder is private already, so the moment before this exposes nothing.
-            fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+            private_socket(&folder, name)?;
             // Polled, never woken by a connection: the child can replace the socket's name.
             listener.set_nonblocking(true)?;
             let stop = Arc::new(AtomicBool::new(false));
-            let flag = stop.clone();
-            let accept =
-                thread::Builder::new().spawn(move || relay(&listener, proxy_port, &flag))?;
-            Ok((stop, accept))
+            let live = Arc::new(Live::default());
+            let (flag, shared) = (stop.clone(), live.clone());
+            let accept = thread::Builder::new()
+                .spawn(move || relay(&listener, proxy_port, &flag, &shared))?;
+            Ok((stop, accept, live))
         })();
         match started {
-            Ok((stop, accept)) => Ok(Relay {
+            Ok((stop, accept, live)) => Ok(Relay {
                 socket: socket.to_owned(),
                 stop,
                 accept: Some(accept),
+                live,
             }),
             Err(error) => {
                 let _ = fs::remove_file(socket);
@@ -530,8 +603,7 @@ impl Relay {
     }
 }
 
-fn relay(listener: &UnixListener, proxy_port: u16, stop: &AtomicBool) {
-    let live = Arc::new(AtomicUsize::new(0));
+fn relay(listener: &UnixListener, proxy_port: u16, stop: &Arc<AtomicBool>, live: &Arc<Live>) {
     while !stop.load(Ordering::SeqCst) {
         let client = match listener.accept() {
             Ok((client, _)) => client,
@@ -543,17 +615,37 @@ fn relay(listener: &UnixListener, proxy_port: u16, stop: &AtomicBool) {
         if client.set_nonblocking(false).is_err() {
             continue;
         }
-        if live.fetch_add(1, Ordering::SeqCst) >= RELAYED {
-            live.fetch_sub(1, Ordering::SeqCst);
+        if live.count.fetch_add(1, Ordering::SeqCst) >= RELAYED {
+            live.count.fetch_sub(1, Ordering::SeqCst);
+            drop(client);
+            // A child that only reconnects must not keep this thread busy.
+            thread::sleep(Duration::from_millis(10));
             continue;
         }
-        let slot = Slot(live.clone());
+        let slot = Slot {
+            live: live.clone(),
+            id: live.next.fetch_add(1, Ordering::SeqCst),
+        };
+        let stop = stop.clone();
         // If spawning fails, dropping the closure closes the client and gives back the slot.
         let _ = thread::Builder::new().spawn(move || {
-            let _slot = slot;
-            if let Ok(proxy) = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy_port)) {
-                copy_both_ways(client, proxy);
+            let Ok(proxy) = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy_port)) else {
+                return;
+            };
+            let (Ok(client_twin), Ok(proxy_twin)) = (client.try_clone(), proxy.try_clone()) else {
+                return;
+            };
+            slot.live
+                .sockets
+                .lock()
+                .unwrap()
+                .insert(slot.id, (client_twin, proxy_twin));
+            // A relay dropped while this connected has closed the others already.
+            if stop.load(Ordering::SeqCst) {
+                slot.live.close();
             }
+            copy_both_ways(client, proxy);
+            drop(slot);
         });
     }
 }
@@ -564,6 +656,7 @@ impl Drop for Relay {
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
         }
+        self.live.close();
         let _ = fs::remove_file(&self.socket);
     }
 }
@@ -1298,6 +1391,14 @@ mod tests {
         (port, count)
     }
 
+    fn timed(socket: &Path) -> UnixStream {
+        let client = UnixStream::connect(socket).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client
+    }
+
     #[test]
     fn the_relay_copies_to_the_proxy_through_a_private_socket_and_removes_it() {
         let folder = Folder::new();
@@ -1307,7 +1408,7 @@ mod tests {
         assert_eq!(relay.socket(), socket);
         let mode = fs::symlink_metadata(&socket).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        let mut client = UnixStream::connect(&socket).unwrap();
+        let mut client = timed(&socket);
         client
             .write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
             .unwrap();
@@ -1324,28 +1425,83 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_closes_a_connection_past_its_cap_without_reaching_the_proxy() {
+    fn the_relay_never_changes_the_mode_of_what_a_link_names() {
+        let folder = Folder::new();
+        let handle = File::open(&folder.0).unwrap();
+        // A file, and another socket: a link to either must be refused and leave it as it was.
+        let file = folder.0.join("outside");
+        fs::write(&file, "invented").unwrap();
+        let other = folder.0.join("other.sock");
+        let _listener = UnixListener::bind(&other).unwrap();
+        for (target, link) in [(&file, "to-file.sock"), (&other, "to-socket.sock")] {
+            fs::set_permissions(target, fs::Permissions::from_mode(0o644)).unwrap();
+            std::os::unix::fs::symlink(target, folder.0.join(link)).unwrap();
+            assert!(private_socket(&handle, OsStr::new(link)).is_err(), "{link}");
+            let mode = fs::metadata(target).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o644, "{link}");
+        }
+    }
+
+    /// Fills every slot with a held connection, each checked to have reached the proxy.
+    fn fill(socket: &Path) -> Vec<UnixStream> {
+        (0..RELAYED)
+            .map(|_| {
+                let mut client = timed(socket);
+                client.write_all(b"x").unwrap();
+                let mut byte = [0];
+                client.read_exact(&mut byte).unwrap();
+                client
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_relay_closes_a_connection_past_its_cap_and_gives_a_slot_back() {
         let folder = Folder::new();
         let (port, count) = echo();
         let socket = folder.0.join(egress_socket_name());
         let _relay = Relay::start(&socket, port).unwrap();
-        let mut held = Vec::new();
-        for _ in 0..RELAYED {
-            let mut client = UnixStream::connect(&socket).unwrap();
-            client.write_all(b"x").unwrap();
-            let mut byte = [0];
-            client.read_exact(&mut byte).unwrap();
-            held.push(client);
-        }
+        let mut held = fill(&socket);
         assert_eq!(count.load(Ordering::SeqCst), RELAYED);
-        let mut extra = UnixStream::connect(&socket).unwrap();
-        extra
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        let mut extra = timed(&socket);
         let mut rest = Vec::new();
         assert_eq!(extra.read_to_end(&mut rest).unwrap(), 0);
         assert_eq!(count.load(Ordering::SeqCst), RELAYED);
-        drop(held);
+        // One ends, and its slot comes back.
+        let ended = held.pop().unwrap();
+        ended.shutdown(Shutdown::Both).unwrap();
+        drop(ended);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut again = timed(&socket);
+            let mut byte = [0];
+            if again.write_all(b"y").is_ok() && again.read_exact(&mut byte).is_ok() {
+                assert_eq!(&byte, b"y");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "no slot came back");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(count.load(Ordering::SeqCst), RELAYED + 1);
+    }
+
+    #[test]
+    fn dropping_the_relay_closes_held_connections_even_with_its_name_replaced() {
+        let folder = Folder::new();
+        let (port, _) = echo();
+        let socket = folder.0.join(egress_socket_name());
+        let relay = Relay::start(&socket, port).unwrap();
+        let mut held = fill(&socket);
+        // What a child could do to the name: a folder, so no connection can wake the relay.
+        fs::remove_file(&socket).unwrap();
+        fs::create_dir(&socket).unwrap();
+        let started = std::time::Instant::now();
+        drop(relay);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        for client in &mut held {
+            let mut rest = Vec::new();
+            assert_eq!(client.read_to_end(&mut rest).unwrap(), 0);
+        }
     }
 
     #[test]

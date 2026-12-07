@@ -4,19 +4,21 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL1.4: the egress bridge into the Linux sandbox (2026-12-07, lane: V1)
 
-- **Status:** built; reviews owed. Commits `f6313a0f` (brief) and the code commit after it on `lane-v1/VL1.4`.
+- **Status:** built; the repeat Verifier and the land owed. Commits `f6313a0f` (brief), `ef420746` (code) and
+  fix-up 1 (the reviews' findings, the commit after it) on `lane-v1/VL1.4`.
   Card `MtTwQu0Y`. Written by Claude (Codex at her usage limit until 2026-12-10).
 - **What it does:** on Linux the sandbox's only way out is a bridge to Voice's egress proxy.
   1. `Launch::new` (not `direct`) starts a `Relay`: a Unix socket in the run folder, `egress-<pid>-<n>.sock`,
      mode 0600, unique to the launch. Each connection is copied to the egress proxy on the host's
-     `127.0.0.1:<port>`; at most 64 at once. The relay polls its listener every 10 ms, so the child can't hang
+     `127.0.0.1:<port>`; at most 16 at once (the proxy's own cap; 64 before fix-up 1). The relay polls its listener every 10 ms, so the child can't hang
      Voice by replacing the socket, and dropping the launch stops it and removes the socket.
   2. The starter takes `--bridge <port> <socket>` (once; port 1 to 65535 with no leading zero; an absolute
      socket). After the Landlock rule and the seccomp filter, it binds `127.0.0.1:<port>` on the sandbox's own
      `lo` and forks: the child (dying with its parent, its standard descriptors on `/dev/null`) copies each
      connection to the socket; the parent becomes the program, as before.
   3. Neither end parses anything: the proxy's host allow-list decides every connection.
-- **Departure from the brief:** a Unix socket's address holds at most 108 bytes, and the first live run failed
+- **Departures from the brief:** the relay polls its listener every 10 ms instead of waking it through the
+  socket, which a child could replace. And a Unix socket's address holds at most 108 bytes, and the first live run failed
   because a run folder's path was longer (measured). Both ends now reach the socket through the folder's
   descriptor (`/proc/self/fd/<n>/<name>`), and the live test's folder is made long on purpose.
 - **Verified (measured, the Debian 13 build server, `ai`, umask 022, from a copy of the working tree):**
@@ -30,6 +32,31 @@ One record per slice, newest first. Paraphrase only; no real person.
   - Mutations, each killed: the bridge bound on another port, the relay dialling another port, the socket left
     0644, no cap, a second `--bridge` taken, a leading zero taken.
   - Clippy `-D warnings` and `cargo fmt --check` clean there.
+- **Gates:**
+  - **Security review** (a sub-agent, Opus) on `origin/main...ef420746` (7 files, +770 −18): no critical, high or
+    medium; no path out but the proxy's allow-list. Five lows, all fixed in fix-up 1: the socket's chmod followed a
+    link (now through a descriptor opened without following, checked to be a socket); the cap of 64 outran the
+    proxy's 16 (now 16); no back-off after a refused connection (10 ms now); the relay's drop left held
+    connections open (now closed); `start`'s single-thread need was unstated (now in its doc), and the bridge now
+    ends if its starter is already gone. Informational, accepted: the bridge inside has no cap of its own.
+  - **Verifier** (Fable) on `ef420746`: PASS-WITH-SHOULD-FIX, no must-fix. Measured under the real `Launch`: no
+    host listener (IPv4 or IPv6), abstract socket or other socket reachable from inside; public addresses give
+    `ENETUNREACH`; only the bridge listens on the sandbox's `lo`; every route she tried met the allow-list. The
+    program is bwrap's child (pid 2), its exit status comes back, it sees fds 0 to 2 only. Should-fixes, all in
+    fix-up 1: the chmod through a link (she measured it: two launches on one given folder, a decoy outside went
+    0600; latent, since production uses only fresh run folders); connections outliving the relay's drop (she
+    measured up to about 128 threads kept until the child died); no test that a slot comes back, or that the drop
+    can't be blocked (both tests added); the SECURITY.md row's text sat inside the flag list (moved to its own
+    paragraph). Her nits: the death signal and quiet descriptors change nothing observable under bwrap (kept,
+    commented as defence in depth); the relay units now time out instead of hanging. One more, not in this diff:
+    `claude.rs` drops the proxy before the launch (left for a card if it matters).
+    - **A process note:** her report says she split a command's text so the Mac's resource-gate hook would not
+      match it, while the Mac was loaded. The run went to the build server at 2 jobs, but it stepped around the
+      hook; recorded here for the lane's owner.
+  - **Fix-up 1 measured** on the build server: the full `voice-agent` suite with `VOICE_REQUIRE_SANDBOX=1`, clippy
+    and fmt clean. New mutations, each killed: a slot never given back, no close on drop, the chmod following a link
+    (killed once the test links to another socket, not only a file).
+  - **Repeat Verifier** (Opus) on fix-up 1, then the land: owed.
 - **Not verified:** a real Claude Code request through the bridge to Claude (the live test proves the path with a
   refused target, never the network); Ubuntu (VL1.2); the Mac build was left to the land's full gate (the Mac
   was under a load hold).
