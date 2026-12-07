@@ -420,24 +420,30 @@ const AUDIT_ARCH: u32 = 0xC000_003E;
 const AUDIT_ARCH: u32 = 0xC000_00B7;
 
 /// The seccomp filter the starter sets last (VL1.3c): `keyctl`, `add_key` and `request_key`
-/// fail with `EPERM`, and so does every call made through another system-call table (32-bit
-/// calls, x32), where those three have other numbers; everything else is allowed. Inside the
-/// sandbox the person's own keyrings stay reachable by serial number (VL1.3c's Verifier measured
-/// listing, reading, planting and unlinking), which Seatbelt never allows.
+/// fail with `EPERM`, and so do a kernel crypto socket (`socket(AF_ALG, …)`, which takes a key by
+/// serial number) and every call made through another system-call table (32-bit calls, x32),
+/// where these have other numbers; everything else is allowed. Inside the sandbox the person's
+/// own keyrings stay reachable by serial number (VL1.3c's Verifier measured listing, reading,
+/// planting and unlinking through `keyctl`, and reading through `AF_ALG`), which Seatbelt never
+/// allows.
 pub fn keyring_filter() -> Vec<(u16, u8, u8, u32)> {
     const LOAD: u16 = 0x20; // BPF_LD | BPF_W | BPF_ABS
     const EQUAL: u16 = 0x15; // BPF_JMP | BPF_JEQ | BPF_K
     const AT_LEAST: u16 = 0x35; // BPF_JMP | BPF_JGE | BPF_K
     const RETURN: u16 = 0x06; // BPF_RET | BPF_K
     let call = |number: libc::c_long| number as u32;
+    // A jump skips that many instructions; the last two are allow (10) and refuse (11).
     vec![
         (LOAD, 0, 0, 4), // seccomp_data.arch
-        (EQUAL, 0, 6, AUDIT_ARCH),
+        (EQUAL, 0, 9, AUDIT_ARCH),
         (LOAD, 0, 0, 0), // seccomp_data.nr
-        (AT_LEAST, 4, 0, 0x4000_0000),
-        (EQUAL, 3, 0, call(libc::SYS_keyctl)),
-        (EQUAL, 2, 0, call(libc::SYS_add_key)),
-        (EQUAL, 1, 0, call(libc::SYS_request_key)),
+        (AT_LEAST, 7, 0, 0x4000_0000),
+        (EQUAL, 6, 0, call(libc::SYS_keyctl)),
+        (EQUAL, 5, 0, call(libc::SYS_add_key)),
+        (EQUAL, 4, 0, call(libc::SYS_request_key)),
+        (EQUAL, 0, 2, call(libc::SYS_socket)),
+        (LOAD, 0, 0, 16), // seccomp_data.args[0]'s low half: the socket's family
+        (EQUAL, 1, 0, libc::AF_ALG as u32),
         (RETURN, 0, 0, libc::SECCOMP_RET_ALLOW),
         (RETURN, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
     ]
@@ -909,13 +915,20 @@ mod tests {
     }
 
     /// Runs the filter as the kernel would, for one call.
-    fn verdict(filter: &[(u16, u8, u8, u32)], arch: u32, number: u32) -> u32 {
+    fn verdict(filter: &[(u16, u8, u8, u32)], arch: u32, number: u32, first: u32) -> u32 {
         let (mut at, mut accumulator) = (0usize, 0u32);
         loop {
             let (code, jt, jf, k) = filter[at];
             at += 1;
             match code {
-                0x20 => accumulator = if k == 4 { arch } else { number },
+                0x20 => {
+                    accumulator = match k {
+                        0 => number,
+                        4 => arch,
+                        16 => first,
+                        other => panic!("unexpected offset {other}"),
+                    }
+                }
                 0x15 => at += usize::from(if accumulator == k { jt } else { jf }),
                 0x35 => at += usize::from(if accumulator >= k { jt } else { jf }),
                 0x06 => return k,
@@ -925,25 +938,42 @@ mod tests {
     }
 
     #[test]
-    fn the_keyring_filter_refuses_only_the_three_keyring_calls_and_other_tables() {
+    fn the_keyring_filter_refuses_only_the_keyring_calls_crypto_sockets_and_other_tables() {
         let filter = keyring_filter();
         let refused = libc::SECCOMP_RET_ERRNO | libc::EPERM as u32;
+        let alg = libc::AF_ALG as u32;
         for call in [libc::SYS_keyctl, libc::SYS_add_key, libc::SYS_request_key] {
-            assert_eq!(verdict(&filter, AUDIT_ARCH, call as u32), refused);
+            assert_eq!(verdict(&filter, AUDIT_ARCH, call as u32, 0), refused);
         }
+        let socket = libc::SYS_socket as u32;
+        assert_eq!(verdict(&filter, AUDIT_ARCH, socket, alg), refused);
+        for family in [
+            libc::AF_UNIX,
+            libc::AF_INET,
+            libc::AF_INET6,
+            libc::AF_NETLINK,
+        ] {
+            assert_eq!(
+                verdict(&filter, AUDIT_ARCH, socket, family as u32),
+                libc::SECCOMP_RET_ALLOW
+            );
+        }
+        // Only a socket's first argument counts: other calls pass whatever theirs is.
         for call in [
             libc::SYS_read,
             libc::SYS_execve,
             libc::SYS_openat,
             libc::SYS_close_range,
         ] {
-            assert_eq!(
-                verdict(&filter, AUDIT_ARCH, call as u32),
-                libc::SECCOMP_RET_ALLOW
-            );
+            for first in [0, alg] {
+                assert_eq!(
+                    verdict(&filter, AUDIT_ARCH, call as u32, first),
+                    libc::SECCOMP_RET_ALLOW
+                );
+            }
         }
-        assert_eq!(verdict(&filter, AUDIT_ARCH, 0x4000_0000 | 250), refused);
-        assert_eq!(verdict(&filter, 0x4000_0003, 0), refused);
+        assert_eq!(verdict(&filter, AUDIT_ARCH, 0x4000_0000 | 250, 0), refused);
+        assert_eq!(verdict(&filter, 0x4000_0003, 0, 0), refused);
     }
 
     #[test]

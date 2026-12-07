@@ -1769,6 +1769,7 @@ int main(int argc, char **argv) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
@@ -1790,6 +1791,8 @@ int main(int argc, char **argv) {
     printf("describe %d\n", key < 0 ? errno : 0);
     key = syscall(SYS_add_key, "user", "vl13c-planted", "x", 1, serial);
     printf("plant %d\n", key < 0 ? errno : 0);
+    int crypto = socket(38, SOCK_SEQPACKET, 0);
+    printf("crypto %d\n", crypto < 0 ? errno : 0);
     fflush(stdout);
     char *env[] = {"/usr/bin/env", "true", NULL};
     execv(env[0], env);
@@ -1878,6 +1881,8 @@ int main(int argc, char **argv) {
                 format!("search {eperm}"),
                 format!("describe {eperm}"),
                 format!("plant {eperm}"),
+                // A kernel crypto socket takes a key by serial number.
+                format!("crypto {eperm}"),
                 format!("env {eacces}"),
             ];
             if sh {
