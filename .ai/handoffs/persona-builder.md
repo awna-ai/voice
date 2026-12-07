@@ -2,6 +2,82 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL1.3a: the Linux launch, bubblewrap with the program and folder checks (2026-12-07, lane: V1)
+
+- **Status: built and verified; the full gate and the land are owed** (the gate takes over an hour on a Mac,
+  more than this run had left). Commits `ef993be9` (brief) and `efd0e388` (code, tests and the `.ai/SECURITY.md` row), fix-ups `be6a9953` (tests: bubblewrap's `PWD`, the ACL mask), `bea57a12` (macOS clippy) and
+  `a4ef5b78` (the Verifier's should-fixes and the security review's lows), on
+  `lane-v1/VL1.3a` (pushed). Card `KYEUe7r4`.
+- **Split at pickup:** VL1.3 (`rCHpp4lP`) became VL1.3a to VL1.3d (spec entries under *Plan VL slices* in lane V's
+  handoff, flightdeck-state `285d8ee46`): the masks (VL1.3b `mEFK3rcN`), the execute limit and system-call filter
+  (VL1.3c `IDgzbEsR`) and the AppArmor message (VL1.3d `yzVbBavz`, after VL1.2) are separate cards. VL1.4 now waits on
+  VL1.3a to c; VL3.4 also on VL1.3d.
+- **Who built it:** Claude, directly. Codex is at a hard usage limit until 2026-12-10 (her run on this brief ended at
+  once with the limit message).
+- **What changed:** on Linux, `Launch::new` shares the macOS body and adds three checks on the sandboxed path only:
+  `/usr/bin/bwrap` must be a runnable file (`text::BWRAP_MISSING`, plain words, before anything is created), and the
+  profile's parent and a given run folder's parent must be private (`private_folder`), because inside bubblewrap the
+  child owns its bound folders and can `chmod` them, which Seatbelt forbids (the spike's first gap). `Launch::command`
+  runs `/usr/bin/bwrap` with `sandbox::bwrap_arguments` (new `builder/agent/src/sandbox/linux.rs`): the spike's flags,
+  narrowed to six `/usr` folders and twelve named `/etc` entries, each only if it exists, the program read-only, the
+  profile and run folders writable, the sign-in helper read-only over itself, then `/dev` and `/` read-only.
+  `resolve_program` takes a 64-bit little-endian ELF (`ET_EXEC` or `ET_DYN`) for this machine on Linux, and still
+  Mach-O only elsewhere. `login_name`, `private_folder`, `fresh_folder` and `fresh_folder_in` run on Linux; `has_acl`
+  on Linux reads `system.posix_acl_access` and `system.posix_acl_default` with `lgetxattr`. macOS code paths are
+  unchanged (the Seatbelt command moved into `sandboxed()` as is). Other systems keep `MAC_ONLY`.
+- **Settled at pickup** (brief `plans/briefs/VL1.3a-linux-launch.md`): the parent rule applies only to the sandboxed
+  path, so the test-stubs direct path (scripts, never in a release build) needs no test changes outside `launch.rs`;
+  `--ro-bind` decided by an `exists` check, never `--ro-bind-try`, so the tested list is the list that runs; the
+  `/etc` list is closed.
+- **Verified:** on the Debian 13 build server (as `ai`, umask 022, a copy at `~ai/vl1.3a-V1`), with
+  `VOICE_REQUIRE_SANDBOX=1` so the live bubblewrap test can't skip: `cargo test --locked -p voice-agent` **213 passed, 0
+  failed** (1 ignored); on `origin/main` the same command gave 130 passed and **60 failed**, 54 of them on the Mac-only
+  refusal (the "red today" the card names). `cargo clippy --locked -p voice-agent --all-targets -- -D warnings` clean
+  there. The first branch run found two test-side facts, fixed in fix-up 1 (`be6a9953`, test only): bubblewrap adds
+  `PWD` (its `--chdir` folder, the run folder) to the child's environment, and a named ACL entry on Linux sets the group
+  bits to the ACL mask unless the mask is empty. Mutations through `mutate-check.sh` on the server, all killed (8 of 8):
+  `bwrap_ready` ignoring the execute bit, the profile parent check removed, the given-run parent check removed, any
+  machine's ELF accepted, the default ACL not read, the helper not bound read-only and `--unshare-all` removed (both
+  caught by the live test alone), `/etc` bound whole. Red first was shown by these mutations and the `origin/main`
+  run, not by writing the tests before the code (implementation and tests were written together). At `a4ef5b78`:
+  Linux `voice-agent` 214 passed, 0 failed (the new ACL test and the live test ran, not skipped), clippy clean, fmt
+  clean; two more mutations killed (the ACL clear removed, the program bind removed). **Mac** (Mimi):
+  `cargo test --locked -p voice-agent` 268 passed, 0 failed, 1 ignored, with the Seatbelt live test run, not skipped;
+  `cargo clippy --locked -p voice-agent -p voice-api --all-targets -- -D warnings` clean; `voice-api`'s
+  `assistants` message tests 7 passed.
+- **Security review:** (Opus sub-task; diff `origin/main...efd0e388`: `sandbox.rs`, `sandbox/linux.rs`,
+  `text.rs`, `tests/launch.rs`, `.ai/SECURITY.md`, the brief) no critical or high. **Medium, accepted here and moved
+  to VL1.3c:** on Linux, file descriptors Voice holds without close-on-exec reach bwrap's child, and an open
+  directory one works outside the mounts; VL1.3c's pre-exec step closes them (spec and card updated, flightdeck-state
+  `d37c4bff5`), and nothing runs on Linux before VL1.4, which waits on VL1.3c. Lows fixed in `a4ef5b78`: the program
+  bound after the writable folders; the SECURITY.md row's argument-list sentence and gaps. Low accepted: `has_acl`
+  reads POSIX ACLs only, so a folder on NFSv4 or CIFS counts as having none (written in the row as a gap; Voice's
+  target is a local Ubuntu disk, VL-D1). Infos: the helper's unlink and rename are now probed in the live test;
+  `has_acl` on a missing path stays `false`, as on macOS.
+- **Verifier:** (Fable, first pass at `be6a9953`, head `bea57a12` seen too) PASS-WITH-SHOULD-FIX, no must-fix.
+  Should-fixes, both fixed in `a4ef5b78`: `BWRAP_MISSING` didn't cross the app boundary (`claude_message`); a
+  sandboxed child could `setfacl` its own profile folder and stop every later launch (measured by her), so `find` now
+  clears POSIX ACLs where it re-tightens the mode. Her notes, kept for later cards: the `bwrap_ready` wiring in
+  `Launch::new` has no test (no test can remove `/usr/bin/bwrap`); `/etc/alternatives` can hold a link that dangles
+  inside; a child that makes its fresh run folder mode 0000 could leave it behind (still private); `BWRAP_MISSING`
+  names Ubuntu only, and `NOT_NATIVE`'s "runs as a script" is untrue for a wrong-machine ELF (both for VL1.3d's text
+  pass). Measured by her: the helper bind holds (`EROFS`, `EBUSY`, `EXDEV`), `kill -9` of the outer bwrap leaves no
+  inner process, caps zero, `NoNewPrivs` 1, only `lo`. **Repeat Verifier** (Opus, on fix-up 3 `a4ef5b78`, over the 60 lines a pass
+  covers): PASS, notes only. She measured `lremovexattr` (no ACL returns 0 on ext4 and leaves ctime alone; a link gives
+  `ENOTSUP`; only another account's folder gives `EPERM`), so `find` gains no new failure beyond cases that already
+  failed at launch. Notes kept: a child that sets an ACL during one step stops only the rest of that run (the next
+  `find` clears it); with the program inside a writable folder the file stays read-only but its parent folder can be
+  renamed (no production path puts the program there; the comment says "stays read-only", meaning the file); the new
+  ACL test skips silently without `setfacl`.
+- **Skills Review:** ✅ security-and-hardening (security review sub-task, Fable Verifier, Opus repeat; every finding
+  fixed or moved to a named card) · ⚠️ tdd-skill (red shown by `origin/main`'s 60 failures and 10 killed mutations,
+  not by tests written before the code) · ✅ source-driven-development (bwrap behaviour measured on the server, not
+  assumed: `PWD`, the ACL mask, the helper bind) · ✅ plain-language (`BWRAP_MISSING`; Ubuntu-only wording noted for
+  VL1.3d) · ⚠️ project-config (`voice-api` doesn't build on Linux on `main`, noted on VL1.6).
+- **Not verified:** the full `bash scripts/ci-local.sh` (owed by the land); a real Claude Code under this list (no
+  network until VL1.4); Ubuntu and AppArmor (VL1.2, VL1.3d); arm64. Found on the way: `voice-api` doesn't compile on
+  Linux on `main` (`builder/api/src/flights.rs` uses `libc::getpeereid`), noted on VL1.6 `4xvMzM34`.
+
 ## VF36: a fenced or follow path starting with two slashes is refused (2026-12-06, lane: V1)
 
 - **Status: built and verified; landing.** Commits `45eb153c` (brief) and `439c4655` (code and tests), on
