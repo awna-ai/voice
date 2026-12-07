@@ -4,7 +4,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL1.4: the egress bridge into the Linux sandbox (2026-12-07, lane: V1)
 
-- **Status:** built; the repeat Verifier and the land owed. Commits `f6313a0f` (brief), `ef420746` (code) and
+- **Status:** built and verified; the land owed. Commits `f6313a0f` (brief), `ef420746` (code) and
   fix-up 1 (the reviews' findings, the commit after it) on `lane-v1/VL1.4`.
   Card `MtTwQu0Y`. Written by Claude (Codex at her usage limit until 2026-12-10).
 - **What it does:** on Linux the sandbox's only way out is a bridge to Voice's egress proxy.
@@ -56,7 +56,15 @@ One record per slice, newest first. Paraphrase only; no real person.
   - **Fix-up 1 measured** on the build server: the full `voice-agent` suite with `VOICE_REQUIRE_SANDBOX=1`, clippy
     and fmt clean. New mutations, each killed: a slot never given back, no close on drop, the chmod following a link
     (killed once the test links to another socket, not only a file).
-  - **Repeat Verifier** (Opus) on fix-up 1, then the land: owed.
+  - **Repeat Verifier** (Opus) on `ef420746..a5c4ebaf`: PASS, no should-fix. She measured on the build server that
+    an `O_PATH | O_NOFOLLOW` open of a link gives the link itself (so the chmod is refused and the targets stay
+    0644), and that shutting down a twin wakes a reader blocked on the other descriptor, for Unix and TCP; she read
+    the slot paths, the drop and the late-registration close as sound. Her nits, left as they are: on kernel 6.12
+    the link test passes even without the socket check (a chmod of a link fails anyway), and no test puts a plain
+    file at the name; a hard link to another socket passes the check (reachable only through another child sharing
+    a given folder); a poisoned lock in `Slot`'s drop would abort; the late-registration close has no test. The
+    Mac's resource-gate hook blocked her cargo runs, and she reported the block rather than going around it, so the
+    suite and mutation results for fix-up 1 rest on this record's own runs.
 - **Not verified:** a real Claude Code request through the bridge to Claude (the live test proves the path with a
   refused target, never the network); Ubuntu (VL1.2); the Mac build was left to the land's full gate (the Mac
   was under a load hold).
