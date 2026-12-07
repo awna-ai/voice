@@ -220,10 +220,12 @@ pub fn start_arguments(starter: &Path, program: &Path, run: &Path, sign_in: bool
 }
 
 /// The starter's work, inside the sandbox once bubblewrap has set it up: close every descriptor
-/// from 3 up, so nothing Voice held open without close-on-exec reaches the program; let only the
-/// program, each `--allow` and the loader each one names be started from then on (Landlock's
-/// execute right, which must come after bubblewrap's mounts: Landlock forbids mounting); then
-/// become the program. Returns only on failure, and then nothing has started.
+/// from 3 up, so nothing Voice held open without close-on-exec reaches the program; leave Voice's
+/// session keyring for a new empty one (`--new-session` is only `setsid`, and the keyring carries
+/// through the new user namespace); let only the program, each `--allow` and the loader each one
+/// names be started from then on (Landlock's execute right, which must come after bubblewrap's
+/// mounts: Landlock forbids mounting); then become the program. Returns only on failure, and
+/// then nothing has started.
 pub fn start(arguments: &[OsString]) -> std::io::Error {
     let Some((allowed, program)) = parse_start(arguments) else {
         return std::io::Error::other(
@@ -232,6 +234,18 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
     };
     // SAFETY: close_range takes three integers and touches only this process's descriptors.
     if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } != 0 {
+        return std::io::Error::last_os_error();
+    }
+    // SAFETY: with a null name, KEYCTL_JOIN_SESSION_KEYRING makes and joins a new anonymous
+    // session keyring for this process; it reads no memory.
+    if unsafe {
+        libc::syscall(
+            libc::SYS_keyctl,
+            KEYCTL_JOIN_SESSION_KEYRING,
+            std::ptr::null::<libc::c_char>(),
+        )
+    } < 0
+    {
         return std::io::Error::last_os_error();
     }
     let mut paths = vec![Path::new(&program[0])];
@@ -273,6 +287,7 @@ fn parse_start(arguments: &[OsString]) -> Option<(Vec<&OsStr>, &[OsString])> {
     }
 }
 
+const KEYCTL_JOIN_SESSION_KEYRING: libc::c_int = 1;
 const CREATE_RULESET_VERSION: u32 = 1;
 const ACCESS_FS_EXECUTE: u64 = 1;
 const RULE_PATH_BENEATH: libc::c_int = 1;
@@ -286,6 +301,18 @@ struct RulesetAttr {
 struct PathBeneathAttr {
     allowed_access: u64,
     parent_fd: i32,
+}
+
+/// The starter a launch may use: never one without Landlock, never none (VL1.3c).
+pub(crate) fn starter_for(
+    landlock: i64,
+    starter: Option<PathBuf>,
+) -> voice_core::error::Result<PathBuf> {
+    let refuse = |message: &str| voice_core::error::Error::Invalid(message.into());
+    if landlock < 1 {
+        return Err(refuse(crate::text::LANDLOCK_MISSING));
+    }
+    starter.ok_or_else(|| refuse(crate::text::STARTER_MISSING))
 }
 
 /// The Landlock version this kernel offers, or 0 when it offers none (an old kernel, or Landlock
@@ -305,7 +332,8 @@ pub fn landlock_abi() -> i64 {
 }
 
 /// From now on, this process and everything it starts may start only these files and the loader
-/// each one names. Refuses, changing nothing, when Landlock is missing or a file can't be opened.
+/// each one names. Refuses, changing nothing, when Landlock is missing or a file can't be opened
+/// or isn't a regular file (a rule on a folder would allow everything below it).
 fn limit_execution(paths: &[&Path]) -> std::io::Result<()> {
     let mut files = Vec::new();
     for path in paths {
@@ -336,6 +364,11 @@ fn limit_execution(paths: &[&Path]) -> std::io::Result<()> {
             .read(true)
             .custom_flags(libc::O_PATH)
             .open(&file)?;
+        if !opened.metadata()?.is_file() {
+            return Err(std::io::Error::other(
+                "only a regular file may be allowed to start",
+            ));
+        }
         let rule = PathBeneathAttr {
             allowed_access: ACCESS_FS_EXECUTE,
             parent_fd: opened.as_raw_fd(),
@@ -355,7 +388,8 @@ fn limit_execution(paths: &[&Path]) -> std::io::Result<()> {
         }
     }
     // SAFETY: prctl with these integer arguments only sets this thread's no-new-privileges bit.
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+    let (on, unused) = (1 as libc::c_ulong, 0 as libc::c_ulong);
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, on, unused, unused, unused) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     // SAFETY: ruleset is a live Landlock ruleset descriptor.
@@ -789,6 +823,20 @@ mod tests {
                 .to_string()
                 .starts_with("usage")
         );
+    }
+
+    #[test]
+    fn a_launch_needs_landlock_then_the_starter() {
+        let refused = |result: voice_core::error::Result<PathBuf>, message: &str| {
+            assert!(
+                matches!(result, Err(voice_core::error::Error::Invalid(found)) if found == message)
+            );
+        };
+        let starter = || Some(PathBuf::from("/opt/invented/voice-sandbox-start"));
+        refused(starter_for(0, starter()), crate::text::LANDLOCK_MISSING);
+        refused(starter_for(0, None), crate::text::LANDLOCK_MISSING);
+        refused(starter_for(1, None), crate::text::STARTER_MISSING);
+        assert_eq!(starter_for(1, starter()).unwrap(), starter().unwrap());
     }
 
     #[test]

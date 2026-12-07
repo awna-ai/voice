@@ -1769,6 +1769,7 @@ int main(int argc, char **argv) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
     DIR *listing = opendir("/proc/self/fd");
@@ -1780,15 +1781,21 @@ int main(int argc, char **argv) {
     }
     printf("\n");
     closedir(listing);
+    long key = syscall(SYS_keyctl, 10, -3, "user", "vl13c-invented-decoy", 0);
+    printf("key %d\n", key < 0 ? errno : 0);
     fflush(stdout);
     char *env[] = {"/usr/bin/env", "true", NULL};
     execv(env[0], env);
     printf("env %d\n", errno);
-    char *sh[] = {"/bin/sh", "-c", "true", NULL};
-    execv(sh[0], sh);
-    printf("sh %d\n", errno);
     fflush(stdout);
-    if (argc > 3 && strcmp(argv[3], "bash") == 0) {
+    int signing_in = argc > 3 && strcmp(argv[3], "bash") == 0;
+    if (!signing_in) {
+        char *sh[] = {"/bin/sh", "-c", "true", NULL};
+        execv(sh[0], sh);
+        printf("sh %d\n", errno);
+    }
+    fflush(stdout);
+    if (signing_in) {
         char *bash[] = {"/bin/bash", "-c", "echo bash ran", NULL};
         execv(bash[0], bash);
         printf("bash %d\n", errno);
@@ -1814,6 +1821,27 @@ int main(int argc, char **argv) {
             "open the folder: {}",
             std::io::Error::last_os_error()
         );
+        // An invented key in a session keyring of this test's own, which the child must not reach.
+        // SAFETY: both calls take live, null-terminated strings and a buffer of the length given.
+        unsafe {
+            assert!(
+                libc::syscall(libc::SYS_keyctl, 1, c"vl13c-invented-session".as_ptr()) > 0,
+                "join a session keyring: {}",
+                std::io::Error::last_os_error()
+            );
+            assert!(
+                libc::syscall(
+                    libc::SYS_add_key,
+                    c"user".as_ptr(),
+                    c"vl13c-invented-decoy".as_ptr(),
+                    c"decoy".as_ptr(),
+                    5usize,
+                    -3,
+                ) > 0,
+                "add the decoy key: {}",
+                std::io::Error::last_os_error()
+            );
+        }
         let lines = |sign_in: bool, mode: &str| {
             let launch = Launch::new(
                 &program,
@@ -1832,27 +1860,68 @@ int main(int argc, char **argv) {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
-        let eacces = libc::EACCES;
+        let (eacces, enokey) = (libc::EACCES, libc::ENOKEY);
         assert_eq!(
             lines(false, "plain"),
             [
                 "fds 0 1 2".to_owned(),
+                format!("key {enokey}"),
                 format!("env {eacces}"),
                 format!("sh {eacces}")
             ]
         );
-        // While signing in, the helper's /bin/bash may start, and still nothing else.
+        // While signing in, the helper's /bin/bash may start, and still nothing else. (Where
+        // /bin/sh is bash itself it may start too, so the probe doesn't try it here.)
         assert_eq!(
             lines(true, "bash"),
             [
                 "fds 0 1 2".to_owned(),
+                format!("key {enokey}"),
                 format!("env {eacces}"),
-                format!("sh {eacces}"),
                 "bash ran".to_owned()
             ]
         );
         // SAFETY: open is the descriptor opened above and not yet closed.
         unsafe { libc::close(open) };
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_starter_refuses_rather_than_start_the_program_looser() {
+        if sandbox::landlock_abi() < 1 {
+            let skip = "launch: skipped, this kernel has no Landlock";
+            assert!(
+                std::env::var("VOICE_REQUIRE_SANDBOX").as_deref() != Ok("1"),
+                "{skip}"
+            );
+            eprintln!("{skip}");
+            return;
+        }
+        let starter = |arguments: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_voice-sandbox-start"))
+                .args(arguments)
+                .output()
+                .unwrap();
+            (
+                output.status.code(),
+                String::from_utf8(output.stdout).unwrap(),
+            )
+        };
+        assert_eq!(
+            starter(&["--", "/bin/echo", "ran"]),
+            (Some(0), "ran\n".to_owned())
+        );
+        // A folder may not be allowed (a rule on it would allow all below it): nothing starts.
+        assert_eq!(
+            starter(&["--allow", "/usr", "--", "/bin/echo", "ran"]),
+            (Some(126), String::new())
+        );
+        // env may start; the echo it starts may not.
+        assert_eq!(
+            starter(&["--", "/usr/bin/env", "/bin/echo", "ran"]),
+            (Some(126), String::new())
+        );
+        assert_eq!(starter(&["/bin/echo", "ran"]), (Some(126), String::new()));
     }
 
     /// Whether this computer can run bubblewrap with the launch's own namespace flags.

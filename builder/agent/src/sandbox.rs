@@ -252,10 +252,7 @@ impl Launch {
                 return Err(invalid(text::BWRAP_MISSING));
             }
             // Never run looser: without Landlock the child could start any program it can see.
-            if landlock_abi() < 1 {
-                return Err(invalid(text::LANDLOCK_MISSING));
-            }
-            start_program().ok_or_else(|| invalid(text::STARTER_MISSING))?
+            linux::starter_for(landlock_abi(), start_program())?
         };
         private_folder(profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
         let profile = fs::canonicalize(profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
