@@ -2,6 +2,34 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF36: a fenced or follow path starting with two slashes is refused (2026-12-06, lane: V1)
+
+- **Status: built and verified, not landed yet.** Commits `84210072` (brief) and `74ebb5ea` (code and tests), on
+  `lane-v1/VF36`. The full `bash scripts/ci-local.sh` did not fit in the run that built it, so the next session runs
+  it and lands.
+- **What changed:** `refuse_fence_links` in `scripts/crew_decisions.py` refuses a `fenced` or `follow` value whose
+  absolute form keeps a two-slash anchor, in one sentence that names the value and the fix, right after its `..`
+  check and before any probe. Python keeps exactly two leading slashes as a path's anchor, so such a fence never
+  matched the one-slash path and fenced nothing. `~//x` and `///x` still load (their anchor is `/`).
+- **Settled at pickup** (brief `plans/briefs/VF36-two-slash-fences.md`): the check sits in `refuse_fence_links`,
+  where the `..` and Mac-alias refusals already are, not in `check_compartments`' shape check; compartment
+  `folders` and `hub.paths` are out of scope (they are not fences).
+- **Who built it:** Claude, directly. Codex is at a hard usage limit until 2026-12-10.
+- **Verified (measured, Mimi):** red first (3 subtests: `//` and the follow value loaded, `//tmp/vf36-box` got the
+  link sentence); green, with the three-slash control and `test_follow_validation_before_any_probe`. Mutations
+  through `mutate-check.sh`, all killed: the anchor test disabled, the follow call removed, the fenced call removed.
+  Live through the CLI with an invented member and a real (non-link) folder: on `main`, `where --cwd <fence>/notes`
+  with the fence written `//…` printed `p:box` and exited 0 (not fenced); on this branch it exits 2 with the new
+  sentence.
+- **Security review** (diff `scripts/crew_decisions.py | 10`, `tests/crew_decisions_test.py | 23`): no blocking
+  findings. Two infos, accepted: when `HOME` itself starts with `//`, a correct `~/x` is refused with a sentence that
+  blames the value (it fails closed, and the setup is exotic); a `//` entry in compartment `folders` or `hub.paths`
+  still loads and misroutes to `p:<project>` (not a fence escape, and outside this card).
+- **Verifier (Fable):** PASS, no must-fix or should-fix. She ran 24 direct load cases with `os.lstat` counted, two
+  scratch reverts and the `FenceLinks` class (91 tests, 1 skipped).
+- **Not verified:** the whole `tests.crew_decisions_test` file (its run hit the 10-minute background limit) and the
+  full `ci-local.sh`, both owed before the land.
+
 ## VL1.1: spike, bubblewrap in place of Seatbelt (2026-12-06, lane: V1)
 
 - **Status: built and verified; landing.** Commits `1b02c99a` (the spike record), `b796f8d1` (fix-up 1, from the
