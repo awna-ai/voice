@@ -192,37 +192,43 @@ fn elf(class: u8, data: u8, kind: u16, machine: u16) -> Vec<u8> {
 #[test]
 fn resolves_only_native_regular_programs() {
     let scratch = Scratch::new();
-    let mut refused = vec![
+    let plain = vec![
         ("script", b"#!/bin/sh\nexit 0\n".to_vec()),
         ("short", b"xx".to_vec()),
         ("empty", b"".to_vec()),
         ("elf", b"\x7fELF".to_vec()),
         ("other", b"abcd".to_vec()),
     ];
-    let mut accepted = vec![
+    let mach_o = vec![
         ("macho", b"\xcf\xfa\xed\xfe".to_vec()),
         ("universal", b"\xca\xfe\xba\xbe".to_vec()),
         ("universal64", b"\xca\xfe\xba\xbf".to_vec()),
     ];
+    #[cfg(not(target_os = "linux"))]
+    let (refused, accepted) = (plain, mach_o);
     #[cfg(target_os = "linux")]
-    {
+    let (refused, accepted) = {
         let (own, other) = if cfg!(target_arch = "x86_64") {
             (62, 183)
         } else {
             (183, 62)
         };
-        refused.append(&mut accepted);
+        let mut refused = plain;
+        refused.extend(mach_o);
         refused.extend([
             ("other-machine", elf(2, 1, 2, other)),
             ("32-bit", elf(1, 1, 2, own)),
             ("big-endian", elf(2, 2, 2, own)),
             ("relocatable", elf(2, 1, 1, own)),
         ]);
-        accepted = vec![
-            ("executable", elf(2, 1, 2, own)),
-            ("shared", elf(2, 1, 3, own)),
-        ];
-    }
+        (
+            refused,
+            vec![
+                ("executable", elf(2, 1, 2, own)),
+                ("shared", elf(2, 1, 3, own)),
+            ],
+        )
+    };
     for (name, bytes) in &refused {
         invalid(
             sandbox::resolve_program(&scratch.program(name, bytes)),
