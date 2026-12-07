@@ -4,10 +4,11 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL1.3c: only the program may start, inherited descriptors closed, and the system-call filter ruling, on Linux (2026-12-07, lane: V1)
 
-- **Status:** built; fix-up 4 not yet verified (the run ended first); commits `5a54e044` (brief), `c8517f7c` (code, tests and the `.ai/SECURITY.md` row)
+- **Status:** built and verified; commits `5a54e044` (brief), `c8517f7c` (code, tests and the `.ai/SECURITY.md` row)
   and `bd47df9a` (fix-up 1, the reviews' findings) and `ceb7fab2` (fix-up 2, the repeat Verifier's must-fix) on
   `lane-v1/VL1.3c`, then `57897757` (fix-up 3, the third pass's must-fix) and fix-up 4 (the fourth pass's
-  must-fix, the commit after `57897757`). Card `IDgzbEsR`. Written by Claude (Codex
+  must-fix, `e58ced18`), then fix-up 5 (records only: the fifth pass's should-fixes and the second review's lows).
+  Card `IDgzbEsR`. Written by Claude (Codex
   at her usage limit until 2026-12-10).
 - **What it does:** bubblewrap now runs Voice's own `voice-sandbox-start` (a new binary in `voice-agent`, found
   beside Voice's other programs) before the program. It is bound read-only after the program. Inside, it:
@@ -44,12 +45,12 @@ One record per slice, newest first. Paraphrase only; no real person.
     - the units for the loader parser, the starter's arguments, `starter_for` and the filter (interpreted).
   - Clippy `-D warnings` clean there. Mac: `cargo test --locked -p voice-agent` all passed.
   - Mutations through `mutate-check.sh` on the server: 17 of 18 killed (also: crypto socket allowed, every socket
-    refused, io_uring allowed).
-  - Real Claude Code 2.1.292 (`--version`) starts under the starter with the whole filter, io_uring refused. Killed: no `close_range`, no Landlock, no
+    refused, io_uring allowed). Killed: no `close_range`, no Landlock, no
     loader allowed, bash not allowed, starter not bound, the Landlock check forced, no keyring join, the starter's
     Landlock error ignored, a folder allowed, the Landlock check off, no filter, `keyctl` allowed, `add_key`
     allowed, other tables allowed. Survived (accepted): ignoring a failed keyring join, which a healthy kernel
     never returns.
+  - Real Claude Code 2.1.292 (`--version`) starts under the starter with the whole filter, io_uring refused.
 - **Gates:**
   - **Security review** (a sub-agent, Opus) on `origin/main...c8517f7c` (8 files, +652 −26): no critical or high.
     - Medium: the session keyring carried into the sandbox. Confirmed by measurement (a decoy key read inside),
@@ -78,10 +79,32 @@ One record per slice, newest first. Paraphrase only; no real person.
     `IORING_OP_SOCKET` made an `AF_ALG` socket that the filter never saw, and a key was read by serial again (three
     times). Fixed in fix-up 4: the filter refuses `io_uring_setup`, `io_uring_enter` and `io_uring_register`; the
     probe tries `io_uring_setup`.
-  - **Fifth Verifier pass** (Opus) on fix-up 4: owed, then the land.
+  - **Fifth Verifier pass** (Opus) on `57897757..e58ced18`: PASS-WITH-SHOULD-FIX, no must-fix, no new key route.
+    She traced the filter's 15 instructions; a mutation of the io_uring rule failed both the unit test and the live
+    probe line (which tells only on a host with `io_uring_disabled=0`, as the build server has); the full
+    `voice-agent` suite (229 tests), clippy and fmt passed on the build server. Under the real starter she tried
+    about 25 routes with a made-up key in a throwaway keyring (BPF, perf events, `AF_KEY`, RXRPC by name, mounts,
+    x32, `int $0x80`, bwrap's pid 1 through `pidfd_getfd`, ptrace and `process_vm_readv`): none open; Claude Code
+    2.1.292 `--version` still starts. Should-fixes, all records, fixed in fix-up 5: `.ai/SECURITY.md` named the
+    filter test by its old name and left io_uring out of the probe sentence; the filesystem-encryption call
+    `FS_IOC_ADD_ENCRYPTION_KEY` takes a key serial and is now named as an accepted gap (it takes only an
+    `fscrypt-provisioning` key, which it can use and not read; `EOPNOTSUPP` on the server's ext4); this record's
+    mutation and Claude Code sentences were run together.
+  - **Second security review** (a sub-agent, Opus) on the whole item, `origin/main...e58ced18` (9 files, +1021 −26):
+    no critical, high or medium. Three lows, none fixed in code; the first two are recorded in `.ai/SECURITY.md` in
+    fix-up 5:
+    `/proc/1/fd` might reach descriptors bwrap itself holds (the fifth pass measured `/proc/1/mem` and
+    `/proc/1/environ` refused, and `/proc/1/fd` passes the same read check; reasoned, not run); while signing in on
+    a given run folder, another launch's child could swap the helper before the starter allows it (reasoned; adds
+    nothing to the accepted loader route); and the starter is trusted by its place beside Voice, which is equal trust
+    with Voice itself (no action).
 - **Not verified:** a real Claude Code run under the starter (no network until VL1.4); a real sign-in (VL1.5);
   Ubuntu (VL1.2); aarch64; a kernel truly without Landlock (the Verifier simulated one); `voice-api` doesn't build
-  on Linux (VL1.6), so its sentence test runs on the Mac only.
+  on Linux (VL1.6), so its sentence test runs on the Mac only. Also: a host with `io_uring_disabled` 1 or 2, an
+  encrypt-enabled filesystem, and hosts with looser `unprivileged_bpf_disabled` or `perf_event_paranoid`.
+- **Skills Review:** ✅ security-and-hardening (five Verifier passes, two reviews, every key route measured) ·
+  ✅ tdd-skill (red live probe per route, mutations killed) · ✅ source-driven-development (kernel source for the
+  routes) · ⚠️ orchestration: four passes each found a new route; a route sweep in the first pass would have saved three.
 
 ## VL1.3b: the password-and-key masks at launch, on Linux (2026-12-07, lane: V1)
 
