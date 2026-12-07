@@ -77,6 +77,9 @@ pub struct Launch {
     /// The starter bubblewrap runs first (VL1.3c).
     #[cfg(target_os = "linux")]
     starter: PathBuf,
+    /// Voice's end of the egress bridge (VL1.4); none for a direct launch.
+    #[cfg(target_os = "linux")]
+    relay: Option<linux::Relay>,
 }
 
 /// The sign-in link, as the helper left it.
@@ -292,6 +295,8 @@ impl Launch {
             masks: Vec::new(),
             #[cfg(target_os = "linux")]
             starter,
+            #[cfg(target_os = "linux")]
+            relay: None,
         };
         if sign_in {
             let mut helper = OpenOptions::new()
@@ -312,6 +317,15 @@ impl Launch {
                 .write_all(HELPER_SCRIPT.as_bytes())
                 .map_err(|_| invalid(text::RUN_FOLDER_FAILED))?;
         }
+        // The sandbox has no network of its own; the bridge reaches the proxy through this.
+        #[cfg(target_os = "linux")]
+        if !direct {
+            let socket = launch.run.join(linux::egress_socket_name());
+            launch.relay = Some(
+                linux::Relay::start(&socket, proxy_port)
+                    .map_err(|_| invalid(text::PROXY_FAILED))?,
+            );
+        }
         // Last, once the helper is in place: what exists now is what bubblewrap covers.
         #[cfg(target_os = "linux")]
         if !direct {
@@ -322,6 +336,12 @@ impl Launch {
 
     pub fn run_folder(&self) -> &Path {
         &self.run
+    }
+
+    /// The egress relay's socket in the run folder (VL1.4); none for a direct launch.
+    #[cfg(target_os = "linux")]
+    pub fn egress_socket(&self) -> Option<&Path> {
+        self.relay.as_ref().map(linux::Relay::socket)
     }
 
     /// The sandboxed command, in the run folder, with only its own environment.
@@ -359,6 +379,7 @@ impl Launch {
                 &self.program,
                 &self.run,
                 self.sign_in,
+                self.egress_socket().map(|socket| (self.port, socket)),
             ));
         command
     }
@@ -458,6 +479,9 @@ impl Launch {
 
 impl Drop for Launch {
     fn drop(&mut self) {
+        // The relay first: it stops relaying and removes its socket before its folder goes.
+        #[cfg(target_os = "linux")]
+        drop(self.relay.take());
         if self.fresh {
             let _ = fs::remove_dir_all(&self.run);
         } else if self.clean_given {

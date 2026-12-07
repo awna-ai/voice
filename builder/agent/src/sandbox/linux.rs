@@ -1,22 +1,32 @@
 //! Linux's sandbox: bubblewrap with the argument list the VL1.1 spike measured against each rule
 //! of claude-code.sb (docs/spikes/VL1-linux-sandbox.md), narrowed as that spike asks, with the
-//! password-and-key masks (VL1.3b) and the starter that limits what may start (VL1.3c). The
-//! egress bridge (VL1.4) and the sign-in callback (VL1.5) are not here yet: until VL1.4 the
-//! sandbox has no network at all.
+//! password-and-key masks (VL1.3b), the starter that limits what may start (VL1.3c) and the
+//! egress bridge (VL1.4): the sandbox has no network but its own `lo`, where the starter's bridge
+//! listens on the proxy's port and copies each connection over a socket in the run folder to
+//! Voice's relay, which copies it on to the egress proxy. The sign-in callback (VL1.5) is not here
+//! yet.
 
 use super::HELPER;
 use std::{
     ffi::{CString, OsStr, OsString},
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom, Write},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::{OpenOptionsExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
         },
     },
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 use voice_core::deny::DenyList;
 
@@ -206,14 +216,28 @@ fn bind(arguments: &mut Vec<OsString>, flag: &str, path: &Path) {
 pub const STARTER: &str = "voice-sandbox-start";
 
 /// What bubblewrap runs after `--`: the starter, the programs it may start besides the program
-/// (while signing in, the helper and the `/bin/bash` it names, as claude-code.sb allows), then
-/// the program. Only paths: this list is readable inside the sandbox too.
-pub fn start_arguments(starter: &Path, program: &Path, run: &Path, sign_in: bool) -> Vec<OsString> {
+/// (while signing in, the helper and the `/bin/bash` it names, as claude-code.sb allows), the
+/// egress bridge's port and socket (VL1.4), then the program. Only paths and a port: this list is
+/// readable inside the sandbox too.
+pub fn start_arguments(
+    starter: &Path,
+    program: &Path,
+    run: &Path,
+    sign_in: bool,
+    bridge: Option<(u16, &Path)>,
+) -> Vec<OsString> {
     let mut arguments = vec![starter.as_os_str().to_owned()];
     if sign_in {
         for allowed in [run.join(HELPER).as_path(), Path::new("/bin/bash")] {
             arguments.extend(["--allow".into(), allowed.as_os_str().to_owned()]);
         }
+    }
+    if let Some((port, socket)) = bridge {
+        arguments.extend([
+            "--bridge".into(),
+            port.to_string().into(),
+            socket.as_os_str().to_owned(),
+        ]);
     }
     arguments.extend(["--".into(), program.as_os_str().to_owned()]);
     arguments
@@ -226,11 +250,17 @@ pub fn start_arguments(starter: &Path, program: &Path, run: &Path, sign_in: bool
 /// names be started from then on (Landlock's execute right, which must come after bubblewrap's
 /// mounts: Landlock forbids mounting); refuse every keyring call from then on (a seccomp filter:
 /// the person's keyrings stay reachable by serial number from inside the user namespace); then
-/// become the program. Returns only on failure, and then nothing has started.
+/// start the egress bridge, which shares all of that (VL1.4); then become the program. Returns
+/// only on failure, and then nothing has started.
 pub fn start(arguments: &[OsString]) -> std::io::Error {
-    let Some((allowed, program)) = parse_start(arguments) else {
+    let Some(Start {
+        allowed,
+        bridge,
+        program,
+    }) = parse_start(arguments)
+    else {
         return std::io::Error::other(
-            "usage: voice-sandbox-start [--allow <path>]... -- <program> [<argument>]...",
+            "usage: voice-sandbox-start [--allow <path>]... [--bridge <port> <socket>] -- <program> [<argument>]...",
         );
     };
     // SAFETY: close_range takes three integers and touches only this process's descriptors.
@@ -261,6 +291,11 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
     else {
         return std::io::Error::other("an argument has a null byte");
     };
+    if let Some((port, socket)) = bridge
+        && let Err(error) = start_bridge(port, socket)
+    {
+        return error;
+    }
     let mut pointers: Vec<*const libc::c_char> = program.iter().map(|a| a.as_ptr()).collect();
     pointers.push(std::ptr::null());
     // SAFETY: pointers is a null-terminated array of live, null-terminated strings; execv keeps
@@ -269,8 +304,15 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
     std::io::Error::last_os_error()
 }
 
-fn parse_start(arguments: &[OsString]) -> Option<(Vec<&OsStr>, &[OsString])> {
+struct Start<'a> {
+    allowed: Vec<&'a OsStr>,
+    bridge: Option<(u16, &'a Path)>,
+    program: &'a [OsString],
+}
+
+fn parse_start(arguments: &[OsString]) -> Option<Start<'_>> {
     let mut allowed = Vec::new();
+    let mut bridge = None;
     let mut rest = arguments;
     loop {
         match rest {
@@ -278,13 +320,251 @@ fn parse_start(arguments: &[OsString]) -> Option<(Vec<&OsStr>, &[OsString])> {
                 allowed.push(path.as_os_str());
                 rest = more;
             }
+            [flag, port, socket, more @ ..]
+                if flag == "--bridge" && bridge.is_none() && Path::new(socket).is_absolute() =>
+            {
+                bridge = Some((parse_port(port)?, Path::new(socket.as_os_str())));
+                rest = more;
+            }
             [end, program @ ..]
                 if end == "--" && program.first().is_some_and(|p| Path::new(p).is_absolute()) =>
             {
-                return Some((allowed, program));
+                return Some(Start {
+                    allowed,
+                    bridge,
+                    program,
+                });
             }
             _ => return None,
         }
+    }
+}
+
+/// A port as `start_arguments` writes one: 1 to 65535 in decimal, with no leading zero.
+fn parse_port(text: &OsStr) -> Option<u16> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes[0] == b'0' || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()?.parse().ok()
+}
+
+/// The egress bridge, inside the sandbox: listen on the proxy's port on the sandbox's own `lo`,
+/// then fork. The child copies each connection to Voice's relay over the socket; the parent goes
+/// on to become the program, so the program stays bubblewrap's child and its exit status is the
+/// launch's. The listener is close-on-exec, so the program never holds it.
+fn start_bridge(port: u16, socket: &Path) -> std::io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    // SAFETY: the starter is single-threaded, so the child may go on running ordinary code.
+    match unsafe { libc::fork() } {
+        -1 => Err(std::io::Error::last_os_error()),
+        0 => {
+            // SAFETY: PR_SET_PDEATHSIG takes a signal number; the rest are unused and zero. When
+            // the program ends, so does the bridge (and bubblewrap's exit ends it in any case).
+            unsafe {
+                libc::prctl(
+                    libc::PR_SET_PDEATHSIG,
+                    libc::SIGKILL as libc::c_ulong,
+                    0 as libc::c_ulong,
+                    0 as libc::c_ulong,
+                    0 as libc::c_ulong,
+                )
+            };
+            quiet_standard_descriptors();
+            serve_bridge(&listener, socket);
+            // SAFETY: _exit ends this child at once, running nothing of the parent's.
+            unsafe { libc::_exit(0) }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The bridge never writes, and must not hold the program's input or output open.
+fn quiet_standard_descriptors() {
+    if let Ok(null) = OpenOptions::new().read(true).write(true).open("/dev/null") {
+        for target in 0..3 {
+            // SAFETY: dup2 onto 0, 1 and 2 replaces only those descriptors with /dev/null.
+            unsafe { libc::dup2(null.as_raw_fd(), target) };
+        }
+    }
+}
+
+fn serve_bridge(listener: &TcpListener, socket: &Path) {
+    loop {
+        let client = match listener.accept() {
+            Ok((client, _)) => client,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            // Out of descriptors, say: wait, rather than spin.
+            Err(_) => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+        };
+        let socket = socket.to_owned();
+        let _ = thread::Builder::new().spawn(move || {
+            if let Ok(relay) = through_folder(&socket, |short| UnixStream::connect(short)) {
+                copy_both_ways(client, relay);
+            }
+        });
+    }
+}
+
+/// A Unix socket's address holds at most 108 bytes, and a run folder's path can be longer; through
+/// the folder's own descriptor in `/proc/self/fd` the address stays short.
+fn through_folder<T>(socket: &Path, call: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return Err(io::Error::other("a socket needs a folder and a name"));
+    };
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(folder)?;
+    let mut short = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+    short.push(name);
+    call(&short)
+}
+
+/// One end of a copied connection.
+trait End: Read + Write + Send + Sized + 'static {
+    fn twin(&self) -> io::Result<Self>;
+    fn close_write(&self);
+}
+
+impl End for TcpStream {
+    fn twin(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+    fn close_write(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+}
+
+impl End for UnixStream {
+    fn twin(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+    fn close_write(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+}
+
+/// Copies each way until that way ends, then passes the end on; returns when both have ended.
+fn copy_both_ways<A: End, B: End>(mut a: A, mut b: B) {
+    let (Ok(mut a_twin), Ok(mut b_twin)) = (a.twin(), b.twin()) else {
+        return;
+    };
+    let Ok(forward) = thread::Builder::new().spawn(move || {
+        let _ = io::copy(&mut a_twin, &mut b_twin);
+        b_twin.close_write();
+    }) else {
+        return;
+    };
+    let _ = io::copy(&mut b, &mut a);
+    a.close_write();
+    let _ = forward.join();
+}
+
+/// At most this many connections are relayed at once; the proxy has its own caps, and this one
+/// stops a child from making Voice start threads without end.
+const RELAYED: usize = 64;
+
+static SOCKETS: AtomicU64 = AtomicU64::new(0);
+
+/// The egress socket's name in a run folder: unique to this launch, so two launches on one given
+/// run folder never share or remove each other's.
+pub(crate) fn egress_socket_name() -> String {
+    format!(
+        "egress-{}-{}.sock",
+        std::process::id(),
+        SOCKETS.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Voice's end of the egress bridge (VL1.4): a socket in the run folder, mode 0600, whose every
+/// connection is copied to the egress proxy on the host's `127.0.0.1`, where the proxy's host
+/// allow-list decides it. It copies bytes and judges nothing.
+pub(crate) struct Relay {
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+    accept: Option<JoinHandle<()>>,
+}
+
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Relay {
+    /// Binds `socket` (which must not exist) and starts relaying to `127.0.0.1:<proxy_port>`.
+    pub(crate) fn start(socket: &Path, proxy_port: u16) -> io::Result<Relay> {
+        let listener = through_folder(socket, |short| UnixListener::bind(short))?;
+        let started = (|| {
+            // The run folder is private already, so the moment before this exposes nothing.
+            fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+            // Polled, never woken by a connection: the child can replace the socket's name.
+            listener.set_nonblocking(true)?;
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = stop.clone();
+            let accept =
+                thread::Builder::new().spawn(move || relay(&listener, proxy_port, &flag))?;
+            Ok((stop, accept))
+        })();
+        match started {
+            Ok((stop, accept)) => Ok(Relay {
+                socket: socket.to_owned(),
+                stop,
+                accept: Some(accept),
+            }),
+            Err(error) => {
+                let _ = fs::remove_file(socket);
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
+    }
+}
+
+fn relay(listener: &UnixListener, proxy_port: u16, stop: &AtomicBool) {
+    let live = Arc::new(AtomicUsize::new(0));
+    while !stop.load(Ordering::SeqCst) {
+        let client = match listener.accept() {
+            Ok((client, _)) => client,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+        };
+        if client.set_nonblocking(false).is_err() {
+            continue;
+        }
+        if live.fetch_add(1, Ordering::SeqCst) >= RELAYED {
+            live.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let slot = Slot(live.clone());
+        // If spawning fails, dropping the closure closes the client and gives back the slot.
+        let _ = thread::Builder::new().spawn(move || {
+            let _slot = slot;
+            if let Ok(proxy) = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy_port)) {
+                copy_both_ways(client, proxy);
+            }
+        });
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.join();
+        }
+        let _ = fs::remove_file(&self.socket);
     }
 }
 
@@ -866,13 +1146,16 @@ mod tests {
         let words = |text: &[&str]| text.iter().map(OsString::from).collect::<Vec<_>>();
         let parsed = |text: &[&str]| {
             let arguments = words(text);
-            parse_start(&arguments).map(|(allowed, program)| {
+            parse_start(&arguments).map(|start| {
+                assert_eq!(start.bridge, None);
                 (
-                    allowed
+                    start
+                        .allowed
                         .iter()
                         .map(|a| a.to_str().unwrap().to_owned())
                         .collect::<Vec<_>>(),
-                    program
+                    start
+                        .program
                         .iter()
                         .map(|a| a.to_str().unwrap().to_owned())
                         .collect::<Vec<_>>(),
@@ -903,6 +1186,166 @@ mod tests {
                 .to_string()
                 .starts_with("usage")
         );
+    }
+
+    #[test]
+    fn the_starter_takes_one_bridge_with_a_plain_port_and_an_absolute_socket() {
+        let words = |text: &[&str]| text.iter().map(OsString::from).collect::<Vec<_>>();
+        let bridge = |text: &[&str]| {
+            let arguments = words(text);
+            parse_start(&arguments).map(|start| {
+                (
+                    start.bridge.map(|(port, socket)| (port, socket.to_owned())),
+                    start.allowed.len(),
+                    start.program.len(),
+                )
+            })
+        };
+        assert_eq!(
+            bridge(&[
+                "--allow",
+                "/a",
+                "--bridge",
+                "8080",
+                "/r/e.sock",
+                "--",
+                "/p",
+                "x"
+            ]),
+            Some((Some((8080, PathBuf::from("/r/e.sock"))), 1, 2))
+        );
+        assert_eq!(
+            bridge(&["--bridge", "65535", "/s", "--", "/p"]),
+            Some((Some((65535, PathBuf::from("/s"))), 0, 1))
+        );
+        assert_eq!(
+            bridge(&["--bridge", "1", "/s", "--", "/p"])
+                .unwrap()
+                .0
+                .unwrap()
+                .0,
+            1
+        );
+        for bad in [
+            &["--bridge", "0", "/s", "--", "/p"][..],
+            &["--bridge", "65536", "/s", "--", "/p"],
+            &["--bridge", "080", "/s", "--", "/p"],
+            &["--bridge", "+80", "/s", "--", "/p"],
+            &["--bridge", "", "/s", "--", "/p"],
+            &["--bridge", "80", "s", "--", "/p"],
+            &["--bridge", "80", "--", "/p"],
+            &["--bridge", "80", "/s", "--bridge", "81", "/t", "--", "/p"],
+        ] {
+            assert_eq!(bridge(bad), None, "{bad:?}");
+        }
+        let socket = Path::new("/home/someone/app/runs/1-2-3/egress-1-0.sock");
+        assert_eq!(
+            start_arguments(
+                Path::new("/s"),
+                Path::new("/p"),
+                Path::new("/r"),
+                false,
+                Some((4321, socket))
+            ),
+            words(&[
+                "/s",
+                "--bridge",
+                "4321",
+                "/home/someone/app/runs/1-2-3/egress-1-0.sock",
+                "--",
+                "/p"
+            ])
+        );
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "voice-relay-test-{}-{}",
+                std::process::id(),
+                SOCKETS.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            Folder(path)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A stand-in proxy that echoes each connection and counts them.
+    fn echo() -> (u16, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                seen.fetch_add(1, Ordering::SeqCst);
+                thread::spawn(move || {
+                    let mut reader = stream.try_clone().unwrap();
+                    let _ = io::copy(&mut reader, &mut stream);
+                });
+            }
+        });
+        (port, count)
+    }
+
+    #[test]
+    fn the_relay_copies_to_the_proxy_through_a_private_socket_and_removes_it() {
+        let folder = Folder::new();
+        let (port, _) = echo();
+        let socket = folder.0.join(egress_socket_name());
+        let relay = Relay::start(&socket, port).unwrap();
+        assert_eq!(relay.socket(), socket);
+        let mode = fs::symlink_metadata(&socket).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let mut client = UnixStream::connect(&socket).unwrap();
+        client
+            .write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+            .unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut back = Vec::new();
+        client.read_to_end(&mut back).unwrap();
+        assert_eq!(back, b"CONNECT example.com:443 HTTP/1.1\r\n\r\n");
+        // A second relay can't take a name in use.
+        assert!(Relay::start(&socket, port).is_err());
+        assert!(socket.exists());
+        drop(relay);
+        assert!(!socket.exists());
+        assert_ne!(egress_socket_name(), egress_socket_name());
+    }
+
+    #[test]
+    fn the_relay_closes_a_connection_past_its_cap_without_reaching_the_proxy() {
+        let folder = Folder::new();
+        let (port, count) = echo();
+        let socket = folder.0.join(egress_socket_name());
+        let _relay = Relay::start(&socket, port).unwrap();
+        let mut held = Vec::new();
+        for _ in 0..RELAYED {
+            let mut client = UnixStream::connect(&socket).unwrap();
+            client.write_all(b"x").unwrap();
+            let mut byte = [0];
+            client.read_exact(&mut byte).unwrap();
+            held.push(client);
+        }
+        assert_eq!(count.load(Ordering::SeqCst), RELAYED);
+        let mut extra = UnixStream::connect(&socket).unwrap();
+        extra
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut rest = Vec::new();
+        assert_eq!(extra.read_to_end(&mut rest).unwrap(), 0);
+        assert_eq!(count.load(Ordering::SeqCst), RELAYED);
+        drop(held);
     }
 
     #[test]

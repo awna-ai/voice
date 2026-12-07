@@ -2,6 +2,38 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL1.4: the egress bridge into the Linux sandbox (2026-12-07, lane: V1)
+
+- **Status:** built; reviews owed. Commits `f6313a0f` (brief) and the code commit after it on `lane-v1/VL1.4`.
+  Card `MtTwQu0Y`. Written by Claude (Codex at her usage limit until 2026-12-10).
+- **What it does:** on Linux the sandbox's only way out is a bridge to Voice's egress proxy.
+  1. `Launch::new` (not `direct`) starts a `Relay`: a Unix socket in the run folder, `egress-<pid>-<n>.sock`,
+     mode 0600, unique to the launch. Each connection is copied to the egress proxy on the host's
+     `127.0.0.1:<port>`; at most 64 at once. The relay polls its listener every 10 ms, so the child can't hang
+     Voice by replacing the socket, and dropping the launch stops it and removes the socket.
+  2. The starter takes `--bridge <port> <socket>` (once; port 1 to 65535 with no leading zero; an absolute
+     socket). After the Landlock rule and the seccomp filter, it binds `127.0.0.1:<port>` on the sandbox's own
+     `lo` and forks: the child (dying with its parent, its standard descriptors on `/dev/null`) copies each
+     connection to the socket; the parent becomes the program, as before.
+  3. Neither end parses anything: the proxy's host allow-list decides every connection.
+- **Departure from the brief:** a Unix socket's address holds at most 108 bytes, and the first live run failed
+  because a run folder's path was longer (measured). Both ends now reach the socket through the folder's
+  descriptor (`/proc/self/fd/<n>/<name>`), and the live test's folder is made long on purpose.
+- **Verified (measured, the Debian 13 build server, `ai`, umask 022, from a copy of the working tree):**
+  - `VOICE_REQUIRE_SANDBOX=1 cargo test --locked -p voice-agent -j 2`: all passed. New: the live
+    `the_sandbox_reaches_only_the_egress_proxy_through_the_bridge` (real `Egress::start()`, real bwrap and starter,
+    a C probe: a connect to a public address gives `ENETUNREACH`; a `CONNECT 127.0.0.1:1` sent to the proxy's
+    address comes back `403`; the socket is 0600 and gone after the launch); the relay's units (round trip,
+    mode, name in use refused, socket removed, a connection past the cap closed without reaching the proxy); the
+    bridge's argument units. The earlier live sandbox tests still pass, `fds 0 1 2` included, so the bridge's
+    listener never reaches the program. `egress_descriptors` passed.
+  - Mutations, each killed: the bridge bound on another port, the relay dialling another port, the socket left
+    0644, no cap, a second `--bridge` taken, a leading zero taken.
+  - Clippy `-D warnings` and `cargo fmt --check` clean there.
+- **Not verified:** a real Claude Code request through the bridge to Claude (the live test proves the path with a
+  refused target, never the network); Ubuntu (VL1.2); the Mac build was left to the land's full gate (the Mac
+  was under a load hold).
+
 ## VL1.3c: only the program may start, inherited descriptors closed, and the system-call filter ruling, on Linux (2026-12-07, lane: V1)
 
 - **Status:** built and verified; commits `5a54e044` (brief), `c8517f7c` (code, tests and the `.ai/SECURITY.md` row)

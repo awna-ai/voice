@@ -1398,7 +1398,9 @@ int main(int argc, char **argv) {
         let program = Path::new("/opt/invented/claude");
         let run = Path::new("/home/someone/app/runs/1-2-3");
         assert_eq!(
-            strings(&sandbox::start_arguments(starter, program, run, false)),
+            strings(&sandbox::start_arguments(
+                starter, program, run, false, None
+            )),
             [
                 "/opt/invented/voice-sandbox-start",
                 "--",
@@ -1406,7 +1408,7 @@ int main(int argc, char **argv) {
             ]
         );
         assert_eq!(
-            strings(&sandbox::start_arguments(starter, program, run, true)),
+            strings(&sandbox::start_arguments(starter, program, run, true, None)),
             [
                 "/opt/invented/voice-sandbox-start",
                 "--allow",
@@ -1450,6 +1452,12 @@ int main(int argc, char **argv) {
                 &program,
                 launch.run_folder(),
                 sign_in,
+                Some((
+                    4321,
+                    launch
+                        .egress_socket()
+                        .expect("a sandboxed launch has a relay"),
+                )),
             ));
             expected.extend([
                 "--setting-sources".into(),
