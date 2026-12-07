@@ -1479,7 +1479,9 @@ int main(int argc, char **argv) {
         assert!(!sandbox::has_acl(&folder).unwrap());
         assert!(!sandbox::has_acl(&scratch.0.join("missing")).unwrap());
         // SAFETY: getuid takes no arguments and cannot fail.
-        let me = format!("u:{}:rwx", unsafe { libc::getuid() });
+        // `m::---` keeps the mode 0700: on Linux a named entry otherwise sets the group bits to
+        // the ACL's mask, and the mode check alone would refuse the folder.
+        let me = format!("u:{}:rwx,m::---", unsafe { libc::getuid() });
         let setfacl =
             |args: &[&str], path: &Path| Command::new("setfacl").args(args).arg(path).output();
         match setfacl(&["-m", &me], &folder) {
@@ -1713,8 +1715,11 @@ int main(int argc, char **argv) {
                 })
                 .collect();
             assert_eq!(environment.lines().count(), env.len());
+            // bubblewrap adds only PWD, the folder its --chdir names: the run folder.
+            let mut expected = expected_environment(&launch, &profile, &scratch.0, sign_in);
+            expected.insert("PWD".into(), launch.run_folder().as_os_str().to_owned());
             assert!(
-                env == expected_environment(&launch, &profile, &scratch.0, sign_in),
+                env == expected,
                 "child environment differs from the launch allowlist"
             );
             assert_eq!(
