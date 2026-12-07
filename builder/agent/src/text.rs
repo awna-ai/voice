@@ -413,6 +413,7 @@ pub const MAC_ONLY: &str = if cfg!(target_os = "linux") {
 } else {
     "Voice runs Claude Code inside the Mac's own sandbox, so for now it works on a Mac only."
 };
+pub const BWRAP_MISSING: &str = "Voice runs Claude Code inside a sandbox, and the program it uses for that on Linux, bubblewrap, isn't installed on this computer. Install it (on Ubuntu, run: sudo apt install bubblewrap), then try again.";
 pub const NOT_NATIVE: &str = "This Claude Code is an older kind that runs as a script, which Voice can't run inside its sandbox. Install the current Claude Code (https://code.claude.com/docs/en/setup), then try again.";
 pub const RUN_FOLDER_FAILED: &str = "Voice couldn't set up a folder for Claude Code to work in. Check there's space on this computer, then try again.";
 pub const PROXY_FAILED: &str = "Voice couldn't open the private connection Claude Code uses to reach Claude. Try again; if it keeps happening, restart this computer.";

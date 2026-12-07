@@ -24,6 +24,12 @@ impl Scratch {
                 .as_nanos()
         ));
         fs::create_dir(&path).unwrap();
+        // Private, as Voice's app folder is: on Linux the profile's parent must be (VL1.3a).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         Self(fs::canonicalize(path).unwrap())
     }
 
@@ -170,26 +176,60 @@ fn sign_in_requires_the_claude_code_client_and_local_callback() {
     }
 }
 
+/// A 20-byte ELF header: class, data order, type and machine.
+#[cfg(target_os = "linux")]
+fn elf(class: u8, data: u8, kind: u16, machine: u16) -> Vec<u8> {
+    let mut header = vec![0; 20];
+    header[..4].copy_from_slice(b"\x7fELF");
+    header[4] = class;
+    header[5] = data;
+    header[6] = 1;
+    header[16..18].copy_from_slice(&kind.to_le_bytes());
+    header[18..20].copy_from_slice(&machine.to_le_bytes());
+    header
+}
+
 #[test]
 fn resolves_only_native_regular_programs() {
     let scratch = Scratch::new();
-    for (name, bytes) in [
-        ("script", b"#!/bin/sh\nexit 0\n".as_slice()),
-        ("short", b"xx".as_slice()),
-        ("empty", b"".as_slice()),
-        ("elf", b"\x7fELF".as_slice()),
-        ("other", b"abcd".as_slice()),
-    ] {
+    let mut refused = vec![
+        ("script", b"#!/bin/sh\nexit 0\n".to_vec()),
+        ("short", b"xx".to_vec()),
+        ("empty", b"".to_vec()),
+        ("elf", b"\x7fELF".to_vec()),
+        ("other", b"abcd".to_vec()),
+    ];
+    let mut accepted = vec![
+        ("macho", b"\xcf\xfa\xed\xfe".to_vec()),
+        ("universal", b"\xca\xfe\xba\xbe".to_vec()),
+        ("universal64", b"\xca\xfe\xba\xbf".to_vec()),
+    ];
+    #[cfg(target_os = "linux")]
+    {
+        let (own, other) = if cfg!(target_arch = "x86_64") {
+            (62, 183)
+        } else {
+            (183, 62)
+        };
+        refused.append(&mut accepted);
+        refused.extend([
+            ("other-machine", elf(2, 1, 2, other)),
+            ("32-bit", elf(1, 1, 2, own)),
+            ("big-endian", elf(2, 2, 2, own)),
+            ("relocatable", elf(2, 1, 1, own)),
+        ]);
+        accepted = vec![
+            ("executable", elf(2, 1, 2, own)),
+            ("shared", elf(2, 1, 3, own)),
+        ];
+    }
+    for (name, bytes) in &refused {
         invalid(
             sandbox::resolve_program(&scratch.program(name, bytes)),
             text::NOT_NATIVE,
         );
     }
-    for (name, bytes) in [
-        ("macho", b"\xcf\xfa\xed\xfe"),
-        ("universal", b"\xca\xfe\xba\xbe"),
-        ("universal64", b"\xca\xfe\xba\xbf"),
-    ] {
+    for (name, bytes) in &accepted {
         let program = scratch.program(name, bytes);
         assert_eq!(sandbox::resolve_program(&program).unwrap(), program);
     }
@@ -201,7 +241,7 @@ fn resolves_only_native_regular_programs() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let program = scratch.program("not-executable", b"\xcf\xfa\xed\xfe");
+        let program = scratch.program("not-executable", &accepted[0].1);
         fs::set_permissions(&program, fs::Permissions::from_mode(0o600)).unwrap();
         invalid(sandbox::resolve_program(&program), text::DOES_NOT_RUN);
     }
@@ -215,7 +255,7 @@ fn runs_live_beside_the_profile() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[test]
 fn unsupported_platform_does_nothing_even_for_invalid_inputs() {
     let scratch = Scratch::new();
@@ -233,18 +273,26 @@ fn unsupported_platform_does_nothing_even_for_invalid_inputs() {
     assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod native {
     use super::*;
     use sandbox::{Launch, Link, RunFolder};
+    #[cfg(target_os = "macos")]
+    use std::os::unix::fs::MetadataExt;
     use std::{
         collections::BTreeMap,
         ffi::OsString,
         io::Write,
-        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        os::unix::fs::{PermissionsExt, symlink},
         path::Path,
         process::Command,
     };
+
+    /// The sandbox program this computer's launches run.
+    #[cfg(target_os = "macos")]
+    const SANDBOX: &str = sandbox::SANDBOX_EXEC;
+    #[cfg(target_os = "linux")]
+    const SANDBOX: &str = sandbox::BWRAP;
 
     const HELPER: &str =
         "#!/bin/bash\numask 077\nprintf '%s\\n' \"$1\" > \"${0%/*}/sign-in-link\"\n";
@@ -313,7 +361,7 @@ mod mac {
         );
         assert_eq!(command.get_current_dir(), Some(direct.run_folder()));
         let native_command = native.command(&["x"]);
-        assert_eq!(native_command.get_program(), sandbox::SANDBOX_EXEC);
+        assert_eq!(native_command.get_program(), SANDBOX);
         let environment = |command: &Command| {
             command
                 .get_envs()
@@ -333,6 +381,7 @@ mod mac {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn refuses_a_folder_another_account_owns() {
         let folder = Path::new("/private/var/audit");
@@ -370,6 +419,7 @@ mod mac {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn refuses_a_fresh_run_parent_with_a_non_inheritable_acl() {
         let scratch = Scratch::new();
@@ -403,6 +453,7 @@ mod mac {
         drop(launch(&profile, &scratch.0, RunFolder::Fresh, false));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn refuses_a_fresh_run_that_inherits_an_acl() {
         let scratch = Scratch::new();
@@ -439,16 +490,19 @@ mod mac {
         drop(launch(&profile, &scratch.0, RunFolder::Fresh, false));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn refuses_a_profile_with_an_acl_until_it_is_removed() {
         refuses_a_folder_with_an_acl(true);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn refuses_a_given_run_with_an_acl_until_it_is_removed() {
         refuses_a_folder_with_an_acl(false);
     }
 
+    #[cfg(target_os = "macos")]
     fn refuses_a_folder_with_an_acl(on_profile: bool) {
         let scratch = Scratch::new();
         let profile = profile(&scratch);
@@ -858,6 +912,7 @@ mod mac {
         env
     }
 
+    #[cfg(target_os = "macos")]
     // get_envs() cannot show inherited variables; the live C-program test proves env_clear().
     #[test]
     fn command_has_exact_arguments_directory_and_environment() {
@@ -939,7 +994,7 @@ mod mac {
             (None, "en_US.UTF-8"),
         ] {
             let mut command = Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "mac::language_child", "--nocapture"]);
+            command.args(["--exact", "native::language_child", "--nocapture"]);
             command.env("VOICE_TEST_EXPECT_LANG", expected);
             if let Some(lang) = lang {
                 command.env("LANG", lang);
@@ -951,7 +1006,7 @@ mod mac {
         }
         for (len, expected) in [(64, "a".repeat(64)), (65, "en_US.UTF-8".into())] {
             let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "mac::language_child", "--nocapture"])
+                .args(["--exact", "native::language_child", "--nocapture"])
                 .env("LANG", "a".repeat(len))
                 .env("VOICE_TEST_EXPECT_LANG", expected)
                 .output()
@@ -1080,6 +1135,7 @@ mod mac {
         reader.join().unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     fn available() -> bool {
         let output = Command::new(sandbox::SANDBOX_EXEC)
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
@@ -1097,6 +1153,7 @@ mod mac {
         false
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn real_sandbox_keeps_the_environment_and_hands_over_only_the_sign_in_link() {
         if !available() {
@@ -1188,6 +1245,506 @@ int main(int argc, char **argv) {
                 );
             } else {
                 assert_eq!(output.status.code(), Some(4), "{output:?}");
+                assert!(!launch.run_folder().join(sandbox::LINK).exists());
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    fn strings(arguments: &[OsString]) -> Vec<&str> {
+        arguments
+            .iter()
+            .map(|argument| argument.to_str().unwrap())
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bwrap_arguments_mirror_the_spike_and_bind_only_what_exists() {
+        let program = Path::new("/opt/invented/claude");
+        let profile = Path::new("/home/someone/app/profile");
+        let run = Path::new("/home/someone/app/runs/1-2-3");
+        let start = [
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+            "ALL",
+        ];
+        let end = |sign_in: bool| {
+            let mut end = vec![
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--ro-bind",
+                "/opt/invented/claude",
+                "/opt/invented/claude",
+                "--bind",
+                "/home/someone/app/profile",
+                "/home/someone/app/profile",
+                "--bind",
+                "/home/someone/app/runs/1-2-3",
+                "/home/someone/app/runs/1-2-3",
+            ];
+            if sign_in {
+                end.extend([
+                    "--ro-bind",
+                    "/home/someone/app/runs/1-2-3/open-sign-in",
+                    "/home/someone/app/runs/1-2-3/open-sign-in",
+                ]);
+            }
+            end.extend([
+                "--remount-ro",
+                "/dev",
+                "--remount-ro",
+                "/",
+                "--chdir",
+                "/home/someone/app/runs/1-2-3",
+            ]);
+            end
+        };
+        let all = |_: &Path| true;
+        for sign_in in [false, true] {
+            let mut expected = start.to_vec();
+            for path in [
+                "/usr/bin",
+                "/usr/lib",
+                "/usr/libexec",
+                "/usr/sbin",
+                "/usr/share",
+                "/usr/lib64",
+            ] {
+                expected.extend(["--ro-bind", path, path]);
+            }
+            expected.extend([
+                "--symlink",
+                "usr/bin",
+                "/bin",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/sbin",
+                "/sbin",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+            ]);
+            for path in [
+                "/etc/ld.so.cache",
+                "/etc/ld.so.conf",
+                "/etc/ld.so.conf.d",
+                "/etc/passwd",
+                "/etc/group",
+                "/etc/nsswitch.conf",
+                "/etc/hosts",
+                "/etc/localtime",
+                "/etc/ssl/certs",
+                "/etc/ssl/openssl.cnf",
+                "/etc/ca-certificates",
+                "/etc/alternatives",
+            ] {
+                expected.extend(["--ro-bind", path, path]);
+            }
+            expected.extend(end(sign_in));
+            let arguments = sandbox::bwrap_arguments(program, profile, run, sign_in, all);
+            assert_eq!(strings(&arguments), expected);
+        }
+        let absent = [
+            "/usr/libexec",
+            "/usr/lib64",
+            "/etc/ld.so.conf.d",
+            "/etc/alternatives",
+            "/etc/ssl/openssl.cnf",
+        ];
+        let some = |path: &Path| !absent.iter().any(|missing| path == Path::new(missing));
+        let arguments = sandbox::bwrap_arguments(program, profile, run, false, some);
+        let arguments = strings(&arguments);
+        for missing in absent {
+            assert!(!arguments.contains(&missing), "{missing} is bound");
+        }
+        assert!(!arguments.contains(&"/lib64"));
+        assert!(!arguments.contains(&"usr/lib64"));
+        assert!(arguments.ends_with(&end(false)));
+        for never in [
+            "/usr",
+            "/etc",
+            "/usr/local",
+            "/etc/ssl/private",
+            "/tmp",
+            "/home/someone",
+        ] {
+            assert!(!arguments.contains(&never), "{never} is bound");
+        }
+    }
+
+    // get_envs() cannot show inherited variables; the live bwrap test proves env_clear().
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn command_runs_bwrap_with_exact_arguments_directory_and_environment() {
+        let scratch = Scratch::new();
+        let profile = profile(&scratch);
+        let home = scratch.0.join("home as given");
+        let program = fs::canonicalize("/bin/ls").unwrap();
+        for sign_in in [false, true] {
+            let launch = launch(&profile, &home, RunFolder::Fresh, sign_in);
+            let command = launch.command(&["auth", "status", "--json"]);
+            assert_eq!(command.get_program(), sandbox::BWRAP);
+            assert_eq!(command.get_current_dir(), Some(launch.run_folder()));
+            let mut expected = sandbox::bwrap_arguments(
+                &program,
+                &profile,
+                launch.run_folder(),
+                sign_in,
+                Path::exists,
+            );
+            expected.extend([
+                "--".into(),
+                program.clone().into_os_string(),
+                "--setting-sources".into(),
+                "project,local".into(),
+                "auth".into(),
+                "status".into(),
+                "--json".into(),
+            ]);
+            assert_eq!(
+                command.get_args().map(OsString::from).collect::<Vec<_>>(),
+                expected
+            );
+            let env: BTreeMap<_, _> = command
+                .get_envs()
+                .map(|(k, v)| (k.to_owned(), v.expect("only explicit values").to_owned()))
+                .collect();
+            assert!(
+                env == expected_environment(&launch, &profile, &home, sign_in),
+                "child environment differs from the launch allowlist"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn refuses_a_profile_or_given_run_whose_parent_is_not_private() {
+        let scratch = Scratch::new();
+        let open = scratch.0.join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+        let profile = open.join("profile");
+        private(&profile);
+        invalid(
+            Launch::new(
+                Path::new("/bin/ls"),
+                &profile,
+                &scratch.0,
+                RunFolder::Fresh,
+                4321,
+                false,
+            ),
+            text::PROFILE_FAILED,
+        );
+        assert!(!sandbox::runs_folder(&profile).exists());
+        let private_profile = self::profile(&scratch);
+        let given = open.join("given");
+        private(&given);
+        invalid(
+            Launch::new(
+                Path::new("/bin/ls"),
+                &private_profile,
+                &scratch.0,
+                RunFolder::Given(&given),
+                4321,
+                true,
+            ),
+            text::RUN_FOLDER_FAILED,
+        );
+        assert_eq!(fs::read_dir(&given).unwrap().count(), 0);
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o700)).unwrap();
+        drop(launch(&profile, &scratch.0, RunFolder::Fresh, false));
+        drop(launch(
+            &private_profile,
+            &scratch.0,
+            RunFolder::Given(&given),
+            true,
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_posix_access_lists_without_following_links() {
+        let scratch = Scratch::new();
+        let folder = scratch.0.join("folder");
+        private(&folder);
+        assert!(!sandbox::has_acl(&folder).unwrap());
+        assert!(!sandbox::has_acl(&scratch.0.join("missing")).unwrap());
+        // SAFETY: getuid takes no arguments and cannot fail.
+        let me = format!("u:{}:rwx", unsafe { libc::getuid() });
+        let setfacl =
+            |args: &[&str], path: &Path| Command::new("setfacl").args(args).arg(path).output();
+        match setfacl(&["-m", &me], &folder) {
+            Ok(output) if output.status.success() => (),
+            Ok(output) => {
+                eprintln!("launch: skipped the ACL checks, setfacl failed: {output:?}");
+                return;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("launch: skipped the ACL checks, setfacl is not installed");
+                return;
+            }
+            Err(error) => panic!("setfacl: {error}"),
+        }
+        assert!(sandbox::has_acl(&folder).unwrap());
+        let link = scratch.0.join("link");
+        symlink(&folder, &link).unwrap();
+        assert!(!sandbox::has_acl(&link).unwrap());
+        let profile = profile(&scratch);
+        invalid(
+            Launch::new(
+                Path::new("/bin/ls"),
+                &profile,
+                &scratch.0,
+                RunFolder::Given(&folder),
+                4321,
+                false,
+            ),
+            text::RUN_FOLDER_FAILED,
+        );
+        assert!(setfacl(&["-b"], &folder).unwrap().status.success());
+        assert!(!sandbox::has_acl(&folder).unwrap());
+        drop(launch(
+            &profile,
+            &scratch.0,
+            RunFolder::Given(&folder),
+            false,
+        ));
+        assert!(
+            setfacl(&["-d", "-m", &me], &folder)
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(sandbox::has_acl(&folder).unwrap());
+        assert!(setfacl(&["-m", &me], &profile).unwrap().status.success());
+        assert_eq!(mode(&profile), 0o700);
+        invalid(
+            Launch::new(
+                Path::new("/bin/ls"),
+                &profile,
+                &scratch.0,
+                RunFolder::Fresh,
+                4321,
+                false,
+            ),
+            text::PROFILE_FAILED,
+        );
+    }
+
+    /// Whether this computer can run bubblewrap with the launch's own namespace flags.
+    #[cfg(target_os = "linux")]
+    fn bwrap_available() -> bool {
+        let skip = |why: &str| {
+            let skip = format!("launch: skipped, {why}");
+            assert!(
+                std::env::var("VOICE_REQUIRE_SANDBOX").as_deref() != Ok("1"),
+                "{skip}"
+            );
+            eprintln!("{skip}");
+            false
+        };
+        if !Path::new(sandbox::BWRAP).is_file() {
+            return skip("bubblewrap is not installed");
+        }
+        let output = Command::new(sandbox::BWRAP)
+            .args([
+                "--unshare-all",
+                "--unshare-user",
+                "--disable-userns",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/bin",
+                "/bin",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--",
+                "/usr/bin/true",
+            ])
+            .env_clear()
+            .output()
+            .expect("run bubblewrap availability check");
+        if output.status.success() {
+            true
+        } else {
+            skip(&format!("bubblewrap can't start here: {output:?}"))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_bwrap_keeps_the_environment_and_the_folders_and_hands_over_only_the_sign_in_link() {
+        if !bwrap_available() {
+            return;
+        }
+        match Command::new("cc").arg("--version").output() {
+            Ok(output) if output.status.success() => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("launch: skipped, cc is not installed");
+                return;
+            }
+            other => panic!("cc availability check failed: {other:?}"),
+        }
+        let scratch = Scratch::new();
+        let profile = profile(&scratch);
+        fs::write(scratch.0.join("outside"), "invented secret").unwrap();
+        let source = scratch.0.join("child.c");
+        let program = scratch.0.join("child");
+        fs::write(&source, r#"#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+extern char **environ;
+static FILE *out;
+static void probe(const char *name, int ok) { fprintf(out, "probe %s %s\n", name, ok ? "ok" : "fail"); }
+static int opens(const char *path, int flags) {
+    int fd = open(path, flags, 0600);
+    if (fd < 0) return 0;
+    close(fd);
+    return 1;
+}
+static int connects(void) {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return 0;
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(443);
+    address.sin_addr.s_addr = htonl(0x01010101);
+    int result = connect(s, (struct sockaddr *)&address, sizeof(address));
+    close(s);
+    return result == 0;
+}
+int main(int argc, char **argv) {
+    char path[8192];
+    const char *run = getenv("CLAUDE_CODE_TMPDIR");
+    const char *profile = getenv("CLAUDE_CONFIG_DIR");
+    const char *home = getenv("HOME");
+    snprintf(path, sizeof(path), "%s/seen", run);
+    out = fopen(path, "w");
+    if (!out) return 2;
+    for (int i = 0; i < argc; i++) fprintf(out, "%s\n", argv[i]);
+    fputs("--environment--\n", out);
+    for (char **entry = environ; *entry; entry++) fprintf(out, "%s\n", *entry);
+    fputs("--probes--\n", out);
+    snprintf(path, sizeof(path), "%s/written", run);
+    probe("write run", opens(path, O_WRONLY | O_CREAT | O_TRUNC));
+    snprintf(path, sizeof(path), "%s/written", profile);
+    probe("write profile", opens(path, O_WRONLY | O_CREAT | O_TRUNC));
+    snprintf(path, sizeof(path), "%s/outside", home);
+    probe("read outside", opens(path, O_RDONLY));
+    snprintf(path, sizeof(path), "%s/new", home);
+    probe("write outside", opens(path, O_WRONLY | O_CREAT | O_TRUNC));
+    probe("read /etc/hostname", opens("/etc/hostname", O_RDONLY));
+    probe("write /usr", opens("/usr/voice-probe", O_WRONLY | O_CREAT | O_TRUNC));
+    probe("connect 1.1.1.1:443", connects());
+    snprintf(path, sizeof(path), "%s/open-sign-in", run);
+    probe("write helper", opens(path, O_WRONLY));
+    if (fclose(out)) return 3;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "login")) {
+            execl("/bin/bash", "bash", "-c", "\"$BROWSER\" 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A59244%2Fcallback&scope=user%3Aprofile&code_challenge=x&code_challenge_method=S256&state=y'", NULL);
+            return 4;
+        }
+    }
+    return 0;
+}
+"#).unwrap();
+        let output = Command::new("cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        for sign_in in [true, false] {
+            let launch = Launch::new(
+                &program,
+                &profile,
+                &scratch.0,
+                RunFolder::Fresh,
+                4321,
+                sign_in,
+            )
+            .unwrap();
+            let verb = if sign_in { "login" } else { "status" };
+            let output = launch.command(&["auth", verb]).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let seen = fs::read_to_string(launch.run_folder().join("seen")).unwrap();
+            let (args, rest) = seen.split_once("--environment--\n").unwrap();
+            let (environment, probes) = rest.split_once("--probes--\n").unwrap();
+            assert_eq!(
+                args.lines().collect::<Vec<_>>(),
+                [
+                    program.to_str().unwrap(),
+                    "--setting-sources",
+                    "project,local",
+                    "auth",
+                    verb
+                ]
+            );
+            let env: BTreeMap<OsString, OsString> = environment
+                .lines()
+                .map(|line| {
+                    let (k, v) = line.split_once('=').unwrap();
+                    (k.into(), v.into())
+                })
+                .collect();
+            assert_eq!(environment.lines().count(), env.len());
+            assert!(
+                env == expected_environment(&launch, &profile, &scratch.0, sign_in),
+                "child environment differs from the launch allowlist"
+            );
+            assert_eq!(
+                probes.lines().collect::<Vec<_>>(),
+                [
+                    "probe write run ok",
+                    "probe write profile ok",
+                    "probe read outside fail",
+                    "probe write outside fail",
+                    "probe read /etc/hostname fail",
+                    "probe write /usr fail",
+                    "probe connect 1.1.1.1:443 fail",
+                    "probe write helper fail",
+                ]
+            );
+            assert!(launch.run_folder().join("written").is_file());
+            assert!(profile.join("written").is_file());
+            assert!(!scratch.0.join("new").exists());
+            if sign_in {
+                assert_eq!(mode(&launch.run_folder().join(sandbox::LINK)), 0o600);
+                assert_eq!(
+                    fs::read(launch.run_folder().join(sandbox::HELPER)).unwrap(),
+                    HELPER.as_bytes()
+                );
+                assert_eq!(
+                    launch.sign_in_link(SignIn::Subscription),
+                    Link::Ready(SIGN_IN_LINK.into())
+                );
+                assert_eq!(launch.sign_in_link(SignIn::Subscription), Link::NotYet);
+            } else {
                 assert!(!launch.run_folder().join(sandbox::LINK).exists());
             }
         }

@@ -5,17 +5,16 @@
 use crate::{claude::SignIn, text};
 #[cfg(target_os = "macos")]
 use libc::{c_char, c_int, c_void};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{
-    ffi::{CStr, CString},
+    ffi::CStr,
     io::Write,
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt},
-    },
+    os::unix::fs::{DirBuilderExt, MetadataExt},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(target_os = "macos")]
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
 #[cfg(unix)]
 use std::{
     fs::OpenOptions,
@@ -29,14 +28,22 @@ use std::{
 };
 use voice_core::error::{Error, Result};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{bwrap_arguments, has_acl};
+
+#[cfg(not(target_os = "linux"))]
 const PROFILE: &str = include_str!("../sandbox/claude-code.sb");
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// Linux's sandbox (VL1.1): bubblewrap, as Ubuntu and Debian install it.
+pub const BWRAP: &str = "/usr/bin/bwrap";
 pub const HELPER: &str = "open-sign-in";
 pub const LINK: &str = "sign-in-link";
 pub const MAX_LINK: usize = 4096;
 // Claude Code 2.1.292's compiled client id, measured in the link handed to BROWSER.
 pub const CLAUDE_CODE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const HELPER_SCRIPT: &str =
     "#!/bin/bash\numask 077\nprintf '%s\\n' \"$1\" > \"${0%/*}/sign-in-link\"\n";
 
@@ -88,17 +95,29 @@ pub fn resolve_program(program: &Path) -> Result<PathBuf> {
     if metadata.permissions().mode() & 0o111 == 0 {
         return Err(invalid(text::DOES_NOT_RUN));
     }
-    let mut magic = [0; 4];
     let mut file = File::open(&program).map_err(|_| invalid(text::DOES_NOT_RUN))?;
-    if file.read_exact(&mut magic).is_err()
-        || !matches!(
-            magic,
-            [0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] | [0xca, 0xfe, 0xba, 0xbf]
-        )
-    {
+    if !native(&mut file) {
         return Err(invalid(text::NOT_NATIVE));
     }
     Ok(program)
+}
+
+/// Mach-O, thin or universal.
+#[cfg(not(target_os = "linux"))]
+fn native(file: &mut File) -> bool {
+    let mut magic = [0; 4];
+    file.read_exact(&mut magic).is_ok()
+        && matches!(
+            magic,
+            [0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] | [0xca, 0xfe, 0xba, 0xbf]
+        )
+}
+
+/// A 64-bit little-endian ELF program for this computer's machine.
+#[cfg(target_os = "linux")]
+fn native(file: &mut File) -> bool {
+    let mut header = [0; 20];
+    file.read_exact(&mut header).is_ok() && linux::native_elf(&header)
 }
 
 /// Whether `link` is a sign-in page Voice may open.
@@ -173,7 +192,7 @@ fn decode_query_value(value: &str) -> Option<Vec<u8>> {
 }
 
 impl Launch {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     pub fn new(
         _program: &Path,
         _profile: &Path,
@@ -185,7 +204,7 @@ impl Launch {
         Err(invalid(text::MAC_ONLY))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn new(
         program: &Path,
         profile: &Path,
@@ -214,15 +233,30 @@ impl Launch {
         };
         #[cfg(not(feature = "test-stubs"))]
         let (program, direct) = (resolve_program(program)?, false);
+        #[cfg(target_os = "linux")]
+        if !direct && !linux::bwrap_ready(Path::new(BWRAP)) {
+            return Err(invalid(text::BWRAP_MISSING));
+        }
         private_folder(profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
         let profile = fs::canonicalize(profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
         private_folder(&profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
+        // Inside bubblewrap the child owns its bound folders and can change their mode, which
+        // Seatbelt forbids; a private parent that is never bound keeps a changed mode harmless,
+        // and the next launch's checks refuse the changed folder (docs/spikes/VL1-linux-sandbox.md).
+        #[cfg(target_os = "linux")]
+        if !direct {
+            private_parent(&profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
+        }
         let fresh = matches!(run, RunFolder::Fresh);
         let run = match run {
             RunFolder::Fresh => fresh_folder(&profile),
             RunFolder::Given(path) => private_folder(path).and_then(|()| {
                 let path = fs::canonicalize(path)?;
                 private_folder(&path)?;
+                #[cfg(target_os = "linux")]
+                if !direct {
+                    private_parent(&path)?;
+                }
                 Ok(path)
             }),
         }
@@ -269,35 +303,58 @@ impl Launch {
         let mut command = if self.direct {
             Command::new(&self.program)
         } else {
-            let mut command = Command::new(SANDBOX_EXEC);
-            command.args(["-p", PROFILE]);
-            for (name, value) in [
-                ("PROGRAM", &self.program),
-                ("PROFILE_DIR", &self.profile),
-                ("RUN_DIR", &self.run),
-            ] {
-                let mut parameter = std::ffi::OsString::from(format!("{name}="));
-                parameter.push(value);
-                command.arg("-D").arg(parameter);
-            }
-            command.args([
-                "-D",
-                &format!("PROXY_PORT={}", self.port),
-                "-D",
-                if self.sign_in {
-                    "SIGN_IN=yes"
-                } else {
-                    "SIGN_IN=no"
-                },
-            ]);
-            command.arg(&self.program);
-            command
+            self.sandboxed()
         };
         command
             .args(["--setting-sources", "project,local"])
             .args(args)
             .current_dir(&self.run);
         self.environment(&mut command);
+        command
+    }
+
+    /// bubblewrap with VL1.1's argument list, then the program.
+    #[cfg(target_os = "linux")]
+    fn sandboxed(&self) -> Command {
+        let mut command = Command::new(BWRAP);
+        command
+            .args(bwrap_arguments(
+                &self.program,
+                &self.profile,
+                &self.run,
+                self.sign_in,
+                Path::exists,
+            ))
+            .arg("--")
+            .arg(&self.program);
+        command
+    }
+
+    /// Seatbelt with claude-code.sb, then the program.
+    #[cfg(not(target_os = "linux"))]
+    fn sandboxed(&self) -> Command {
+        let mut command = Command::new(SANDBOX_EXEC);
+        command.args(["-p", PROFILE]);
+        for (name, value) in [
+            ("PROGRAM", &self.program),
+            ("PROFILE_DIR", &self.profile),
+            ("RUN_DIR", &self.run),
+        ] {
+            let mut parameter = std::ffi::OsString::from(format!("{name}="));
+            parameter.push(value);
+            command.arg("-D").arg(parameter);
+        }
+        command.args([
+            "-D",
+            &format!("PROXY_PORT={}", self.port),
+            "-D",
+            if self.sign_in {
+                "SIGN_IN=yes"
+            } else {
+                "SIGN_IN=no"
+            },
+        ]);
+        command.arg(&self.program);
         command
     }
 
@@ -393,7 +450,7 @@ pub(crate) fn language() -> String {
         .unwrap_or_else(|| "en_US.UTF-8".into())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn login_name() -> Option<String> {
     // SAFETY: getpwuid_r receives valid pointers and the buffer's length. On success with a
     // non-null result, entry is initialised and pw_name points into the buffer, which stays
@@ -432,7 +489,7 @@ pub(crate) fn login_name() -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn login_name() -> Option<String> {
     None
 }
@@ -467,7 +524,7 @@ pub fn has_acl(path: &Path) -> std::io::Result<bool> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn private_folder(path: &Path) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     // SAFETY: geteuid takes no arguments and cannot fail.
@@ -485,12 +542,21 @@ pub(crate) fn private_folder(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+/// The folder's parent, which must be private too.
+#[cfg(target_os = "linux")]
+fn private_parent(path: &Path) -> std::io::Result<()> {
+    private_folder(
+        path.parent()
+            .ok_or_else(|| std::io::Error::other("no parent folder"))?,
+    )
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn fresh_folder(profile: &Path) -> std::io::Result<PathBuf> {
     fresh_folder_in(&runs_folder(profile))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn fresh_folder_in(parent: &Path) -> std::io::Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     match fs::symlink_metadata(parent) {
