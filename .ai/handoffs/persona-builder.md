@@ -37,7 +37,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   scans refused under churn; Claude Code makes and removes files in the profile as it runs), now skipped, with a
   churn test that fails on the old behaviour (mutation killed); the doc line; and `.ai/SECURITY.md` now records the
   rename-above-a-sequence gap she measured and the snapshot's effect. After the fix-up, on the server: 222 passed,
-  0 failed, clippy clean.
+  0 failed, clippy clean. Repeat Verifier (Opus) on `46aba464..d9734c96`: PASS-WITH-SHOULD-FIX; her one should-fix
+  (the churn test hung instead of failing when the scan returned `Ok` with the wrong masks; she reproduced the hang)
+  and her wording nit are in fix-up 2; a mutation returning `Ok([])` now fails the test (exit 101), on the server.
 - **Not verified:** a real sign-in or call through the sandbox (no network until VL1.4); Ubuntu (VL1.2); whether a
   masked stale `sessions/*.key` from a crashed run matters to Claude Code; `voice-api` doesn't build on Linux
   (`flights.rs` `getpeereid`, VL1.6), so its sentence test ran on the Mac only.

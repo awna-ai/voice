@@ -406,11 +406,11 @@ mod tests {
             });
             for _ in 0..300 {
                 let found = masks(&[&run], Path::new("/nowhere"));
-                stop.store(found.is_err(), std::sync::atomic::Ordering::Relaxed);
-                assert!(
-                    matches!(&found, Ok(found) if found == &[Mask::File(run.join("server.pem"))]),
-                    "{found:?}"
-                );
+                let ok =
+                    matches!(&found, Ok(found) if found == &[Mask::File(run.join("server.pem"))]);
+                // Stop the churn before a failing assert, so the scope's join can't hang.
+                stop.store(!ok, std::sync::atomic::Ordering::Relaxed);
+                assert!(ok, "{found:?}");
             }
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         });
