@@ -2,8 +2,50 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL1.3b: the password-and-key masks at launch, on Linux (2026-12-07, lane: V1)
+
+- **Status:** built and verified; commits `fac59ce9` (brief), `46aba464` (code, tests and the `.ai/SECURITY.md`
+  row) and `e335794a` (fix-up 1, the reviews' findings) on `lane-v1/VL1.3b`. Card `mEFK3rcN`. Written by Claude (Codex at her usage limit until 2026-12-10).
+- **What it does:** `Launch::new`, last, scans the profile and run folders against `voice_core::deny`'s built-in
+  list on each entry's whole path (lexical, no link followed, nothing below a masked folder) and stores the masks;
+  `sandboxed()` passes them to `bwrap_arguments`, which puts them after the two writable binds and before the
+  program's bind: a folder gets an empty read-only `tmpfs`, anything else `/dev/null` read-only. The profile's own
+  `.credentials.json` stays open when it is a regular file. Three refusals, each a fixed sentence with no path that
+  crosses `claude_message`: a read error (`MASKS_FAILED`), a link with a denied name (`DENIED_LINK`), a folder whose
+  own path the list names (`DENIED_FOLDER`).
+- **The certificate ruling (measured):** on the Debian 13 build server, Claude Code 2.1.292 with a made-up key and
+  the network shared answered `Invalid API key` both with the certificate folders bound and with no `/etc/ssl` at
+  all; masking `/etc/ssl/certs/*.pem` stopped bwrap (`Can't mount on symlink destination`: they are links). So
+  `/etc/ssl/certs` and `/etc/ca-certificates` are no longer bound (`SETTINGS` 12 → 10), recorded in `.ai/SECURITY.md`.
+- **Verified (measured):** build server, `VOICE_REQUIRE_SANDBOX=1 cargo test --locked -p voice-agent`: 221 passed,
+  0 failed, including the new live test `real_bwrap_masks_password_and_key_names_in_the_writable_folders` (a compiled
+  opener inside real bwrap: login and a plain file read, run-folder `.credentials.json` and `*.pem` `EACCES`, files
+  under masked folders `ENOENT`, a write into a masked folder `EROFS`; then the three refusals); clippy
+  `-D warnings` clean there. Mac: `cargo test --locked -p voice-agent` 268 passed, 0 failed; clippy on `voice-agent`
+  and `voice-api` clean; `voice-api` `message_tests` pass. Mutations through `mutate-check.sh` on the server, 8 of 8
+  killed: masks not stored, the login masked, a denied link followed, no pruning, the run folder's own path not
+  checked, an unreadable folder skipped, only the entry's own name matched, a file mask bound to itself.
+- **Gates:** security review (a sub-agent, Opus) on `origin/main...46aba464` (7 files, +490 −14): no critical, high
+  or medium; three lows. (1) A child can stop every later launch, sign-out included, by planting a denied-name link,
+  an unreadable folder or enough denied files to pass bwrap's argument limit: accepted (a refusal, never a looser
+  run) and recorded in `.ai/SECURITY.md`; the scan-failure sentence no longer advises a restart. (2) Two launches on
+  one profile at once could race the scan: accepted and recorded. (3) A doc line moved onto `launch_masks`: fixed.
+  Verifier (Fable) on `46aba464`: PASS-WITH-SHOULD-FIX, nothing refuted, measured by her live in bwrap 0.12.0 on the
+  server (all 17 names and 8 sequences, non-UTF-8 and newline names, fifos and sockets, renames, `/proc` paths, the
+  certificate script reproduced with a no-network control, four mutations of her own). Her three should-fixes, all
+  in `e335794a`: an entry gone between the listing and its `lstat` refused the launch (she measured 1713 of 3000
+  scans refused under churn; Claude Code makes and removes files in the profile as it runs), now skipped, with a
+  churn test that fails on the old behaviour (mutation killed); the doc line; and `.ai/SECURITY.md` now records the
+  rename-above-a-sequence gap she measured and the snapshot's effect. After the fix-up, on the server: 222 passed,
+  0 failed, clippy clean.
+- **Not verified:** a real sign-in or call through the sandbox (no network until VL1.4); Ubuntu (VL1.2); whether a
+  masked stale `sessions/*.key` from a crashed run matters to Claude Code; `voice-api` doesn't build on Linux
+  (`flights.rs` `getpeereid`, VL1.6), so its sentence test ran on the Mac only.
+
 ## VL1.3a: the Linux launch, bubblewrap with the program and folder checks (2026-12-07, lane: V1)
 
+- **Landed** on `main` at `61bee668` (V1, run `2026-12-06T222206-0500-r1`): `bash scripts/ci-local.sh` all passed
+  through remote-gate (Grandma first, then Teo), after a repeat Verifier (Opus) PASS on the record delta.
 - **Status: built and verified; the full gate and the land are owed** (the gate takes over an hour on a Mac,
   more than this run had left). Commits `ef993be9` (brief) and `efd0e388` (code, tests and the `.ai/SECURITY.md` row), fix-ups `be6a9953` (tests: bubblewrap's `PWD`, the ACL mask), `bea57a12` (macOS clippy) and
   `a4ef5b78` (the Verifier's should-fixes and the security review's lows), on
