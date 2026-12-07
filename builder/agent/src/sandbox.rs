@@ -33,7 +33,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::clear_acl;
 #[cfg(target_os = "linux")]
-pub use linux::{bwrap_arguments, has_acl};
+pub use linux::{Mask, MaskError, bwrap_arguments, has_acl, masks};
 
 #[cfg(not(target_os = "linux"))]
 const PROFILE: &str = include_str!("../sandbox/claude-code.sb");
@@ -68,6 +68,9 @@ pub struct Launch {
     home: PathBuf,
     fresh: bool,
     clean_given: bool,
+    /// The password-and-key masks, scanned as the launch is made (VL1.3b).
+    #[cfg(target_os = "linux")]
+    masks: Vec<Mask>,
 }
 
 /// The sign-in link, as the helper left it.
@@ -273,6 +276,8 @@ impl Launch {
             home: home.to_owned(),
             fresh,
             clean_given: false,
+            #[cfg(target_os = "linux")]
+            masks: Vec::new(),
         };
         if sign_in {
             let mut helper = OpenOptions::new()
@@ -292,6 +297,11 @@ impl Launch {
             helper
                 .write_all(HELPER_SCRIPT.as_bytes())
                 .map_err(|_| invalid(text::RUN_FOLDER_FAILED))?;
+        }
+        // Last, once the helper is in place: what exists now is what bubblewrap covers.
+        #[cfg(target_os = "linux")]
+        if !direct {
+            launch.masks = launch_masks(&launch.profile, &launch.run)?;
         }
         Ok(launch)
     }
@@ -325,6 +335,7 @@ impl Launch {
                 &self.profile,
                 &self.run,
                 self.sign_in,
+                &self.masks,
                 Path::exists,
             ))
             .arg("--")
@@ -545,6 +556,26 @@ pub(crate) fn private_folder(path: &Path) -> std::io::Result<()> {
 }
 
 /// The folder's parent, which must be private too.
+/// The masks for the profile and run folders, refusing a folder the deny list names itself.
+#[cfg(target_os = "linux")]
+fn launch_masks(profile: &Path, run: &Path) -> Result<Vec<Mask>> {
+    let deny = voice_core::deny::DenyList::builtin();
+    if deny.denied_relative(profile) || deny.denied_relative(run) {
+        return Err(invalid(text::DENIED_FOLDER));
+    }
+    let folders: Vec<&Path> = if run.starts_with(profile) {
+        vec![profile]
+    } else if profile.starts_with(run) {
+        vec![run]
+    } else {
+        vec![profile, run]
+    };
+    masks(&folders, &profile.join(".credentials.json")).map_err(|error| match error {
+        MaskError::Scan => invalid(text::MASKS_FAILED),
+        MaskError::Link(_) => invalid(text::DENIED_LINK),
+    })
+}
+
 #[cfg(target_os = "linux")]
 fn private_parent(path: &Path) -> std::io::Result<()> {
     private_folder(

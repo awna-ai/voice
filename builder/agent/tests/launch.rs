@@ -1347,15 +1347,13 @@ int main(int argc, char **argv) {
                 "/etc/nsswitch.conf",
                 "/etc/hosts",
                 "/etc/localtime",
-                "/etc/ssl/certs",
                 "/etc/ssl/openssl.cnf",
-                "/etc/ca-certificates",
                 "/etc/alternatives",
             ] {
                 expected.extend(["--ro-bind", path, path]);
             }
             expected.extend(end(sign_in));
-            let arguments = sandbox::bwrap_arguments(program, profile, run, sign_in, all);
+            let arguments = sandbox::bwrap_arguments(program, profile, run, sign_in, &[], all);
             assert_eq!(strings(&arguments), expected);
         }
         let absent = [
@@ -1366,7 +1364,7 @@ int main(int argc, char **argv) {
             "/etc/ssl/openssl.cnf",
         ];
         let some = |path: &Path| !absent.iter().any(|missing| path == Path::new(missing));
-        let arguments = sandbox::bwrap_arguments(program, profile, run, false, some);
+        let arguments = sandbox::bwrap_arguments(program, profile, run, false, &[], some);
         let arguments = strings(&arguments);
         for missing in absent {
             assert!(!arguments.contains(&missing), "{missing} is bound");
@@ -1379,6 +1377,8 @@ int main(int argc, char **argv) {
             "/etc",
             "/usr/local",
             "/etc/ssl/private",
+            "/etc/ssl/certs",
+            "/etc/ca-certificates",
             "/tmp",
             "/home/someone",
         ] {
@@ -1394,6 +1394,8 @@ int main(int argc, char **argv) {
         let profile = profile(&scratch);
         let home = scratch.0.join("home as given");
         let program = fs::canonicalize("/bin/ls").unwrap();
+        // An invented decoy: the launch's own mask scan must reach the command (VL1.3b).
+        fs::write(profile.join("server.pem"), "invented decoy").unwrap();
         for sign_in in [false, true] {
             let launch = launch(&profile, &home, RunFolder::Fresh, sign_in);
             let command = launch.command(&["auth", "status", "--json"]);
@@ -1404,6 +1406,7 @@ int main(int argc, char **argv) {
                 &profile,
                 launch.run_folder(),
                 sign_in,
+                &[sandbox::Mask::File(profile.join("server.pem"))],
                 Path::exists,
             );
             expected.extend([
@@ -1545,6 +1548,159 @@ int main(int argc, char **argv) {
                 false,
             ),
             text::PROFILE_FAILED,
+        );
+    }
+
+    /// VL1.3b: the password-and-key names in the writable folders are covered when bubblewrap
+    /// starts, the profile's own login stays readable, and a denied link or folder is refused.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_bwrap_masks_password_and_key_names_in_the_writable_folders() {
+        if !bwrap_available() {
+            return;
+        }
+        match Command::new("cc").arg("--version").output() {
+            Ok(output) if output.status.success() => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("launch: skipped, cc is not installed");
+                return;
+            }
+            other => panic!("cc availability check failed: {other:?}"),
+        }
+        let scratch = Scratch::new();
+        let profile = profile(&scratch);
+        let run = scratch.0.join("work");
+        private(&run);
+        fs::create_dir_all(run.join(".ssh")).unwrap();
+        fs::create_dir_all(run.join(".config/gh")).unwrap();
+        for path in [
+            profile.join(".credentials.json"),
+            run.join(".credentials.json"),
+            run.join("server.pem"),
+            run.join("notes.txt"),
+            run.join(".ssh/id_decoy"),
+            run.join(".config/gh/hosts.yml"),
+        ] {
+            fs::write(path, "invented decoy").unwrap();
+        }
+        let source = scratch.0.join("opener.c");
+        let program = scratch.0.join("opener");
+        fs::write(
+            &source,
+            r#"#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    for (int i = 4; i < argc; i++) {
+        int write = argv[i][0] == 'w';
+        int fd = open(argv[i] + 2, write ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, 0600);
+        printf("%s %d\n", argv[i], fd < 0 ? errno : 0);
+        if (fd >= 0) close(fd);
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let output = Command::new("cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let probes = [
+            (
+                format!("r:{}", profile.join(".credentials.json").display()),
+                0,
+            ),
+            (format!("r:{}", run.join("notes.txt").display()), 0),
+            (
+                format!("r:{}", run.join(".credentials.json").display()),
+                libc::EACCES,
+            ),
+            (
+                format!("r:{}", run.join("server.pem").display()),
+                libc::EACCES,
+            ),
+            (
+                format!("r:{}", run.join(".ssh/id_decoy").display()),
+                libc::ENOENT,
+            ),
+            (
+                format!("r:{}", run.join(".config/gh/hosts.yml").display()),
+                libc::ENOENT,
+            ),
+            (format!("w:{}", run.join(".ssh/new").display()), libc::EROFS),
+        ];
+        let launch = Launch::new(
+            &program,
+            &profile,
+            &scratch.0,
+            RunFolder::Given(&run),
+            4321,
+            false,
+        )
+        .unwrap();
+        let mut args = vec!["probe"];
+        args.extend(probes.iter().map(|(probe, _)| probe.as_str()));
+        let output = launch.command(&args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected: Vec<String> = probes
+            .iter()
+            .map(|(probe, errno)| format!("{probe} {errno}"))
+            .collect();
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            expected
+        );
+        drop(launch);
+        assert!(!run.join(".ssh/new").exists());
+        assert_eq!(
+            fs::read(run.join(".ssh/id_decoy")).unwrap(),
+            b"invented decoy"
+        );
+
+        symlink(scratch.0.join("elsewhere"), run.join(".aws")).unwrap();
+        invalid(
+            Launch::new(
+                &program,
+                &profile,
+                &scratch.0,
+                RunFolder::Given(&run),
+                4321,
+                false,
+            ),
+            text::DENIED_LINK,
+        );
+        fs::remove_file(run.join(".aws")).unwrap();
+        fs::set_permissions(run.join(".config"), fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = Launch::new(
+            &program,
+            &profile,
+            &scratch.0,
+            RunFolder::Given(&run),
+            4321,
+            false,
+        );
+        fs::set_permissions(run.join(".config"), fs::Permissions::from_mode(0o700)).unwrap();
+        invalid(unreadable, text::MASKS_FAILED);
+        let kube = scratch.0.join(".kube");
+        private(&kube);
+        invalid(
+            Launch::new(
+                &program,
+                &profile,
+                &scratch.0,
+                RunFolder::Given(&kube),
+                4321,
+                false,
+            ),
+            text::DENIED_FOLDER,
         );
     }
 

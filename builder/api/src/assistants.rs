@@ -826,6 +826,9 @@ pub(crate) fn claude_message(error: Error) -> String {
                 text::NOT_NATIVE,
                 text::MAC_ONLY,
                 text::BWRAP_MISSING,
+                text::MASKS_FAILED,
+                text::DENIED_LINK,
+                text::DENIED_FOLDER,
                 text::RUN_FOLDER_FAILED,
                 text::PROXY_FAILED,
             ]
@@ -846,7 +849,14 @@ mod message_tests {
 
     #[test]
     fn the_sandbox_sentences_cross_the_boundary_and_others_do_not() {
-        for sentence in [text::BWRAP_MISSING, text::MAC_ONLY, text::NOT_NATIVE] {
+        for sentence in [
+            text::BWRAP_MISSING,
+            text::MAC_ONLY,
+            text::NOT_NATIVE,
+            text::MASKS_FAILED,
+            text::DENIED_LINK,
+            text::DENIED_FOLDER,
+        ] {
             assert_eq!(claude_message(Error::Invalid(sentence.into())), sentence);
         }
         assert_eq!(
