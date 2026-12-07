@@ -1,13 +1,21 @@
 //! Linux's sandbox: bubblewrap with the argument list the VL1.1 spike measured against each rule
 //! of claude-code.sb (docs/spikes/VL1-linux-sandbox.md), narrowed as that spike asks, with the
-//! password-and-key masks (VL1.3b). The execute limit (VL1.3c), the egress bridge (VL1.4) and
-//! the sign-in callback (VL1.5) are not here yet: until VL1.4 the sandbox has no network at all.
+//! password-and-key masks (VL1.3b) and the starter that limits what may start (VL1.3c). The
+//! egress bridge (VL1.4) and the sign-in callback (VL1.5) are not here yet: until VL1.4 the
+//! sandbox has no network at all.
 
 use super::HELPER;
 use std::{
-    ffi::{CString, OsString},
-    fs,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    ffi::{CString, OsStr, OsString},
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::{OpenOptionsExt, PermissionsExt},
+        },
+    },
     path::{Path, PathBuf},
 };
 use voice_core::deny::DenyList;
@@ -120,6 +128,7 @@ const SETTINGS: [&str; 10] = [
 /// is readable inside the sandbox at /proc/1/cmdline.
 pub fn bwrap_arguments(
     program: &Path,
+    starter: &Path,
     profile: &Path,
     run: &Path,
     sign_in: bool,
@@ -175,8 +184,9 @@ pub fn bwrap_arguments(
             }
         }
     }
-    // After the writable folders, so the program stays read-only even inside one of them.
+    // After the writable folders, so the program and the starter stay read-only even inside one.
     bind(&mut arguments, "--ro-bind", program);
+    bind(&mut arguments, "--ro-bind", starter);
     if sign_in {
         // Seatbelt's "the helper can't be changed": bound read-only over itself, so the child
         // can write the sign-in link beside it but never rewrite or remove the helper.
@@ -191,8 +201,217 @@ fn bind(arguments: &mut Vec<OsString>, flag: &str, path: &Path) {
     arguments.extend([flag.into(), path.into(), path.into()]);
 }
 
-/// Whether bubblewrap is installed: a regular file someone may run.
-pub(crate) fn bwrap_ready(path: &Path) -> bool {
+/// The starter's name: Voice's own small program, beside Voice's other programs, that bubblewrap
+/// runs first inside the sandbox (VL1.3c).
+pub const STARTER: &str = "voice-sandbox-start";
+
+/// What bubblewrap runs after `--`: the starter, the programs it may start besides the program
+/// (while signing in, the helper and the `/bin/bash` it names, as claude-code.sb allows), then
+/// the program. Only paths: this list is readable inside the sandbox too.
+pub fn start_arguments(starter: &Path, program: &Path, run: &Path, sign_in: bool) -> Vec<OsString> {
+    let mut arguments = vec![starter.as_os_str().to_owned()];
+    if sign_in {
+        for allowed in [run.join(HELPER).as_path(), Path::new("/bin/bash")] {
+            arguments.extend(["--allow".into(), allowed.as_os_str().to_owned()]);
+        }
+    }
+    arguments.extend(["--".into(), program.as_os_str().to_owned()]);
+    arguments
+}
+
+/// The starter's work, inside the sandbox once bubblewrap has set it up: close every descriptor
+/// from 3 up, so nothing Voice held open without close-on-exec reaches the program; let only the
+/// program, each `--allow` and the loader each one names be started from then on (Landlock's
+/// execute right, which must come after bubblewrap's mounts: Landlock forbids mounting); then
+/// become the program. Returns only on failure, and then nothing has started.
+pub fn start(arguments: &[OsString]) -> std::io::Error {
+    let Some((allowed, program)) = parse_start(arguments) else {
+        return std::io::Error::other(
+            "usage: voice-sandbox-start [--allow <path>]... -- <program> [<argument>]...",
+        );
+    };
+    // SAFETY: close_range takes three integers and touches only this process's descriptors.
+    if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) } != 0 {
+        return std::io::Error::last_os_error();
+    }
+    let mut paths = vec![Path::new(&program[0])];
+    paths.extend(allowed.iter().map(Path::new));
+    if let Err(error) = limit_execution(&paths) {
+        return error;
+    }
+    let Ok(program) = program
+        .iter()
+        .map(|argument| CString::new(argument.as_bytes()))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return std::io::Error::other("an argument has a null byte");
+    };
+    let mut pointers: Vec<*const libc::c_char> = program.iter().map(|a| a.as_ptr()).collect();
+    pointers.push(std::ptr::null());
+    // SAFETY: pointers is a null-terminated array of live, null-terminated strings; execv keeps
+    // this process's environment, which bubblewrap passed on from Voice's cleared one.
+    unsafe { libc::execv(pointers[0], pointers.as_ptr()) };
+    std::io::Error::last_os_error()
+}
+
+fn parse_start(arguments: &[OsString]) -> Option<(Vec<&OsStr>, &[OsString])> {
+    let mut allowed = Vec::new();
+    let mut rest = arguments;
+    loop {
+        match rest {
+            [flag, path, more @ ..] if flag == "--allow" && Path::new(path).is_absolute() => {
+                allowed.push(path.as_os_str());
+                rest = more;
+            }
+            [end, program @ ..]
+                if end == "--" && program.first().is_some_and(|p| Path::new(p).is_absolute()) =>
+            {
+                return Some((allowed, program));
+            }
+            _ => return None,
+        }
+    }
+}
+
+const CREATE_RULESET_VERSION: u32 = 1;
+const ACCESS_FS_EXECUTE: u64 = 1;
+const RULE_PATH_BENEATH: libc::c_int = 1;
+
+#[repr(C)]
+struct RulesetAttr {
+    handled_access_fs: u64,
+}
+
+#[repr(C, packed)]
+struct PathBeneathAttr {
+    allowed_access: u64,
+    parent_fd: i32,
+}
+
+/// The Landlock version this kernel offers, or 0 when it offers none (an old kernel, or Landlock
+/// turned off at boot).
+pub fn landlock_abi() -> i64 {
+    // SAFETY: with a null attribute, size 0 and the version flag the call only reports the
+    // version; it reads and writes no memory.
+    let abi = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<RulesetAttr>(),
+            0usize,
+            CREATE_RULESET_VERSION,
+        )
+    };
+    abi.max(0)
+}
+
+/// From now on, this process and everything it starts may start only these files and the loader
+/// each one names. Refuses, changing nothing, when Landlock is missing or a file can't be opened.
+fn limit_execution(paths: &[&Path]) -> std::io::Result<()> {
+    let mut files = Vec::new();
+    for path in paths {
+        if let Some(loader) = interpreter(path)? {
+            files.push(loader);
+        }
+        files.push(path.to_path_buf());
+    }
+    let attr = RulesetAttr {
+        handled_access_fs: ACCESS_FS_EXECUTE,
+    };
+    // SAFETY: attr is a live ruleset attribute of the size given.
+    let ruleset = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &attr as *const RulesetAttr,
+            std::mem::size_of::<RulesetAttr>(),
+            0u32,
+        )
+    };
+    if ruleset < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the call returned a new descriptor that nothing else owns.
+    let ruleset = unsafe { OwnedFd::from_raw_fd(ruleset as libc::c_int) };
+    for file in files {
+        let opened = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(&file)?;
+        let rule = PathBeneathAttr {
+            allowed_access: ACCESS_FS_EXECUTE,
+            parent_fd: opened.as_raw_fd(),
+        };
+        // SAFETY: both descriptors are live and rule is a path-beneath attribute.
+        if unsafe {
+            libc::syscall(
+                libc::SYS_landlock_add_rule,
+                ruleset.as_raw_fd(),
+                RULE_PATH_BENEATH,
+                &rule as *const PathBeneathAttr,
+                0u32,
+            )
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    // SAFETY: prctl with these integer arguments only sets this thread's no-new-privileges bit.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: ruleset is a live Landlock ruleset descriptor.
+    if unsafe { libc::syscall(libc::SYS_landlock_restrict_self, ruleset.as_raw_fd(), 0u32) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The loader a 64-bit little-endian ELF names (its `PT_INTERP`), which the kernel opens to start
+/// it and Landlock checks like the program; `None` for a static program or anything not ELF (a
+/// script's interpreter is allowed by name instead).
+pub fn interpreter(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    let bad = || std::io::Error::other("not a program Voice can start");
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 64];
+    if file.read_exact(&mut header).is_err() || header[..4] != *b"\x7fELF" {
+        return Ok(None);
+    }
+    if header[4] != 2 || header[5] != 1 {
+        return Err(bad());
+    }
+    let u64_at =
+        |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let table = u64_at(&header, 32);
+    let size = u64::from(u16::from_le_bytes([header[54], header[55]]));
+    let count = u64::from(u16::from_le_bytes([header[56], header[57]]));
+    if size < 56 {
+        return Err(bad());
+    }
+    for index in 0..count {
+        let mut entry = [0u8; 56];
+        file.seek(SeekFrom::Start(
+            table.checked_add(index * size).ok_or_else(bad)?,
+        ))?;
+        file.read_exact(&mut entry)?;
+        if u32::from_le_bytes(entry[..4].try_into().unwrap()) != 3 {
+            continue;
+        }
+        let (at, length) = (u64_at(&entry, 8), u64_at(&entry, 32));
+        if !(2..=4096).contains(&length) {
+            return Err(bad());
+        }
+        let mut name = vec![0u8; length as usize];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut name)?;
+        if name.pop() != Some(0) || name.contains(&0) || name.first() != Some(&b'/') {
+            return Err(bad());
+        }
+        return Ok(Some(PathBuf::from(OsString::from_vec(name))));
+    }
+    Ok(None)
+}
+
+/// Whether the path is a regular file someone may run (bubblewrap, the starter).
+pub(crate) fn runnable(path: &Path) -> bool {
     fs::metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
@@ -447,7 +666,15 @@ mod tests {
             Mask::Folder(run.join(".ssh")),
             Mask::File(run.join("server.pem")),
         ];
-        let arguments = bwrap_arguments(program, profile, run, false, &found, |_| false);
+        let arguments = bwrap_arguments(
+            program,
+            Path::new("/opt/start"),
+            profile,
+            run,
+            false,
+            &found,
+            |_| false,
+        );
         let text: Vec<&str> = arguments.iter().map(|a| a.to_str().unwrap()).collect();
         let at = |window: &[&str]| {
             text.windows(window.len())
@@ -460,22 +687,122 @@ mod tests {
         let program_bind = at(&["--ro-bind", "/opt/claude", "/opt/claude"]);
         let root = at(&["--remount-ro", "/"]);
         assert!(run_bind < folder && folder < file && file < program_bind && program_bind < root);
-        let none = bwrap_arguments(program, profile, run, false, &[], |_| false);
+        let none = bwrap_arguments(
+            program,
+            Path::new("/opt/start"),
+            profile,
+            run,
+            false,
+            &[],
+            |_| false,
+        );
         assert_eq!(none.len() + 7, arguments.len());
     }
 
+    /// A 64-bit little-endian ELF with one program header of the given type and contents.
+    fn elf_with(kind: u32, contents: &[u8]) -> Vec<u8> {
+        let mut bytes = header(2, 1, 2, 62).to_vec();
+        bytes.resize(64, 0);
+        bytes[32..40].copy_from_slice(&64u64.to_le_bytes());
+        bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+        bytes[56..58].copy_from_slice(&1u16.to_le_bytes());
+        let mut entry = [0u8; 56];
+        entry[..4].copy_from_slice(&kind.to_le_bytes());
+        entry[8..16].copy_from_slice(&120u64.to_le_bytes());
+        entry[32..40].copy_from_slice(&(contents.len() as u64).to_le_bytes());
+        bytes.extend(entry);
+        bytes.extend(contents);
+        bytes
+    }
+
     #[test]
-    fn bwrap_must_be_a_file_someone_may_run() {
+    fn the_loader_is_read_from_the_programs_interpreter_header() {
+        let scratch = Scratch::new("loader");
+        let path = scratch.0.join("program");
+        let read = |bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+            interpreter(&path)
+        };
+        assert_eq!(
+            read(&elf_with(3, b"/lib/ld-invented.so\0")).unwrap(),
+            Some(PathBuf::from("/lib/ld-invented.so"))
+        );
+        // A static program, a script and a short file name no loader.
+        assert_eq!(read(&elf_with(1, b"/lib/ld-invented.so\0")).unwrap(), None);
+        assert_eq!(read(b"#!/bin/bash\necho invented\n").unwrap(), None);
+        assert_eq!(read(b"\x7fELF").unwrap(), None);
+        // A loader that isn't one absolute, null-ended name is refused, never guessed.
+        for bad in [&b"/lib/ld\0x\0"[..], b"/lib/ld", b"lib/ld\0", b"\0"] {
+            assert!(read(&elf_with(3, bad)).is_err(), "{bad:?}");
+        }
+        let mut big_endian = elf_with(3, b"/lib/ld-invented.so\0");
+        big_endian[5] = 2;
+        assert!(read(&big_endian).is_err());
+        let mut short_entries = elf_with(3, b"/lib/ld-invented.so\0");
+        short_entries[54] = 55;
+        assert!(read(&short_entries).is_err());
+        assert!(interpreter(&scratch.0.join("missing")).is_err());
+        // The real thing: this test program names its loader, which exists.
+        let own = interpreter(&std::env::current_exe().unwrap()).unwrap();
+        assert!(own.is_none_or(|loader| loader.is_file()));
+    }
+
+    #[test]
+    fn the_starter_takes_only_absolute_allows_then_the_program() {
+        let words = |text: &[&str]| text.iter().map(OsString::from).collect::<Vec<_>>();
+        let parsed = |text: &[&str]| {
+            let arguments = words(text);
+            parse_start(&arguments).map(|(allowed, program)| {
+                (
+                    allowed
+                        .iter()
+                        .map(|a| a.to_str().unwrap().to_owned())
+                        .collect::<Vec<_>>(),
+                    program
+                        .iter()
+                        .map(|a| a.to_str().unwrap().to_owned())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        assert_eq!(
+            parsed(&["--allow", "/a", "--allow", "/b", "--", "/p", "--allow", "x"]),
+            Some((
+                vec!["/a".into(), "/b".into()],
+                vec!["/p".into(), "--allow".into(), "x".into()]
+            ))
+        );
+        assert_eq!(parsed(&["--", "/p"]), Some((vec![], vec!["/p".into()])));
+        for bad in [
+            &[][..],
+            &["/p"],
+            &["--"],
+            &["--", "p"],
+            &["--allow", "a", "--", "/p"],
+            &["--allow", "/a"],
+            &["--other", "/a", "--", "/p"],
+        ] {
+            assert_eq!(parsed(bad), None, "{bad:?}");
+        }
+        assert!(
+            start(&words(&["--", "relative"]))
+                .to_string()
+                .starts_with("usage")
+        );
+    }
+
+    #[test]
+    fn runnable_must_be_a_file_someone_may_run() {
         let folder = std::env::temp_dir().join(format!("voice-bwrap-ready-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("bwrap");
         fs::write(&file, "x").unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(!bwrap_ready(&file));
+        assert!(!runnable(&file));
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(bwrap_ready(&file));
-        assert!(!bwrap_ready(&folder));
-        assert!(!bwrap_ready(&folder.join("missing")));
+        assert!(runnable(&file));
+        assert!(!runnable(&folder));
+        assert!(!runnable(&folder.join("missing")));
         fs::remove_dir_all(folder).unwrap();
     }
 }

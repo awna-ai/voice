@@ -829,6 +829,8 @@ pub(crate) fn claude_message(error: Error) -> String {
                 text::MASKS_FAILED,
                 text::DENIED_LINK,
                 text::DENIED_FOLDER,
+                text::LANDLOCK_MISSING,
+                text::STARTER_MISSING,
                 text::RUN_FOLDER_FAILED,
                 text::PROXY_FAILED,
             ]
@@ -856,6 +858,8 @@ mod message_tests {
             text::MASKS_FAILED,
             text::DENIED_LINK,
             text::DENIED_FOLDER,
+            text::LANDLOCK_MISSING,
+            text::STARTER_MISSING,
         ] {
             assert_eq!(claude_message(Error::Invalid(sentence.into())), sentence);
         }

@@ -418,6 +418,8 @@ pub const NOT_NATIVE: &str = "This Claude Code is an older kind that runs as a s
 pub const MASKS_FAILED: &str = "Voice couldn't check its Claude Code folders for password and key files, so it didn't start Claude Code. Try again.";
 pub const DENIED_LINK: &str = "Voice found a link named like a password or key file in its Claude Code folders, so it didn't start Claude Code. Nothing was opened through the link.";
 pub const DENIED_FOLDER: &str = "Voice won't run Claude Code in a folder whose name is kept for passwords or keys. Choose another folder.";
+pub const LANDLOCK_MISSING: &str = "Voice keeps Claude Code from starting other programs with a Linux feature called Landlock, and it is turned off or missing on this computer, so Voice didn't start Claude Code. Ubuntu 24.04 and newer have it turned on.";
+pub const STARTER_MISSING: &str = "Part of Voice is missing (voice-sandbox-start, which starts Claude Code inside its sandbox), so Voice didn't start Claude Code. Install Voice again, then try again.";
 pub const RUN_FOLDER_FAILED: &str = "Voice couldn't set up a folder for Claude Code to work in. Check there's space on this computer, then try again.";
 pub const PROXY_FAILED: &str = "Voice couldn't open the private connection Claude Code uses to reach Claude. Try again; if it keeps happening, restart this computer.";
 

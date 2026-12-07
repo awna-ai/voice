@@ -33,7 +33,10 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::clear_acl;
 #[cfg(target_os = "linux")]
-pub use linux::{Mask, MaskError, bwrap_arguments, has_acl, masks};
+pub use linux::{
+    Mask, MaskError, STARTER, bwrap_arguments, has_acl, interpreter, landlock_abi, masks, start,
+    start_arguments,
+};
 
 #[cfg(not(target_os = "linux"))]
 const PROFILE: &str = include_str!("../sandbox/claude-code.sb");
@@ -71,6 +74,9 @@ pub struct Launch {
     /// The password-and-key masks, scanned as the launch is made (VL1.3b).
     #[cfg(target_os = "linux")]
     masks: Vec<Mask>,
+    /// The starter bubblewrap runs first (VL1.3c).
+    #[cfg(target_os = "linux")]
+    starter: PathBuf,
 }
 
 /// The sign-in link, as the helper left it.
@@ -239,9 +245,18 @@ impl Launch {
         #[cfg(not(feature = "test-stubs"))]
         let (program, direct) = (resolve_program(program)?, false);
         #[cfg(target_os = "linux")]
-        if !direct && !linux::bwrap_ready(Path::new(BWRAP)) {
-            return Err(invalid(text::BWRAP_MISSING));
-        }
+        let starter = if direct {
+            PathBuf::new()
+        } else {
+            if !linux::runnable(Path::new(BWRAP)) {
+                return Err(invalid(text::BWRAP_MISSING));
+            }
+            // Never run looser: without Landlock the child could start any program it can see.
+            if landlock_abi() < 1 {
+                return Err(invalid(text::LANDLOCK_MISSING));
+            }
+            start_program().ok_or_else(|| invalid(text::STARTER_MISSING))?
+        };
         private_folder(profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
         let profile = fs::canonicalize(profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
         private_folder(&profile).map_err(|_| invalid(text::PROFILE_FAILED))?;
@@ -278,6 +293,8 @@ impl Launch {
             clean_given: false,
             #[cfg(target_os = "linux")]
             masks: Vec::new(),
+            #[cfg(target_os = "linux")]
+            starter,
         };
         if sign_in {
             let mut helper = OpenOptions::new()
@@ -325,13 +342,14 @@ impl Launch {
         command
     }
 
-    /// bubblewrap with VL1.1's argument list, then the program.
+    /// bubblewrap with VL1.1's argument list, then the starter, which starts the program.
     #[cfg(target_os = "linux")]
     fn sandboxed(&self) -> Command {
         let mut command = Command::new(BWRAP);
         command
             .args(bwrap_arguments(
                 &self.program,
+                &self.starter,
                 &self.profile,
                 &self.run,
                 self.sign_in,
@@ -339,7 +357,12 @@ impl Launch {
                 Path::exists,
             ))
             .arg("--")
-            .arg(&self.program);
+            .args(start_arguments(
+                &self.starter,
+                &self.program,
+                &self.run,
+                self.sign_in,
+            ));
         command
     }
 
@@ -573,6 +596,27 @@ fn launch_masks(profile: &Path, run: &Path) -> Result<Vec<Mask>> {
         MaskError::Scan => invalid(text::MASKS_FAILED),
         MaskError::Link(_) => invalid(text::DENIED_LINK),
     })
+}
+
+/// The starter beside this program (`voice-sandbox-start` beside the app or the `voice`
+/// command), with links resolved, if it is there and may run. A test build also looks one folder
+/// up, since cargo puts a test beside the programs' `deps` folder, not beside the programs.
+#[cfg(target_os = "linux")]
+pub fn start_program() -> Option<PathBuf> {
+    let folder = fs::canonicalize(std::env::current_exe().ok()?)
+        .ok()?
+        .parent()?
+        .to_path_buf();
+    #[cfg_attr(not(feature = "test-stubs"), allow(unused_mut))]
+    let mut places = vec![folder.join(STARTER)];
+    #[cfg(feature = "test-stubs")]
+    if folder.file_name() == Some(std::ffi::OsStr::new("deps")) {
+        places.extend(folder.parent().map(|up| up.join(STARTER)));
+    }
+    places
+        .into_iter()
+        .filter_map(|place| fs::canonicalize(place).ok())
+        .find(|place| linux::runnable(place))
 }
 
 /// The folder's parent, which must be private too.

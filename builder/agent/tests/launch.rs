@@ -1267,6 +1267,7 @@ int main(int argc, char **argv) {
     #[test]
     fn bwrap_arguments_mirror_the_spike_and_bind_only_what_exists() {
         let program = Path::new("/opt/invented/claude");
+        let starter = Path::new("/opt/invented/voice-sandbox-start");
         let profile = Path::new("/home/someone/app/profile");
         let run = Path::new("/home/someone/app/runs/1-2-3");
         let start = [
@@ -1293,6 +1294,9 @@ int main(int argc, char **argv) {
                 "--ro-bind",
                 "/opt/invented/claude",
                 "/opt/invented/claude",
+                "--ro-bind",
+                "/opt/invented/voice-sandbox-start",
+                "/opt/invented/voice-sandbox-start",
             ];
             if sign_in {
                 end.extend([
@@ -1353,7 +1357,8 @@ int main(int argc, char **argv) {
                 expected.extend(["--ro-bind", path, path]);
             }
             expected.extend(end(sign_in));
-            let arguments = sandbox::bwrap_arguments(program, profile, run, sign_in, &[], all);
+            let arguments =
+                sandbox::bwrap_arguments(program, starter, profile, run, sign_in, &[], all);
             assert_eq!(strings(&arguments), expected);
         }
         let absent = [
@@ -1364,7 +1369,7 @@ int main(int argc, char **argv) {
             "/etc/ssl/openssl.cnf",
         ];
         let some = |path: &Path| !absent.iter().any(|missing| path == Path::new(missing));
-        let arguments = sandbox::bwrap_arguments(program, profile, run, false, &[], some);
+        let arguments = sandbox::bwrap_arguments(program, starter, profile, run, false, &[], some);
         let arguments = strings(&arguments);
         for missing in absent {
             assert!(!arguments.contains(&missing), "{missing} is bound");
@@ -1386,6 +1391,34 @@ int main(int argc, char **argv) {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_starter_allows_the_helper_and_bash_only_while_signing_in() {
+        let starter = Path::new("/opt/invented/voice-sandbox-start");
+        let program = Path::new("/opt/invented/claude");
+        let run = Path::new("/home/someone/app/runs/1-2-3");
+        assert_eq!(
+            strings(&sandbox::start_arguments(starter, program, run, false)),
+            [
+                "/opt/invented/voice-sandbox-start",
+                "--",
+                "/opt/invented/claude"
+            ]
+        );
+        assert_eq!(
+            strings(&sandbox::start_arguments(starter, program, run, true)),
+            [
+                "/opt/invented/voice-sandbox-start",
+                "--allow",
+                "/home/someone/app/runs/1-2-3/open-sign-in",
+                "--allow",
+                "/bin/bash",
+                "--",
+                "/opt/invented/claude"
+            ]
+        );
+    }
+
     // get_envs() cannot show inherited variables; the live bwrap test proves env_clear().
     #[cfg(target_os = "linux")]
     #[test]
@@ -1401,17 +1434,24 @@ int main(int argc, char **argv) {
             let command = launch.command(&["auth", "status", "--json"]);
             assert_eq!(command.get_program(), sandbox::BWRAP);
             assert_eq!(command.get_current_dir(), Some(launch.run_folder()));
+            let starter = sandbox::start_program().expect("voice-sandbox-start is built");
             let mut expected = sandbox::bwrap_arguments(
                 &program,
+                &starter,
                 &profile,
                 launch.run_folder(),
                 sign_in,
                 &[sandbox::Mask::File(profile.join("server.pem"))],
                 Path::exists,
             );
+            expected.push("--".into());
+            expected.extend(sandbox::start_arguments(
+                &starter,
+                &program,
+                launch.run_folder(),
+                sign_in,
+            ));
             expected.extend([
-                "--".into(),
-                program.clone().into_os_string(),
                 "--setting-sources".into(),
                 "project,local".into(),
                 "auth".into(),
@@ -1702,6 +1742,117 @@ int main(int argc, char **argv) {
             ),
             text::DENIED_FOLDER,
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_bwrap_starts_only_the_program_and_closes_inherited_descriptors() {
+        if !bwrap_available() {
+            return;
+        }
+        match Command::new("cc").arg("--version").output() {
+            Ok(output) if output.status.success() => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("launch: skipped, cc is not installed");
+                return;
+            }
+            other => panic!("cc availability check failed: {other:?}"),
+        }
+        let scratch = Scratch::new();
+        let profile = profile(&scratch);
+        let source = scratch.0.join("starter-probe.c");
+        let program = scratch.0.join("starter-probe");
+        fs::write(
+            &source,
+            r#"#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    DIR *listing = opendir("/proc/self/fd");
+    int own = dirfd(listing);
+    struct dirent *entry;
+    printf("fds");
+    while ((entry = readdir(listing))) {
+        if (entry->d_name[0] != '.' && atoi(entry->d_name) != own) printf(" %s", entry->d_name);
+    }
+    printf("\n");
+    closedir(listing);
+    fflush(stdout);
+    char *env[] = {"/usr/bin/env", "true", NULL};
+    execv(env[0], env);
+    printf("env %d\n", errno);
+    char *sh[] = {"/bin/sh", "-c", "true", NULL};
+    execv(sh[0], sh);
+    printf("sh %d\n", errno);
+    fflush(stdout);
+    if (argc > 3 && strcmp(argv[3], "bash") == 0) {
+        char *bash[] = {"/bin/bash", "-c", "echo bash ran", NULL};
+        execv(bash[0], bash);
+        printf("bash %d\n", errno);
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let output = Command::new("cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // A folder Voice holds open without close-on-exec, as a GTK or WebKit descriptor may be.
+        let folder = std::ffi::CString::new(scratch.0.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: folder is a live, null-terminated path; the descriptor is closed below.
+        let open = unsafe { libc::open(folder.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY) };
+        assert!(
+            open > 2,
+            "open the folder: {}",
+            std::io::Error::last_os_error()
+        );
+        let lines = |sign_in: bool, mode: &str| {
+            let launch = Launch::new(
+                &program,
+                &profile,
+                &scratch.0,
+                RunFolder::Fresh,
+                4321,
+                sign_in,
+            )
+            .unwrap();
+            let output = launch.command(&[mode]).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let eacces = libc::EACCES;
+        assert_eq!(
+            lines(false, "plain"),
+            [
+                "fds 0 1 2".to_owned(),
+                format!("env {eacces}"),
+                format!("sh {eacces}")
+            ]
+        );
+        // While signing in, the helper's /bin/bash may start, and still nothing else.
+        assert_eq!(
+            lines(true, "bash"),
+            [
+                "fds 0 1 2".to_owned(),
+                format!("env {eacces}"),
+                format!("sh {eacces}"),
+                "bash ran".to_owned()
+            ]
+        );
+        // SAFETY: open is the descriptor opened above and not yet closed.
+        unsafe { libc::close(open) };
     }
 
     /// Whether this computer can run bubblewrap with the launch's own namespace flags.
