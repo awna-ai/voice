@@ -1372,12 +1372,21 @@ def mac_alias(path):
     return None
 
 
+def refuse_two_slashes(kind, value, path):
+    """Python keeps exactly two leading slashes as the anchor, so //x never matches /x and would fence nothing."""
+    if path.anchor != "/":
+        raise CompartmentConfigError(
+            f'compartments: the {kind} folder {shown(value)} starts with "//", which is not the same folder as one '
+            '"/"; write it with one "/" at the start')
+
+
 def refuse_fence_links(c):
     for value in c.get("follow", []):
         if ".." in Path(value).expanduser().parts:
             raise CompartmentConfigError(
                 f'compartments: the follow folder {shown(value)} has a ".." part; write it without ".."')
         follow = Path(os.path.abspath(absolute_path(value, Path.cwd())))
+        refuse_two_slashes("follow", value, follow)
         prefix = mac_alias(follow)
         if prefix:
             raise CompartmentConfigError(
@@ -1396,6 +1405,7 @@ def refuse_fence_links(c):
             raise CompartmentConfigError(
                 f'compartments: the fenced folder {shown(value)} has a ".." part; write it without ".."')
         fence = Path(os.path.abspath(absolute_path(value, Path.cwd())))
+        refuse_two_slashes("fenced", value, fence)
         prefix = mac_alias(fence)
         if prefix:
             raise CompartmentConfigError(

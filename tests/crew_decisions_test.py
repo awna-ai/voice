@@ -1221,6 +1221,29 @@ class FenceLinks(unittest.TestCase):
                 self.assertEqual(str(caught.exception), message)
                 probe.assert_not_called()
 
+    def test_two_slash_fenced_and_follow_paths_are_refused_before_any_probe(self):
+        cases = [("fenced", ["//"], "//"),
+                 ("fenced", ["//tmp/vf36-box"], "//tmp/vf36-box"),
+                 ("follow", ["//tmp/vf36-link"], "//tmp/vf36-link")]
+        for kind, value, written in cases:
+            with self.subTest(kind=kind, value=value):
+                self.config.pop("follow", None)
+                self.config["fenced"] = ["~/real"]
+                self.config[kind] = value
+                with patch.object(os, "lstat", wraps=os.lstat) as probe:
+                    with self.assertRaises(self.c.CompartmentConfigError) as caught:
+                        self.load()
+                self.assertEqual(str(caught.exception),
+                                 f'compartments: the {kind} folder {written} starts with "//", which is not the '
+                                 'same folder as one "/"; write it with one "/" at the start')
+                probe.assert_not_called()
+
+    def test_three_slash_fence_loads_and_fences_its_one_slash_spelling(self):
+        real = self.home.resolve() / "real"
+        self.config["fenced"] = ["//" + str(real)]
+        m = self.load()
+        self.assertTrue(self.c.matches_fence(real / "x", self.c.lexical_fences(m.compartments, "/")))
+
     def test_walk_may_follow_stops_before_readlink(self):
         resolved_home = self.home.resolve()
         seen = []
