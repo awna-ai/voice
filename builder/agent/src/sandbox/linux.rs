@@ -421,8 +421,9 @@ const AUDIT_ARCH: u32 = 0xC000_00B7;
 
 /// The seccomp filter the starter sets last (VL1.3c): `keyctl`, `add_key` and `request_key`
 /// fail with `EPERM`, and so do a kernel crypto socket (`socket(AF_ALG, …)`, which takes a key by
-/// serial number) and every call made through another system-call table (32-bit calls, x32),
-/// where these have other numbers; everything else is allowed. Inside the sandbox the person's
+/// serial number), io_uring (whose own socket operation makes one without `socket`) and every
+/// call made through another system-call table (32-bit calls, x32), where these have other
+/// numbers; everything else is allowed. Inside the sandbox the person's
 /// own keyrings stay reachable by serial number (VL1.3c's Verifier measured listing, reading,
 /// planting and unlinking through `keyctl`, and reading through `AF_ALG`), which Seatbelt never
 /// allows.
@@ -432,15 +433,19 @@ pub fn keyring_filter() -> Vec<(u16, u8, u8, u32)> {
     const AT_LEAST: u16 = 0x35; // BPF_JMP | BPF_JGE | BPF_K
     const RETURN: u16 = 0x06; // BPF_RET | BPF_K
     let call = |number: libc::c_long| number as u32;
-    // A jump skips that many instructions; the last two are allow (10) and refuse (11).
+    // A jump skips that many instructions; the last two are allow (13) and refuse (14).
     vec![
         (LOAD, 0, 0, 4), // seccomp_data.arch
-        (EQUAL, 0, 9, AUDIT_ARCH),
+        (EQUAL, 0, 12, AUDIT_ARCH),
         (LOAD, 0, 0, 0), // seccomp_data.nr
-        (AT_LEAST, 7, 0, 0x4000_0000),
-        (EQUAL, 6, 0, call(libc::SYS_keyctl)),
-        (EQUAL, 5, 0, call(libc::SYS_add_key)),
-        (EQUAL, 4, 0, call(libc::SYS_request_key)),
+        (AT_LEAST, 10, 0, 0x4000_0000),
+        (EQUAL, 9, 0, call(libc::SYS_keyctl)),
+        (EQUAL, 8, 0, call(libc::SYS_add_key)),
+        (EQUAL, 7, 0, call(libc::SYS_request_key)),
+        // io_uring makes sockets (and runs other calls) where this filter never sees them.
+        (EQUAL, 6, 0, call(libc::SYS_io_uring_setup)),
+        (EQUAL, 5, 0, call(libc::SYS_io_uring_enter)),
+        (EQUAL, 4, 0, call(libc::SYS_io_uring_register)),
         (EQUAL, 0, 2, call(libc::SYS_socket)),
         (LOAD, 0, 0, 16), // seccomp_data.args[0]'s low half: the socket's family
         (EQUAL, 1, 0, libc::AF_ALG as u32),
@@ -942,7 +947,14 @@ mod tests {
         let filter = keyring_filter();
         let refused = libc::SECCOMP_RET_ERRNO | libc::EPERM as u32;
         let alg = libc::AF_ALG as u32;
-        for call in [libc::SYS_keyctl, libc::SYS_add_key, libc::SYS_request_key] {
+        for call in [
+            libc::SYS_keyctl,
+            libc::SYS_add_key,
+            libc::SYS_request_key,
+            libc::SYS_io_uring_setup,
+            libc::SYS_io_uring_enter,
+            libc::SYS_io_uring_register,
+        ] {
             assert_eq!(verdict(&filter, AUDIT_ARCH, call as u32, 0), refused);
         }
         let socket = libc::SYS_socket as u32;

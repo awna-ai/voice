@@ -58,10 +58,10 @@ close-on-exec, which VL1.3a's security review found reach the child, and decide 
    filter usually closes already closed, and an allow-list for a Bun program breaks on Claude Code's own updates.
    **Changed by the reviews:** the security review found the session keyring carried into the sandbox (measured),
    so the starter joins a new one; the repeat Verifier then measured the person's keyrings still reachable by
-   serial number (read, plant, unlink), and the third pass then read one through the kernel crypto socket. So the
-   starter's last step is a deny-list filter: `keyctl`, `add_key`, `request_key` and `socket(AF_ALG, …)` give
-   `EPERM`, as does any call through another system-call table. Nothing else is denied;
-   `io_uring` and the rest stay reachable, recorded as accepted in `.ai/SECURITY.md`.
+   serial number (read, plant, unlink), the third pass read one through the kernel crypto socket, and the fourth
+   made that socket through io_uring. So the starter's last step is a deny-list filter: `keyctl`, `add_key`,
+   `request_key`, `socket(AF_ALG, …)` and the three io_uring calls give `EPERM`, as does any call through another
+   system-call table. Nothing else is denied; the rest stays reachable, recorded as accepted in `.ai/SECURITY.md`.
 7. **The spec's `close_range(3, ~0U, 0)` in a pre-exec step** moved into the starter (measurement 4).
 
 ## Tests (first)

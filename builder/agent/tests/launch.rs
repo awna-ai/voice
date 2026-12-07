@@ -1793,6 +1793,9 @@ int main(int argc, char **argv) {
     printf("plant %d\n", key < 0 ? errno : 0);
     int crypto = socket(38, SOCK_SEQPACKET, 0);
     printf("crypto %d\n", crypto < 0 ? errno : 0);
+    char ring[120] = {0};
+    long uring = syscall(SYS_io_uring_setup, 1, ring);
+    printf("uring %d\n", uring < 0 ? errno : 0);
     fflush(stdout);
     char *env[] = {"/usr/bin/env", "true", NULL};
     execv(env[0], env);
@@ -1883,6 +1886,8 @@ int main(int argc, char **argv) {
                 format!("plant {eperm}"),
                 // A kernel crypto socket takes a key by serial number.
                 format!("crypto {eperm}"),
+                // io_uring makes sockets where the filter never sees them.
+                format!("uring {eperm}"),
                 format!("env {eacces}"),
             ];
             if sh {

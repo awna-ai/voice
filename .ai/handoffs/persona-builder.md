@@ -2,6 +2,87 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL1.3c: only the program may start, inherited descriptors closed, and the system-call filter ruling, on Linux (2026-12-07, lane: V1)
+
+- **Status:** built; fix-up 4 not yet verified (the run ended first); commits `5a54e044` (brief), `c8517f7c` (code, tests and the `.ai/SECURITY.md` row)
+  and `bd47df9a` (fix-up 1, the reviews' findings) and `ceb7fab2` (fix-up 2, the repeat Verifier's must-fix) on
+  `lane-v1/VL1.3c`, then `57897757` (fix-up 3, the third pass's must-fix) and fix-up 4 (the fourth pass's
+  must-fix, the commit after `57897757`). Card `IDgzbEsR`. Written by Claude (Codex
+  at her usage limit until 2026-12-10).
+- **What it does:** bubblewrap now runs Voice's own `voice-sandbox-start` (a new binary in `voice-agent`, found
+  beside Voice's other programs) before the program. It is bound read-only after the program. Inside, it:
+  1. closes every descriptor from 3 up;
+  2. leaves Voice's session keyring for a new empty one;
+  3. sets a Landlock rule that lets only the program, the loader its ELF header names and, while signing in, the
+     helper and `/bin/bash` be started, each a regular file;
+  4. sets a seccomp filter that refuses `keyctl`, `add_key`, `request_key`, a kernel crypto socket (`AF_ALG`),
+     io_uring and every other system-call table;
+  5. execs the program.
+
+  `Launch::new` refuses with a plain sentence when the kernel has no Landlock (`LANDLOCK_MISSING`) or the starter
+  is missing (`STARTER_MISSING`); both sentences cross `voice-api`'s `claude_message`. Ruling: a seccomp
+  deny-list for the keyring calls only, with the reasons and the gaps in `.ai/SECURITY.md`. At pickup the ruling
+  was no filter; the reviews' keyring measurements changed it.
+- **Why a starter, not a pre-exec hook (measured at pickup on the Debian 13 build server, kernel 6.12, bwrap
+  0.12.0, Landlock ABI 6):**
+  - A Landlock rule set before `bwrap` makes it fail (`Failed to make / slave: Operation not permitted`), because
+    Landlock forbids mounting.
+  - awna-run rebuilds Voice's `Command`, so a `pre_exec` hook would never run.
+  - A dynamic program needs its loader allowed too.
+- **Departures from the spec:**
+  - `/bin/bash`, not `/bin/sh`, while signing in, matching `claude-code.sb` and the helper's own `#!/bin/bash`.
+  - The descriptor close moved into the starter.
+  - VL3.3 must ship `voice-sandbox-start` beside the app and the `voice` command.
+- **Verified (measured):**
+  - Build server, `VOICE_REQUIRE_SANDBOX=1 cargo test --locked -p voice-agent`: all passed, including:
+    - the live `real_bwrap_starts_only_the_program_and_closes_inherited_descriptors`: the test holds a folder open
+      without close-on-exec and a decoy in its own session keyring. Inside real bwrap the probe sees only fds 0, 1
+      and 2; keyring search by name, describe by serial, plant by serial, an `AF_ALG` socket and `io_uring_setup`
+      all give `EPERM`; `/usr/bin/env` and
+      `/bin/sh` (dash) give `EACCES`, also while signing in; and `/bin/bash` starts while signing in;
+    - `the_starter_refuses_rather_than_start_the_program_looser`;
+    - the units for the loader parser, the starter's arguments, `starter_for` and the filter (interpreted).
+  - Clippy `-D warnings` clean there. Mac: `cargo test --locked -p voice-agent` all passed.
+  - Mutations through `mutate-check.sh` on the server: 17 of 18 killed (also: crypto socket allowed, every socket
+    refused, io_uring allowed).
+  - Real Claude Code 2.1.292 (`--version`) starts under the starter with the whole filter, io_uring refused. Killed: no `close_range`, no Landlock, no
+    loader allowed, bash not allowed, starter not bound, the Landlock check forced, no keyring join, the starter's
+    Landlock error ignored, a folder allowed, the Landlock check off, no filter, `keyctl` allowed, `add_key`
+    allowed, other tables allowed. Survived (accepted): ignoring a failed keyring join, which a healthy kernel
+    never returns.
+- **Gates:**
+  - **Security review** (a sub-agent, Opus) on `origin/main...c8517f7c` (8 files, +652 −26): no critical or high.
+    - Medium: the session keyring carried into the sandbox. Confirmed by measurement (a decoy key read inside),
+      fixed in `bd47df9a`.
+    - Low: the sysctl sentences read as universal; reworded as this host's settings.
+    - Low: a folder could be allowed; refused now.
+    - Low: `prctl`'s variadic argument types; fixed.
+  - **Verifier** (Fable) on `c8517f7c`: PASS-WITH-SHOULD-FIX, no must-fix. She measured the claims live, ran 11
+    mutations, and simulated a missing Landlock with seccomp. Her should-fixes, all in `bd47df9a`:
+    - a second bypass she measured (`memfd_create` then `execveat`) is now recorded;
+    - the Landlock and starter refusals had no test whose mutation was killed; they have one now;
+    - the `/bin/sh` expectation assumed dash;
+    - name the keyring call that was measured (`KEYCTL_SEARCH`).
+  - **Repeat Verifier** (Opus) on `c8517f7c..bd47df9a`: FAIL, one must-fix. With the real starter she measured
+    the person's keyrings reachable by serial number: `/proc/keys` listed them; a user-readable key was read; a
+    key was planted in the real user keyring and found outside; a key was unlinked. Two should-fixes: the probe
+    never tried the serial routes, and dash was no longer tried while signing in. All three are fixed in
+    `ceb7fab2` (the keyring deny-list and the probe).
+  - **Third Verifier pass** (Opus) on `bd47df9a..ceb7fab2`: FAIL, one must-fix. Every `keyctl`, `add_key` and
+    `request_key` route was closed (also through x32 and `int $0x80`), and the BPF checked instruction by
+    instruction. But under the real starter she read a user-searchable key's payload by serial through `AF_ALG`
+    (`ALG_SET_KEY_BY_KEY_SERIAL`, `ghash`). She also confirmed that real Claude Code 2.1.292 starts under the
+    starter (`--version`) and that ptrace of bwrap's pid 1 gives `EPERM`. Fixed in fix-up 3: the filter refuses
+    `socket(AF_ALG, …)`, with a probe line and the unit test.
+  - **Fourth Verifier pass** (Opus) on `ceb7fab2..57897757`: FAIL, one must-fix. Under the real starter, io_uring's
+    `IORING_OP_SOCKET` made an `AF_ALG` socket that the filter never saw, and a key was read by serial again (three
+    times). Fixed in fix-up 4: the filter refuses `io_uring_setup`, `io_uring_enter` and `io_uring_register`; the
+    probe tries `io_uring_setup`.
+  - **Fifth Verifier pass** (Opus) on fix-up 4: owed, then the land.
+- **Not verified:** a real Claude Code run under the starter (no network until VL1.4); a real sign-in (VL1.5);
+  Ubuntu (VL1.2); aarch64; a kernel truly without Landlock (the Verifier simulated one); `voice-api` doesn't build
+  on Linux (VL1.6), so its sentence test runs on the Mac only.
+
 ## VL1.3b: the password-and-key masks at launch, on Linux (2026-12-07, lane: V1)
 
 - **Status:** built and verified; commits `fac59ce9` (brief), `46aba464` (code, tests and the `.ai/SECURITY.md`
