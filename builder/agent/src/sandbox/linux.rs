@@ -224,8 +224,9 @@ pub fn start_arguments(starter: &Path, program: &Path, run: &Path, sign_in: bool
 /// session keyring for a new empty one (`--new-session` is only `setsid`, and the keyring carries
 /// through the new user namespace); let only the program, each `--allow` and the loader each one
 /// names be started from then on (Landlock's execute right, which must come after bubblewrap's
-/// mounts: Landlock forbids mounting); then become the program. Returns only on failure, and
-/// then nothing has started.
+/// mounts: Landlock forbids mounting); refuse every keyring call from then on (a seccomp filter:
+/// the person's keyrings stay reachable by serial number from inside the user namespace); then
+/// become the program. Returns only on failure, and then nothing has started.
 pub fn start(arguments: &[OsString]) -> std::io::Error {
     let Some((allowed, program)) = parse_start(arguments) else {
         return std::io::Error::other(
@@ -250,7 +251,7 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
     }
     let mut paths = vec![Path::new(&program[0])];
     paths.extend(allowed.iter().map(Path::new));
-    if let Err(error) = limit_execution(&paths) {
+    if let Err(error) = limit_execution(&paths).and_then(|()| deny_keyrings()) {
         return error;
     }
     let Ok(program) = program
@@ -394,6 +395,74 @@ fn limit_execution(paths: &[&Path]) -> std::io::Result<()> {
     }
     // SAFETY: ruleset is a live Landlock ruleset descriptor.
     if unsafe { libc::syscall(libc::SYS_landlock_restrict_self, ruleset.as_raw_fd(), 0u32) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[repr(C)]
+struct SockFilter {
+    code: u16,
+    jt: u8,
+    jf: u8,
+    k: u32,
+}
+
+#[repr(C)]
+struct SockFprog {
+    len: libc::c_ushort,
+    filter: *const SockFilter,
+}
+
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH: u32 = 0xC000_003E;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH: u32 = 0xC000_00B7;
+
+/// The seccomp filter the starter sets last (VL1.3c): `keyctl`, `add_key` and `request_key`
+/// fail with `EPERM`, and so does every call made through another system-call table (32-bit
+/// calls, x32), where those three have other numbers; everything else is allowed. Inside the
+/// sandbox the person's own keyrings stay reachable by serial number (VL1.3c's Verifier measured
+/// listing, reading, planting and unlinking), which Seatbelt never allows.
+pub fn keyring_filter() -> Vec<(u16, u8, u8, u32)> {
+    const LOAD: u16 = 0x20; // BPF_LD | BPF_W | BPF_ABS
+    const EQUAL: u16 = 0x15; // BPF_JMP | BPF_JEQ | BPF_K
+    const AT_LEAST: u16 = 0x35; // BPF_JMP | BPF_JGE | BPF_K
+    const RETURN: u16 = 0x06; // BPF_RET | BPF_K
+    let call = |number: libc::c_long| number as u32;
+    vec![
+        (LOAD, 0, 0, 4), // seccomp_data.arch
+        (EQUAL, 0, 6, AUDIT_ARCH),
+        (LOAD, 0, 0, 0), // seccomp_data.nr
+        (AT_LEAST, 4, 0, 0x4000_0000),
+        (EQUAL, 3, 0, call(libc::SYS_keyctl)),
+        (EQUAL, 2, 0, call(libc::SYS_add_key)),
+        (EQUAL, 1, 0, call(libc::SYS_request_key)),
+        (RETURN, 0, 0, libc::SECCOMP_RET_ALLOW),
+        (RETURN, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
+    ]
+}
+
+/// Set `keyring_filter` on this process and everything it starts. Needs no-new-privileges,
+/// which `limit_execution` set.
+fn deny_keyrings() -> std::io::Result<()> {
+    let filter: Vec<SockFilter> = keyring_filter()
+        .into_iter()
+        .map(|(code, jt, jf, k)| SockFilter { code, jt, jf, k })
+        .collect();
+    let program = SockFprog {
+        len: filter.len() as libc::c_ushort,
+        filter: filter.as_ptr(),
+    };
+    // SAFETY: program points at filter, which lives until the call returns; the kernel copies it.
+    if unsafe {
+        libc::prctl(
+            libc::PR_SET_SECCOMP,
+            libc::SECCOMP_MODE_FILTER as libc::c_ulong,
+            &program as *const SockFprog,
+        )
+    } != 0
+    {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
@@ -837,6 +906,44 @@ mod tests {
         refused(starter_for(0, None), crate::text::LANDLOCK_MISSING);
         refused(starter_for(1, None), crate::text::STARTER_MISSING);
         assert_eq!(starter_for(1, starter()).unwrap(), starter().unwrap());
+    }
+
+    /// Runs the filter as the kernel would, for one call.
+    fn verdict(filter: &[(u16, u8, u8, u32)], arch: u32, number: u32) -> u32 {
+        let (mut at, mut accumulator) = (0usize, 0u32);
+        loop {
+            let (code, jt, jf, k) = filter[at];
+            at += 1;
+            match code {
+                0x20 => accumulator = if k == 4 { arch } else { number },
+                0x15 => at += usize::from(if accumulator == k { jt } else { jf }),
+                0x35 => at += usize::from(if accumulator >= k { jt } else { jf }),
+                0x06 => return k,
+                other => panic!("unexpected instruction {other:#x}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_keyring_filter_refuses_only_the_three_keyring_calls_and_other_tables() {
+        let filter = keyring_filter();
+        let refused = libc::SECCOMP_RET_ERRNO | libc::EPERM as u32;
+        for call in [libc::SYS_keyctl, libc::SYS_add_key, libc::SYS_request_key] {
+            assert_eq!(verdict(&filter, AUDIT_ARCH, call as u32), refused);
+        }
+        for call in [
+            libc::SYS_read,
+            libc::SYS_execve,
+            libc::SYS_openat,
+            libc::SYS_close_range,
+        ] {
+            assert_eq!(
+                verdict(&filter, AUDIT_ARCH, call as u32),
+                libc::SECCOMP_RET_ALLOW
+            );
+        }
+        assert_eq!(verdict(&filter, AUDIT_ARCH, 0x4000_0000 | 250), refused);
+        assert_eq!(verdict(&filter, 0x4000_0003, 0), refused);
     }
 
     #[test]

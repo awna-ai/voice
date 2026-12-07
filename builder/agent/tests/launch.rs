@@ -1781,21 +1781,27 @@ int main(int argc, char **argv) {
     }
     printf("\n");
     closedir(listing);
+    const char *mode = argc > 3 ? argv[3] : "";
+    long serial = argc > 4 ? atol(argv[4]) : 0;
+    char description[256];
     long key = syscall(SYS_keyctl, 10, -3, "user", "vl13c-invented-decoy", 0);
-    printf("key %d\n", key < 0 ? errno : 0);
+    printf("search %d\n", key < 0 ? errno : 0);
+    key = syscall(SYS_keyctl, 6, serial, description, sizeof description);
+    printf("describe %d\n", key < 0 ? errno : 0);
+    key = syscall(SYS_add_key, "user", "vl13c-planted", "x", 1, serial);
+    printf("plant %d\n", key < 0 ? errno : 0);
     fflush(stdout);
     char *env[] = {"/usr/bin/env", "true", NULL};
     execv(env[0], env);
     printf("env %d\n", errno);
     fflush(stdout);
-    int signing_in = argc > 3 && strcmp(argv[3], "bash") == 0;
-    if (!signing_in) {
+    if (strchr(mode, 's')) {
         char *sh[] = {"/bin/sh", "-c", "true", NULL};
         execv(sh[0], sh);
         printf("sh %d\n", errno);
     }
     fflush(stdout);
-    if (signing_in) {
+    if (strchr(mode, 'b')) {
         char *bash[] = {"/bin/bash", "-c", "echo bash ran", NULL};
         execv(bash[0], bash);
         printf("bash %d\n", errno);
@@ -1821,14 +1827,19 @@ int main(int argc, char **argv) {
             "open the folder: {}",
             std::io::Error::last_os_error()
         );
-        // An invented key in a session keyring of this test's own, which the child must not reach.
+        // An invented key in a session keyring of this test's own, which the child must reach
+        // neither by name nor by the keyring's serial number.
         // SAFETY: both calls take live, null-terminated strings and a buffer of the length given.
+        let serial =
+            unsafe { libc::syscall(libc::SYS_keyctl, 1, c"vl13c-invented-session".as_ptr()) };
+        assert!(
+            serial > 0,
+            "join a session keyring: {}",
+            std::io::Error::last_os_error()
+        );
+        let serial = serial.to_string();
+        // SAFETY: as above.
         unsafe {
-            assert!(
-                libc::syscall(libc::SYS_keyctl, 1, c"vl13c-invented-session".as_ptr()) > 0,
-                "join a session keyring: {}",
-                std::io::Error::last_os_error()
-            );
             assert!(
                 libc::syscall(
                     libc::SYS_add_key,
@@ -1852,7 +1863,7 @@ int main(int argc, char **argv) {
                 sign_in,
             )
             .unwrap();
-            let output = launch.command(&[mode]).output().unwrap();
+            let output = launch.command(&[mode, &serial]).output().unwrap();
             assert!(output.status.success(), "{output:?}");
             String::from_utf8(output.stdout)
                 .unwrap()
@@ -1860,27 +1871,27 @@ int main(int argc, char **argv) {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
-        let (eacces, enokey) = (libc::EACCES, libc::ENOKEY);
-        assert_eq!(
-            lines(false, "plain"),
-            [
+        let (eacces, eperm) = (libc::EACCES, libc::EPERM);
+        let start = |sh: bool| {
+            let mut start = vec![
                 "fds 0 1 2".to_owned(),
-                format!("key {enokey}"),
+                format!("search {eperm}"),
+                format!("describe {eperm}"),
+                format!("plant {eperm}"),
                 format!("env {eacces}"),
-                format!("sh {eacces}")
-            ]
-        );
-        // While signing in, the helper's /bin/bash may start, and still nothing else. (Where
-        // /bin/sh is bash itself it may start too, so the probe doesn't try it here.)
-        assert_eq!(
-            lines(true, "bash"),
-            [
-                "fds 0 1 2".to_owned(),
-                format!("key {enokey}"),
-                format!("env {eacces}"),
-                "bash ran".to_owned()
-            ]
-        );
+            ];
+            if sh {
+                start.push(format!("sh {eacces}"));
+            }
+            start
+        };
+        assert_eq!(lines(false, "s"), start(true));
+        // While signing in, the helper's /bin/bash may start, and still nothing else; /bin/sh is
+        // tried only where it is a program of its own (dash on Debian and Ubuntu), not bash.
+        let own_sh = fs::canonicalize("/bin/sh").unwrap() != fs::canonicalize("/bin/bash").unwrap();
+        let mut signing_in = start(own_sh);
+        signing_in.push("bash ran".to_owned());
+        assert_eq!(lines(true, if own_sh { "sb" } else { "b" }), signing_in);
         // SAFETY: open is the descriptor opened above and not yet closed.
         unsafe { libc::close(open) };
     }

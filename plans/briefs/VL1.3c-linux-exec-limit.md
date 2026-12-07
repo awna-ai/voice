@@ -54,10 +54,13 @@ close-on-exec, which VL1.3a's security review found reach the child, and decide 
 5. **`/bin/bash`, not `/bin/sh`.** The card says "the helper and `/bin/sh`"; `claude-code.sb` allows the helper and
    `/bin/bash`, and the helper's own first line is `#!/bin/bash`. Parity wins: `/bin/bash` is allowed while signing
    in, `/bin/sh` never. VL1.5 measures a real sign-in.
-6. **No seccomp filter, for now** (the card asks for a ruling): measurement 5 shows the surfaces a filter usually
-   closes are already closed for an unprivileged child, and an allow-list for a Bun program breaks on Claude Code's
-   own updates. `io_uring` and the rest of the kernel's calls stay reachable; recorded as accepted in
-   `.ai/SECURITY.md`.
+6. **The seccomp ruling** (the card asks for one): at pickup, no filter, since measurement 5 showed the surfaces a
+   filter usually closes already closed, and an allow-list for a Bun program breaks on Claude Code's own updates.
+   **Changed by the reviews:** the security review found the session keyring carried into the sandbox (measured),
+   so the starter joins a new one; the repeat Verifier then measured the person's keyrings still reachable by
+   serial number (read, plant, unlink). So the starter's last step is a deny-list filter: `keyctl`, `add_key` and
+   `request_key` give `EPERM`, as does any call through another system-call table. Nothing else is denied;
+   `io_uring` and the rest stay reachable, recorded as accepted in `.ai/SECURITY.md`.
 7. **The spec's `close_range(3, ~0U, 0)` in a pre-exec step** moved into the starter (measurement 4).
 
 ## Tests (first)
