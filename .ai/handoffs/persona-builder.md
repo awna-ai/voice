@@ -4,9 +4,10 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL1.1: spike, bubblewrap in place of Seatbelt (2026-12-06, lane: V1)
 
-- **Status: built and verified, not landed yet.** Commits `a89b7a28` (the spike record), `c6863318` (fix-up 1, from
-  the security review), `6fd06519` (fix-up 2, from the Verifier and the repeat review) and this record, on
-  `lane-v1/VL1.1`. Only `docs/spikes/VL1-linux-sandbox.md` changed. Measured by Claude directly: a spike is research
+- **Status: built and verified; landing.** Commits `1b02c99a` (the spike record), `b796f8d1` (fix-up 1, from the
+  security review), `462e3747` (fix-up 2, from the Verifier and the repeat review), fix-up 3 (below) and this record,
+  on `lane-v1/VL1.1` (pushed as `lane-v1/VL1.1-r2` after the rebase on `b4c5b8a6`; the hashes in the review lines
+  below are the same commits from before that rebase: `a89b7a28`, `c6863318`, `6fd06519`). Only `docs/spikes/VL1-linux-sandbox.md` changed. Measured by Claude directly: a spike is research
   and has no code for Codex (who is at her usage limit until 2026-12-10 anyway), so no brief was written.
   **Owed:** the full `ci-local.sh` land (the file is not under `.ai/` or `plans/`).
 - **What it found (measured on the Debian 13 build server, kernel 6.12.116, bwrap 0.12.0, Claude Code 2.1.292 ELF,
@@ -25,6 +26,13 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier** (Fable, on `c6863318`; the doc adds over 400 lines): PASS-WITH-SHOULD-FIX, no must-fix, acceptance
   met on every point, bwrap semantics checked against bubblewrap 0.12.0's source. Her six should-fixes are in
   `6fd06519` (+23 -7, inside the 60 lines a pass covers).
+- **Repeat Verifier** (Opus, after the rebase, on `527d9a19`; the gate refused the land because her first pass was on
+  a commit the rebased branch no longer holds): PASS-WITH-SHOULD-FIX, no must-fix. The range-diff shows the three doc
+  commits unchanged (`=`), the record adds 28 lines and removes none, and her bwrap checks against the 0.12.0 source
+  (the non-recursive `--remount-ro`, the `/dev` layout, the symlink-destination refusal, `--hostname`) found no wrong
+  claim. Her two should-fixes are fix-up 3: the record names the rebased commits, and the doc names
+  `builder/core/src/deny.rs` in place of `core/src/deny.rs` (three lines). Her nit (two rewrapped lines over 120
+  characters) is accepted: no check reads the doc's wrap.
 - **Not verified:** a real `claude auth login` under bwrap (this run's permission check refused starting one on the
   server; owed to VL1.5's live proof); masks over read-only binds; Ubuntu (VL1.2); the unmeasured VL1.3
   recommendations listed in the doc. Spike processes were stopped; the scratch folder `~/vl1.1-V1` on the server is
