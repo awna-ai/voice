@@ -44,17 +44,26 @@ pub fn masks(folders: &[&Path], kept: &Path) -> Result<Vec<Mask>, MaskError> {
         .map(|folder| folder.to_path_buf())
         .collect();
     while let Some(folder) = pending.pop() {
-        let mut entries = fs::read_dir(&folder)
-            .map_err(|_| MaskError::Scan)?
+        let listing = match fs::read_dir(&folder) {
+            Ok(listing) => listing,
+            // A folder below a root that is gone since it was listed has nothing left to mask.
+            Err(error) if !folders.contains(&folder.as_path()) && gone(&error) => continue,
+            Err(_) => return Err(MaskError::Scan),
+        };
+        let mut entries = listing
             .map(|entry| entry.map(|entry| entry.path()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| MaskError::Scan)?;
         entries.sort();
         let mut below = Vec::new();
         for path in entries {
-            let kind = fs::symlink_metadata(&path)
-                .map_err(|_| MaskError::Scan)?
-                .file_type();
+            // Claude Code makes and removes files in the profile as it runs (VL1.3b's Verifier
+            // measured it), and a launch may scan while another runs: gone is nothing to mask.
+            let kind = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata.file_type(),
+                Err(error) if gone(&error) => continue,
+                Err(_) => return Err(MaskError::Scan),
+            };
             // The whole path, written as bwrap will see it: a sequence may begin in the folder's
             // own path, and every folder above this entry is known not to match.
             if deny.denied_relative(&path) {
@@ -73,6 +82,10 @@ pub fn masks(folders: &[&Path], kept: &Path) -> Result<Vec<Mask>, MaskError> {
         pending.extend(below.into_iter().rev());
     }
     Ok(found)
+}
+
+fn gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound
 }
 
 /// System code, read-only. Never `/usr` whole: `/usr/local`, `/usr/src` and `/usr/include` stay out.
@@ -370,6 +383,37 @@ mod tests {
             masks(&[&run], Path::new("/nowhere")),
             Err(MaskError::Link(link)) if link == run.join(".ssh")
         ));
+    }
+
+    #[test]
+    fn an_entry_gone_since_the_folder_was_listed_is_not_a_failure() {
+        let scratch = Scratch::new("churn");
+        let run = scratch.0.join("run");
+        scratch.file("run/server.pem");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut n = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let file = run.join(format!("tmp.{}", n % 64));
+                    let folder = run.join(format!("dir.{}", n % 64));
+                    let _ = fs::write(&file, "x");
+                    let _ = fs::create_dir(&folder);
+                    let _ = fs::remove_file(&file);
+                    let _ = fs::remove_dir(&folder);
+                    n += 1;
+                }
+            });
+            for _ in 0..300 {
+                let found = masks(&[&run], Path::new("/nowhere"));
+                stop.store(found.is_err(), std::sync::atomic::Ordering::Relaxed);
+                assert!(
+                    matches!(&found, Ok(found) if found == &[Mask::File(run.join("server.pem"))]),
+                    "{found:?}"
+                );
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
     }
 
     #[test]

@@ -415,7 +415,7 @@ pub const MAC_ONLY: &str = if cfg!(target_os = "linux") {
 };
 pub const BWRAP_MISSING: &str = "Voice runs Claude Code inside a sandbox, and the program it uses for that on Linux, bubblewrap, isn't installed on this computer. Install it (on Ubuntu, run: sudo apt install bubblewrap), then try again.";
 pub const NOT_NATIVE: &str = "This Claude Code is an older kind that runs as a script, which Voice can't run inside its sandbox. Install the current Claude Code (https://code.claude.com/docs/en/setup), then try again.";
-pub const MASKS_FAILED: &str = "Voice couldn't check its Claude Code folders for password and key files, so it didn't start Claude Code. Try again; if it keeps happening, restart this computer.";
+pub const MASKS_FAILED: &str = "Voice couldn't check its Claude Code folders for password and key files, so it didn't start Claude Code. Try again.";
 pub const DENIED_LINK: &str = "Voice found a link named like a password or key file in its Claude Code folders, so it didn't start Claude Code. Nothing was opened through the link.";
 pub const DENIED_FOLDER: &str = "Voice won't run Claude Code in a folder whose name is kept for passwords or keys. Choose another folder.";
 pub const RUN_FOLDER_FAILED: &str = "Voice couldn't set up a folder for Claude Code to work in. Check there's space on this computer, then try again.";

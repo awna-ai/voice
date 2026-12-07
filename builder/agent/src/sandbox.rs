@@ -555,7 +555,6 @@ pub(crate) fn private_folder(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The folder's parent, which must be private too.
 /// The masks for the profile and run folders, refusing a folder the deny list names itself.
 #[cfg(target_os = "linux")]
 fn launch_masks(profile: &Path, run: &Path) -> Result<Vec<Mask>> {
@@ -576,6 +575,7 @@ fn launch_masks(profile: &Path, run: &Path) -> Result<Vec<Mask>> {
     })
 }
 
+/// The folder's parent, which must be private too.
 #[cfg(target_os = "linux")]
 fn private_parent(path: &Path) -> std::io::Result<()> {
     private_folder(
