@@ -4,9 +4,10 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VF36: a fenced or follow path starting with two slashes is refused (2026-12-06, lane: V1)
 
-- **Status: built and verified, not landed yet.** Commits `84210072` (brief) and `74ebb5ea` (code and tests), on
-  `lane-v1/VF36`. The full `bash scripts/ci-local.sh` did not fit in the run that built it, so the next session runs
-  it and lands.
+- **Status: built and verified; landing.** Commits `45eb153c` (brief) and `439c4655` (code and tests), on
+  `lane-v1/VF36`, rebased on `1066eb2c` (before the rebase they were `84210072` and `74ebb5ea`; only this record's
+  place in the file changed). The full `bash scripts/ci-local.sh` did not fit in the run that built it, so a later
+  session runs it and lands.
 - **What changed:** `refuse_fence_links` in `scripts/crew_decisions.py` refuses a `fenced` or `follow` value whose
   absolute form keeps a two-slash anchor, in one sentence that names the value and the fix, right after its `..`
   check and before any probe. Python keeps exactly two leading slashes as a path's anchor, so such a fence never
@@ -27,8 +28,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   still loads and misroutes to `p:<project>` (not a fence escape, and outside this card).
 - **Verifier (Fable):** PASS, no must-fix or should-fix. She ran 24 direct load cases with `os.lstat` counted, two
   scratch reverts and the `FenceLinks` class (91 tests, 1 skipped).
-- **Not verified:** the whole `tests.crew_decisions_test` file (its run hit the 10-minute background limit) and the
-  full `ci-local.sh`, both owed before the land.
+- **The whole `tests.crew_decisions_test` file** passed on the branch before the rebase (373 tests, 1 skipped,
+  measured on Mimi; log `VF36-suite-V1.log` in the lane's land state folder).
+- **Not verified:** the full `ci-local.sh`, owed by the land.
 
 ## VL1.1: spike, bubblewrap in place of Seatbelt (2026-12-06, lane: V1)
 
