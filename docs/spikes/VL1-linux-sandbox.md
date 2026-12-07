@@ -30,7 +30,7 @@ the scripts below are throwaway stand-ins for what VL1.3 to VL1.5 build in Rust.
    started. Landlock is active on this kernel (`/sys/kernel/security/lsm` lists `landlock`) and its
    `LANDLOCK_ACCESS_FS_EXECUTE` right can limit what starts.
 4. **The password-and-key names are masked at launch, not matched by rule.** bwrap has no regex. Each name and
-   sequence on `core/src/deny.rs`'s built-in list that exists inside an allowed folder is covered when the sandbox
+   sequence on `builder/core/src/deny.rs`'s built-in list that exists inside an allowed folder is covered when the sandbox
    starts: a folder with an empty read-only `tmpfs`, a file with
    `/dev/null` (reads give `EACCES`, since bwrap mounts it `nodev`). A name created after launch is not covered.
 5. **Two flags the first list lacked, found by the security review and measured after:** `--unshare-user
@@ -73,7 +73,7 @@ bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-sess
 | `(deny default)` for everything else (Mach services, `sysctl`, IOKit) | `--cap-drop ALL`, `--unshare-user --disable-userns`; **no `--seccomp` filter in the spike** | nested user namespace: `ENOSPC` |
 | `network-outbound` to `localhost:<proxy port>` only | `--unshare-net`: only `lo`; the proxy's Unix socket bound read-only; a bridge inside on `127.0.0.1:<port>` | `1.1.1.1:443` and the host's own address: `ENETUNREACH`; name lookup fails; the made-up key reaches the API only through the proxy |
 | sign-in: listen on localhost | nothing to allow (loopback in its own namespace); the inward bridge carries the callback | stand-in callback reached from outside |
-| the denied names and sequences (`core/src/deny.rs`), on every path | the whole built-in list (17 names, 8 sequences matched as path endings) masked at launch inside the bound writable folders only | `<RUN_DIR>/.ssh/id_decoy`: `ENOENT` (empty `tmpfs`); `<RUN_DIR>/server.pem`: `EACCES`; `<RUN_DIR>/.config/gh/hosts.yml`: `ENOENT`; writing `<RUN_DIR>/.ssh/new`: `EROFS` |
+| the denied names and sequences (`builder/core/src/deny.rs`), on every path | the whole built-in list (17 names, 8 sequences matched as path endings) masked at launch inside the bound writable folders only | `<RUN_DIR>/.ssh/id_decoy`: `ENOENT` (empty `tmpfs`); `<RUN_DIR>/server.pem`: `EACCES`; `<RUN_DIR>/.config/gh/hosts.yml`: `ENOENT`; writing `<RUN_DIR>/.ssh/new`: `EROFS` |
 | `.credentials.json` allowed only as `PROFILE_DIR/.credentials.json` | that one file is not masked; any other `.credentials.json` is | `<PROFILE_DIR>/.credentials.json` reads; `<RUN_DIR>/.credentials.json`: `EACCES` |
 | `open-sign-in` can't be changed | bound read-only from outside the run folder | — |
 | the proxy socket can't be replaced | bound read-only | removing it: `EROFS` |
@@ -251,7 +251,7 @@ args=(
   # sign-in only: the BROWSER helper, read-only (Seatbelt: RUN_DIR/open-sign-in, never writable)
   ${SIGN_IN:+--ro-bind "$SPIKE/open-sign-in" /run/voice/open-sign-in}
 )
-# password and key names inside the writable folders, the whole built-in list of core/src/deny.rs (names, then
+# password and key names inside the writable folders, the whole built-in list of builder/core/src/deny.rs (names, then
 # sequences matched as path endings): masked at launch (a snapshot; see the spike notes). .credentials.json is left
 # open only as the profile folder's own file, as in claude-code.sb.
 names=(.ssh .aws .gnupg .password-store '.env*' .envrc .npmrc .netrc .git-credentials .kube .pgpass '*.pem' '*.key'
