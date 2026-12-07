@@ -36,6 +36,33 @@ fn profile_folder_is_under_the_given_home() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn find_clears_an_acl_a_sandboxed_child_left_on_the_profile() {
+    let home = Scratch::new("profile-acl");
+    let stub = Stub::new("exit 0");
+    found(&stub, &home.0);
+    let folder = claude::profile_folder(&home.0);
+    // SAFETY: getuid takes no arguments and cannot fail.
+    let entry = format!("u:{}:rwx,m::---", unsafe { libc::getuid() });
+    for args in [vec!["-m", entry.as_str()], vec!["-d", "-m", entry.as_str()]] {
+        match std::process::Command::new("setfacl")
+            .args(args)
+            .arg(&folder)
+            .output()
+        {
+            Ok(output) if output.status.success() => (),
+            other => {
+                eprintln!("profile: skipped, setfacl can't set an ACL here: {other:?}");
+                return;
+            }
+        }
+    }
+    assert!(voice_agent::sandbox::has_acl(&folder).unwrap());
+    found(&stub, &home.0);
+    assert!(!voice_agent::sandbox::has_acl(&folder).unwrap());
+}
+
 #[test]
 fn find_creates_private_app_and_profile_folders() {
     let home = Scratch::new("profile-create");

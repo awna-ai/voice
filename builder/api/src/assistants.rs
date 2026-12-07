@@ -825,6 +825,7 @@ pub(crate) fn claude_message(error: Error) -> String {
                 text::PROFILE_FAILED,
                 text::NOT_NATIVE,
                 text::MAC_ONLY,
+                text::BWRAP_MISSING,
                 text::RUN_FOLDER_FAILED,
                 text::PROXY_FAILED,
             ]
@@ -836,6 +837,22 @@ pub(crate) fn claude_message(error: Error) -> String {
             message
         }
         _ => text::FAILED.into(),
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+
+    #[test]
+    fn the_sandbox_sentences_cross_the_boundary_and_others_do_not() {
+        for sentence in [text::BWRAP_MISSING, text::MAC_ONLY, text::NOT_NATIVE] {
+            assert_eq!(claude_message(Error::Invalid(sentence.into())), sentence);
+        }
+        assert_eq!(
+            claude_message(Error::Invalid("/home/someone/.secret".into())),
+            text::FAILED
+        );
     }
 }
 

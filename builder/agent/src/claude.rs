@@ -379,6 +379,10 @@ fn ensure_profile(home: &Path, #[cfg(target_os = "macos")] tmutil: &Path) -> Res
             if metadata.permissions().mode() & 0o077 != 0 {
                 fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
             }
+            // A sandboxed child can set an ACL on its own profile folder (Seatbelt forbids it,
+            // bubblewrap doesn't); clear it here as the mode is, so it never blocks a launch.
+            #[cfg(target_os = "linux")]
+            crate::sandbox::clear_acl(path)?;
         }
         Ok(())
     };

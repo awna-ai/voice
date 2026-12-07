@@ -31,6 +31,8 @@ use voice_core::error::{Error, Result};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::clear_acl;
+#[cfg(target_os = "linux")]
 pub use linux::{bwrap_arguments, has_acl};
 
 #[cfg(not(target_os = "linux"))]

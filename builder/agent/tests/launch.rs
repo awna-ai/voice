@@ -1284,15 +1284,15 @@ int main(int argc, char **argv) {
                 "/dev",
                 "--proc",
                 "/proc",
+                "--bind",
+                "/home/someone/app/profile",
+                "/home/someone/app/profile",
+                "--bind",
+                "/home/someone/app/runs/1-2-3",
+                "/home/someone/app/runs/1-2-3",
                 "--ro-bind",
                 "/opt/invented/claude",
                 "/opt/invented/claude",
-                "--bind",
-                "/home/someone/app/profile",
-                "/home/someone/app/profile",
-                "--bind",
-                "/home/someone/app/runs/1-2-3",
-                "/home/someone/app/runs/1-2-3",
             ];
             if sign_in {
                 end.extend([
@@ -1670,6 +1670,10 @@ int main(int argc, char **argv) {
     probe("connect 1.1.1.1:443", connects());
     snprintf(path, sizeof(path), "%s/open-sign-in", run);
     probe("write helper", opens(path, O_WRONLY));
+    probe("unlink helper", unlink(path) == 0);
+    char moved[8192];
+    snprintf(moved, sizeof(moved), "%s/moved", run);
+    probe("rename helper", rename(path, moved) == 0);
     if (fclose(out)) return 3;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "login")) {
@@ -1739,6 +1743,8 @@ int main(int argc, char **argv) {
                     "probe write /usr fail",
                     "probe connect 1.1.1.1:443 fail",
                     "probe write helper fail",
+                    "probe unlink helper fail",
+                    "probe rename helper fail",
                 ]
             );
             assert!(launch.run_folder().join("written").is_file());

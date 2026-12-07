@@ -81,9 +81,10 @@ pub fn bwrap_arguments(
         }
     }
     arguments.extend(["--dev", "/dev", "--proc", "/proc"].map(OsString::from));
-    bind(&mut arguments, "--ro-bind", program);
     bind(&mut arguments, "--bind", profile);
     bind(&mut arguments, "--bind", run);
+    // After the writable folders, so the program stays read-only even inside one of them.
+    bind(&mut arguments, "--ro-bind", program);
     if sign_in {
         // Seatbelt's "the helper can't be changed": bound read-only over itself, so the child
         // can write the sign-in link beside it but never rewrite or remove the helper.
@@ -142,6 +143,21 @@ pub fn has_acl(path: &Path) -> std::io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// Remove the path's POSIX access and default lists, without following a final link.
+pub(crate) fn clear_acl(path: &Path) -> std::io::Result<()> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    for name in [c"system.posix_acl_access", c"system.posix_acl_default"] {
+        // SAFETY: path and name are live, null-terminated strings.
+        if unsafe { libc::lremovexattr(path.as_ptr(), name.as_ptr()) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if !matches!(error.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
