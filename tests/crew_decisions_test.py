@@ -17,7 +17,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unicodedata
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import replace
@@ -62,6 +61,40 @@ def claude_code_spelling(path, *, form="NFC"):
     units = (int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2))
     return "".join(chr(unit) if 65 <= unit <= 90 or 97 <= unit <= 122 or 48 <= unit <= 57 else "-"
                    for unit in units)
+
+
+# measured 0 on 2026-12-08: a key with too many accents fails closed before any search
+MANY_ACCENTS_FAIL_CLOSED_STEPS = 0
+# measured 26401 on 2026-12-08; bound about 3 times that
+MANY_ACCENTS_MATCH_STEPS = 80_000
+NO_CAP_OR_BLOW_UP_STEPS = {
+    # measured 1041 on 2026-12-08; bound about 3 times that
+    "ş" * 7 + "-notes": 3_200,
+    # measured 1324 on 2026-12-08; bound about 3 times that
+    "śa" * 18: 4_000,
+}
+# measured 4193596 on 2026-12-08 (it moves by a few thousand between runs: set order decides where a match stops);
+# bound about 3 times that
+EQUAL_PAIRS_SWEEP_STEPS = 13_000_000
+# measured 178203 on 2026-12-08; bound about 3 times that
+NFC_CHANGES_SWEEP_STEPS = 540_000
+HUB_MEGABYTE_STEPS = {
+    # measured 1048577 on 2026-12-08; bound about 3 times that
+    "work": 3_200_000,
+    # measured 41329267 on 2026-12-08; bound about 3 times that
+    "client": 130_000_000,
+}
+# measured 44842565 on 2026-12-08; bound about 3 times that
+HUB_DISTINCT_MEGABYTE_STEPS = 140_000_000
+
+
+def matcher_steps(c, call, *kinds):
+    """Run call() with key_in's and dashed_in's caches empty; return its result and the steps it took in kinds."""
+    c.key_in.cache_clear()
+    c.dashed_in.cache_clear()
+    before = sum(c.WORK_STEPS[kind] for kind in kinds)
+    result = call()
+    return result, sum(c.WORK_STEPS[kind] for kind in kinds) - before
 
 
 def cut(name):
@@ -713,11 +746,6 @@ class LoadProofTiming(unittest.TestCase):
     def test_no_wall_clock_speed_bounds(self):
         # The count is 1 because this assertion contains the only allowed literal.
         self.assertEqual(Path(__file__).read_text().count("perf_counter"), 1)
-
-    def test_speed_bound_counts_cpu_not_waiting(self):
-        started = time.process_time()
-        time.sleep(0.3)
-        self.assertLess(time.process_time() - started, 0.25)
 
 
 class FenceLinks(unittest.TestCase):
@@ -3401,9 +3429,9 @@ class Compartments(unittest.TestCase):
                                  "Voice can't check it quickly. Rename the folder or fence the folder around it.")
             for name in ("", "anything", "-" * 14 + "c"):
                 with self.subTest(check="fail closed", leaf=leaf, name=name):
-                    started = time.process_time()
-                    self.assertTrue(self.c.key_in(self.c.fence_key(fence), name))
-                    self.assertLess(time.process_time() - started, 0.25)
+                    actual, steps = matcher_steps(self.c, lambda: self.c.key_in(self.c.fence_key(fence), name), "key_in")
+                    self.assertTrue(actual)
+                    self.assertLessEqual(steps, MANY_ACCENTS_FAIL_CLOSED_STEPS)
         self.c.key_producers()
         for leaf, miss in (("a" + marks(0x0300, 0x030c) + "b", "a" + "-" * 12 + "c"),
                            ("a" + "".join(chr(cp) * 2 for cp in range(0x0300, 0x0306)) + "b",
@@ -3414,9 +3442,9 @@ class Compartments(unittest.TestCase):
                 self.config["fenced"] = ["~/projects/work/" + leaf]
                 c = self.c.check_compartments(self.config)
                 near_miss = claude_code_spelling("~/projects/work/" + miss)
-                started = time.process_time()
-                self.assertNotEqual(self.c.folder_compartment(c, near_miss), "fenced")
-                self.assertLess(time.process_time() - started, 0.25)
+                actual, steps = matcher_steps(self.c, lambda: self.c.folder_compartment(c, near_miss), "key_in", "dashed_in")
+                self.assertNotEqual(actual, "fenced")
+                self.assertLessEqual(steps, MANY_ACCENTS_MATCH_STEPS)
         with self.subTest(check="producer span bound"):
             self.assertLessEqual(max(len(clusters) for entries in self.c.key_producers().values()
                                      for clusters, _, _ in entries), self.c.MAX_PRODUCER_SPAN)
@@ -3425,7 +3453,6 @@ class Compartments(unittest.TestCase):
 
     def test_key_matcher_equal_pairs_sweep(self):
         self.assertTrue(hasattr(self.c, "key_in"), "key_in is missing")
-        started = time.process_time()
         groups = {}
         marks = tuple(map(chr, range(0x0300, 0x0370)))
         double_marks = tuple(chr(a) + chr(b) for a in (0x0300, 0x0301, 0x0307, 0x0308, 0x030c, 0x0323, 0x0313, 0x0342)
@@ -3440,6 +3467,9 @@ class Compartments(unittest.TestCase):
                 groups.setdefault(key, set()).add(text)
         failures = []
         pairs = 0
+        self.c.key_in.cache_clear()
+        self.c.dashed_in.cache_clear()
+        before = self.c.WORK_STEPS["key_in"]
         for key, texts in groups.items():
             pairs += len(texts) ** 2
             # Every fence in a group has the same key; test each distinct typed spelling once.
@@ -3447,10 +3477,10 @@ class Compartments(unittest.TestCase):
             for spelling in {self.c.fold(claude_code_spelling(text)) for text in texts}:
                 if not self.c.key_in(fence, spelling):
                     failures.append((key, spelling))
-        elapsed = time.process_time() - started
-        print(f"key sweep: {pairs} ordered pairs; {elapsed:.3f}s CPU measured", flush=True)
+        steps = self.c.WORK_STEPS["key_in"] - before
+        print(f"key sweep: {pairs} ordered pairs; {steps} matcher steps", flush=True)
         self.assertEqual(failures, [])
-        self.assertLess(elapsed, 30)
+        self.assertLessEqual(steps, EQUAL_PAIRS_SWEEP_STEPS)
 
     def test_key_producer_facts_rescan(self):
         ascii_keys = set()
@@ -3530,9 +3560,11 @@ class Compartments(unittest.TestCase):
                 self.assertFalse(self.c.stored_folder_fenced(c, self.c.fold(folder)))
 
     def test_key_matcher_sweeps_characters_nfc_changes(self):
-        started = time.process_time()
         failures = []
         swept = 0
+        self.c.key_in.cache_clear()
+        self.c.dashed_in.cache_clear()
+        before = self.c.WORK_STEPS["key_in"]
         for cp in range(0x110000):
             if 0xd800 <= cp <= 0xdfff:
                 continue
@@ -3546,10 +3578,10 @@ class Compartments(unittest.TestCase):
                 key = self.c.fence_key("~/w/" + text + "x")
                 if not self.c.key_in(key, spelling):
                     failures.append(hex(cp))
-        elapsed = time.process_time() - started
-        print(f"NFC changes sweep: {swept} characters; {elapsed:.3f}s CPU measured", flush=True)
+        steps = self.c.WORK_STEPS["key_in"] - before
+        print(f"NFC changes sweep: {swept} characters; {steps} matcher steps", flush=True)
         self.assertEqual(failures, [])
-        self.assertLess(elapsed, 30)
+        self.assertLessEqual(steps, NFC_CHANGES_SWEEP_STEPS)
 
     def test_cut_folder_name_is_fenced(self):
         fence = "~/projects/work/" + "a" * 230 + "/secret"
@@ -3817,10 +3849,42 @@ class Compartments(unittest.TestCase):
             with patch.object(self.c, "key_in", create=True, side_effect=AssertionError("expanded a candidate path")):
                 self.assertFalse(self.c.matches_fence(Path("/tmp/" + "śa" * 12), [Path("/tmp/notes")]))
 
+    def test_matcher_steps_count_work_not_cache_hits(self):
+        fence_key = self.c.fence_key("~/projects/work/" + "ş" * 7 + "-notes")
+        near_miss_spelling = self.c.fold(claude_code_spelling("~/projects/work/" + "-" * 7 + "-notez"))
+        call = lambda: self.c.key_in(fence_key, near_miss_spelling)
+        result, steps = matcher_steps(self.c, call, "key_in")
+        self.assertFalse(result)
+        self.assertGreater(steps, 0)
+        before = self.c.WORK_STEPS["key_in"]
+        self.assertEqual(call(), result)
+        self.assertEqual(self.c.WORK_STEPS["key_in"] - before, 0)
+        self.assertEqual(matcher_steps(self.c, call, "key_in"), (result, steps))
+
+    def test_matcher_steps_grow_linearly(self):
+        key = self.c.fence_key("śa" * 18)
+        counts = []
+        pattern = "-a" * 17 + "-b"
+        for size in (2000, 4000):
+            name = (pattern * (size // len(pattern) + 1))[:size]
+            result, steps = matcher_steps(self.c, lambda: self.c.key_in(key, name), "key_in")
+            self.assertFalse(result)
+            self.assertGreater(steps, 0)
+            counts.append(steps)
+        self.assertLessEqual(counts[1], 2.5 * counts[0])
+        mention = "~/.hub/projects/client-stack/queue.md "
+        counts = []
+        for size in (256 * 1024, 512 * 1024):
+            value = (mention * (size // len(mention) + 1))[:size]
+            result, steps = matcher_steps(self.c, lambda: self.c.hub_compartment(
+                self.config, ENCODED_HOME + "--hub", "work", [self.write_tool(value)]), "hub")
+            self.assertEqual(result, "client")
+            self.assertGreater(steps, 0)
+            counts.append(steps)
+        self.assertLessEqual(counts[1], 2.5 * counts[0])
+
     def test_key_matcher_no_cap_or_blow_up(self):
         # The near miss is not fenced, so the key matcher runs to the end instead of stopping at an existing spelling.
-        # The limit is loose on purpose: a blow-up would take seconds. It counts this process's CPU
-        # time, so a loaded machine doesn't slow it.
         for name, near_miss in (("ş" * 7 + "-notes", "-" * 7 + "-notez"), ("śa" * 18, "-a" * 17 + "-b")):
             with self.subTest(name=name):
                 self.config["fenced"] = ["~/projects/work/" + name]
@@ -3828,9 +3892,10 @@ class Compartments(unittest.TestCase):
                 self.assertTrue(hasattr(self.c, "key_producers"), "key_producers is missing")
                 self.c.key_producers()
                 self.assertEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + name)), "fenced")
-                started = time.process_time()
-                self.assertNotEqual(self.c.folder_compartment(c, claude_code_spelling("~/projects/work/" + near_miss)), "fenced")
-                self.assertLess(time.process_time() - started, 0.25)
+                actual, steps = matcher_steps(self.c, lambda: self.c.folder_compartment(
+                    c, claude_code_spelling("~/projects/work/" + near_miss)), "key_in", "dashed_in")
+                self.assertNotEqual(actual, "fenced")
+                self.assertLessEqual(steps, NO_CAP_OR_BLOW_UP_STEPS[name])
 
     def test_fence_encodings_share_a_spelling_for_every_equal_pair(self):
         groups = {}
@@ -5284,18 +5349,18 @@ class Compartments(unittest.TestCase):
         values = (("a/" * (1024 * 512), "work"),
                   ((mention * (1024 * 1024 // len(mention) + 1))[:1024 * 1024], "client"))
         def deadline(signum, frame):
-            self.fail("hub routing exceeded 2 seconds of CPU time")
+            self.fail("hub routing ran 120 seconds of CPU time: it hangs")
         old_handler = signal.signal(signal.SIGPROF, deadline)
         try:
             for value, expected in values:
                 with self.subTest(expected=expected):
-                    signal.setitimer(signal.ITIMER_PROF, 2)
-                    start = time.process_time()
-                    actual = self.c.hub_compartment(self.config, ENCODED_HOME + "--hub", "work", [self.write_tool(value)])
-                    elapsed = time.process_time() - start
+                    # The step bound is the check; the timer only stops a hang.
+                    signal.setitimer(signal.ITIMER_PROF, 120)
+                    actual, steps = matcher_steps(self.c, lambda: self.c.hub_compartment(
+                        self.config, ENCODED_HOME + "--hub", "work", [self.write_tool(value)]), "hub")
                     signal.setitimer(signal.ITIMER_PROF, 0)
                     self.assertEqual(actual, expected)
-                    self.assertLess(elapsed, 2)
+                    self.assertLessEqual(steps, HUB_MEGABYTE_STEPS[expected])
         finally:
             signal.setitimer(signal.ITIMER_PROF, 0)
             signal.signal(signal.SIGPROF, old_handler)
@@ -5691,16 +5756,15 @@ class Compartments(unittest.TestCase):
         value = " ".join("~/.hub/projects/unknown-%05d/file" % i for i in range(30000))
         self.assertGreater(len(value), 1024 * 1024)
         def deadline(signum, frame):
-            self.fail("distinct hub routing exceeded 15 seconds of CPU time")
+            self.fail("hub routing ran 120 seconds of CPU time: it hangs")
         old = signal.signal(signal.SIGPROF, deadline)
         try:
-            # CPU time, not wall time: a busy Mac runs this on slow cores; a quadratic matcher takes minutes.
-            signal.setitimer(signal.ITIMER_PROF, 15)
-            start = time.process_time()
-            actual = self.c.hub_compartment(m.compartments, ENCODED_HOME + "--hub", "work", [self.write_tool(value)])
-            elapsed = time.process_time() - start
+            # The step bound is the check; the timer only stops a hang.
+            signal.setitimer(signal.ITIMER_PROF, 120)
+            actual, steps = matcher_steps(self.c, lambda: self.c.hub_compartment(
+                m.compartments, ENCODED_HOME + "--hub", "work", [self.write_tool(value)]), "hub")
             self.assertEqual(actual, "work")
-            self.assertLess(elapsed, 15)
+            self.assertLessEqual(steps, HUB_DISTINCT_MEGABYTE_STEPS)
         finally:
             signal.setitimer(signal.ITIMER_PROF, 0)
             signal.signal(signal.SIGPROF, old)

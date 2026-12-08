@@ -195,6 +195,11 @@ def key_clusters(key):
     return tuple(clusters)
 
 
+# Steps each matcher took, summed over every call. Only the speed tests read it: a count of work, which a loaded
+# machine doesn't change the way it changes CPU time.
+WORK_STEPS = {"key_in": 0, "dashed_in": 0, "hub": 0}
+
+
 def utf16_units(char):
     """Return how many dashes Claude Code writes for a non-ASCII character."""
     return 2 if ord(char) > 0xffff else 1
@@ -296,6 +301,7 @@ def key_in(key, name, *, anchored=False, prefix=False):
     dash_steps = {}
 
     def dashed(current):
+        nonlocal work
         if current in dash_steps:
             return dash_steps[current]
         i, done, marks, half = current
@@ -313,7 +319,9 @@ def key_in(key, name, *, anchored=False, prefix=False):
         if done:
             for mark in set(marks):
                 cover(state(i, True, subtract(marks, (mark,))), utf16_units(mark))
-        for produced, units, covers_ascii in producers.get("" if done else starter, ()):
+        entries = producers.get("" if done else starter, ())
+        work += 1 + len(entries)
+        for produced, units, covers_ascii in entries:
             if done:
                 # Keep the marks-only rule: no producer's key starts with a mark and holds a starter today (the test pins it).
                 if len(produced) != 1:
@@ -340,31 +348,36 @@ def key_in(key, name, *, anchored=False, prefix=False):
     start = state(0)
     states = set()
     pending = False
-    for position, char in enumerate(name):
-        if pending and char == "-":
-            return True
-        pending = False
-        if not anchored or position == 0:
-            states.add(start)
-        reached = set()
-        for current in states:
-            i, done, marks, half = current
-            if char == "-":
-                steps = dashed(current)
-            elif half is None and not done and clusters[i][0] == char and char.isascii() and char.isalnum():
-                steps = ((state(i, True, marks), False),)
-            else:
-                continue
-            for target, covers_ascii in steps:
-                if target[0] == len(clusters):
-                    if covers_ascii:
-                        pending = True
-                    else:
-                        return True
+    work = 0
+    try:
+        for position, char in enumerate(name):
+            work += 1 + len(states)
+            if pending and char == "-":
+                return True
+            pending = False
+            if not anchored or position == 0:
+                states.add(start)
+            reached = set()
+            for current in states:
+                i, done, marks, half = current
+                if char == "-":
+                    steps = dashed(current)
+                elif half is None and not done and clusters[i][0] == char and char.isascii() and char.isalnum():
+                    steps = ((state(i, True, marks), False),)
                 else:
-                    reached.add(target)
-        states = reached
-    return pending or (prefix and bool(states))
+                    continue
+                for target, covers_ascii in steps:
+                    if target[0] == len(clusters):
+                        if covers_ascii:
+                            pending = True
+                        else:
+                            return True
+                    else:
+                        reached.add(target)
+            states = reached
+        return pending or (prefix and bool(states))
+    finally:
+        WORK_STEPS["key_in"] += work
 
 
 def fence_encodings(path):
@@ -426,26 +439,32 @@ def dashed_in(spelling, name, runs=FOLDS_TO_ASCII):
         return True
     positions = set()
     pending = False
-    for char in name:
-        if pending and char == "-":
-            return True
-        pending = False
-        positions.add(0)
-        reached = set()
-        for i in positions:
-            if spelling[i] == char:
-                reached.add(i + 1)
-            if char == "-":
-                for t in runs:
-                    if spelling.startswith(t, i):
-                        if i + len(t) == len(spelling):
-                            pending = True
-                        else:
-                            reached.add(i + len(t))
-        if len(spelling) in reached:
-            return True
-        positions = reached
-    return pending
+    work = 0
+    try:
+        for char in name:
+            work += 1 + len(positions)
+            if pending and char == "-":
+                return True
+            pending = False
+            positions.add(0)
+            reached = set()
+            for i in positions:
+                if spelling[i] == char:
+                    reached.add(i + 1)
+                if char == "-":
+                    work += len(runs)
+                    for t in runs:
+                        if spelling.startswith(t, i):
+                            if i + len(t) == len(spelling):
+                                pending = True
+                            else:
+                                reached.add(i + len(t))
+            if len(spelling) in reached:
+                return True
+            positions = reached
+        return pending
+    finally:
+        WORK_STEPS["dashed_in"] += work
 
 
 def dashed_prefix(spelling, head, runs=FOLDS_TO_ASCII):
@@ -1979,29 +1998,35 @@ def hub_compartment(c, folder_name, compartment, records):
     last_components = {fold(Path(form).name) for form in forms}
     route_cache = {}
     routes = set()
-    for record in records:
-        if record.get("type") != "assistant":
-            continue
-        content = record.get("message", {}).get("content", [])
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict) or block.get("type") != "tool_use":
+    work = 0
+    try:
+        for record in records:
+            if record.get("type") != "assistant":
                 continue
-            for _, value, is_key in string_paths(block.get("input", {})):
-                if is_key:
+            content = record.get("message", {}).get("content", [])
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
                     continue
-                folded_value = fold(value)
-                if not any(component in folded_value for component in last_components):
-                    continue
-                for match in pattern.finditer(value):
-                    prefix = fold(value[max(0, match.start() - window):match.start()])
-                    for form, hub_path in folded_forms:
-                        if prefix.endswith(form):
-                            key = (hub_path, match.group(1))
-                            if key not in route_cache:
-                                route_cache[key] = hub_project_compartment(c, *key)
-                            route = route_cache[key]
-                            if route is not None:
-                                routes.add(route)
+                for _, value, is_key in string_paths(block.get("input", {})):
+                    if is_key:
+                        continue
+                    folded_value = fold(value)
+                    work += 1 + len(value)
+                    if not any(component in folded_value for component in last_components):
+                        continue
+                    for match in pattern.finditer(value):
+                        prefix = fold(value[max(0, match.start() - window):match.start()])
+                        work += 1 + len(prefix) + len(folded_forms)
+                        for form, hub_path in folded_forms:
+                            if prefix.endswith(form):
+                                key = (hub_path, match.group(1))
+                                if key not in route_cache:
+                                    route_cache[key] = hub_project_compartment(c, *key)
+                                route = route_cache[key]
+                                if route is not None:
+                                    routes.add(route)
+    finally:
+        WORK_STEPS["hub"] += work
     routes.discard(compartment)
     return "hub-mixed" if len(routes) > 1 else next(iter(routes), compartment)
 
