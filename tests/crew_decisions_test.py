@@ -3918,8 +3918,10 @@ class Compartments(unittest.TestCase):
             {"type": "tool_use", "name": "Write", "input": {"file_path": value}}]}}
         self.assertEqual(self.c.hub_compartment(
             self.config, ENCODED_HOME + "--hub", "work", [record]), "client")
-        # Measured 9,816,905 sliced characters for 262,144 characters; allow about twice that ratio.
-        self.assertLessEqual(sliced[0], 75 * len(value))
+        # Measured 9,816,905 for 262,144 characters with the default TMPDIR (37 times); the window holds the temporary
+        # HOME's path, so this grows with TMPDIR. A slice from the start at each match is about 13,800 times.
+        self.assertGreater(sliced[0], len(value))
+        self.assertLessEqual(sliced[0], 1000 * len(value))
 
     def test_key_matcher_no_cap_or_blow_up(self):
         # The near miss is not fenced, so the key matcher runs to the end instead of stopping at an existing spelling.
