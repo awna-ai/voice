@@ -63,10 +63,17 @@ def claude_code_spelling(path, *, form="NFC"):
                    for unit in units)
 
 
+# The counts include the temporary HOME's path, so they move a little with TMPDIR's length; the headroom covers it.
 # measured 0 on 2026-12-08: a key with too many accents fails closed before any search
 MANY_ACCENTS_FAIL_CLOSED_STEPS = 0
-# measured 26401 on 2026-12-08; bound about 3 times that
-MANY_ACCENTS_MATCH_STEPS = 80_000
+MANY_ACCENTS_MATCH_STEPS = {
+    # measured 26380 on 2026-12-08; bound about 3 times that
+    "a" + "".join(map(chr, range(0x0300, 0x030c))) + "b": 80_000,
+    # measured 5150 on 2026-12-08; bound about 3 times that
+    "a" + "".join(chr(cp) * 2 for cp in range(0x0300, 0x0306)) + "b": 16_000,
+    # measured 25397 on 2026-12-08; bound about 3 times that
+    "f" + "".join(map(chr, range(0x0300, 0x0306))) + "f" + "".join(map(chr, range(0x0316, 0x031c))) + "q": 77_000,
+}
 NO_CAP_OR_BLOW_UP_STEPS = {
     # measured 1041 on 2026-12-08; bound about 3 times that
     "ş" * 7 + "-notes": 3_200,
@@ -3444,7 +3451,7 @@ class Compartments(unittest.TestCase):
                 near_miss = claude_code_spelling("~/projects/work/" + miss)
                 actual, steps = matcher_steps(self.c, lambda: self.c.folder_compartment(c, near_miss), "key_in", "dashed_in")
                 self.assertNotEqual(actual, "fenced")
-                self.assertLessEqual(steps, MANY_ACCENTS_MATCH_STEPS)
+                self.assertLessEqual(steps, MANY_ACCENTS_MATCH_STEPS[leaf])
         with self.subTest(check="producer span bound"):
             self.assertLessEqual(max(len(clusters) for entries in self.c.key_producers().values()
                                      for clusters, _, _ in entries), self.c.MAX_PRODUCER_SPAN)
@@ -3882,6 +3889,17 @@ class Compartments(unittest.TestCase):
             self.assertGreater(steps, 0)
             counts.append(steps)
         self.assertLessEqual(counts[1], 2.5 * counts[0])
+
+    def test_hub_steps_count_the_folded_text(self):
+        mention = "~/.hub/projects/client-stack/queue.md "
+        size = 256 * 1024
+        value = (mention * (size // len(mention) + 1))[:size]
+        with patch.object(self.c, "fold", wraps=self.c.fold) as spy:
+            result, steps = matcher_steps(self.c, lambda: self.c.hub_compartment(
+                self.config, ENCODED_HOME + "--hub", "work", [self.write_tool(value)]), "hub")
+        self.assertEqual(result, "client")
+        self.assertGreaterEqual(steps, sum(len(call.args[0]) for call in spy.call_args_list
+                                           if isinstance(call.args[0], str) and len(call.args[0]) > 64))
 
     def test_key_matcher_no_cap_or_blow_up(self):
         # The near miss is not fenced, so the key matcher runs to the end instead of stopping at an existing spelling.

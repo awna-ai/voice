@@ -1999,6 +1999,13 @@ def hub_compartment(c, folder_name, compartment, records):
     route_cache = {}
     routes = set()
     work = 0
+
+    def folded(text):
+        # Count what fold is handed, so a wider slice counts even when the result is cut afterwards.
+        nonlocal work
+        work += 1 + len(text)
+        return fold(text)
+
     try:
         for record in records:
             if record.get("type") != "assistant":
@@ -2010,13 +2017,12 @@ def hub_compartment(c, folder_name, compartment, records):
                 for _, value, is_key in string_paths(block.get("input", {})):
                     if is_key:
                         continue
-                    folded_value = fold(value)
-                    work += 1 + len(value)
+                    folded_value = folded(value)
                     if not any(component in folded_value for component in last_components):
                         continue
                     for match in pattern.finditer(value):
-                        prefix = fold(value[max(0, match.start() - window):match.start()])
-                        work += 1 + len(prefix) + len(folded_forms)
+                        prefix = folded(value[max(0, match.start() - window):match.start()])
+                        work += len(folded_forms)
                         for form, hub_path in folded_forms:
                             if prefix.endswith(form):
                                 key = (hub_path, match.group(1))
