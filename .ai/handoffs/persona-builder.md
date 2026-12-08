@@ -2,6 +2,63 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF66: the crew_decisions speed tests bound the matchers' steps, not CPU time (2026-12-08, lane: V1)
+
+- **Why:** VF65 moved the speed bounds to `time.process_time()`, but on Mimi under load CPU time still grows about
+  eight times (the equal-pairs sweep took 19.6 s to 24.2 s of CPU against 30 s; about 2.6 s at rest), and a 30 s
+  bound passes a matcher ten times slower than at rest. The answer to V-Q41 (A, 2026-12-07): bound the work.
+- **What:** `scripts/crew_decisions.py` gains `WORK_STEPS` (`key_in`, `dashed_in`, `hub`). `key_in` counts one step
+  per name character plus one per state visited, and one plus the producers tried on each `dashed` cache miss;
+  `dashed_in` one per character plus one per position, and the runs tried at each `-`; `hub_compartment` one plus
+  the length of each value it folds and of each match's folded window, plus the forms compared. Each adds its count
+  once, in a `finally` around its loop; results are unchanged. `tests/crew_decisions_test.py`: a `matcher_steps`
+  helper clears both `lru_cache`s and returns the steps a call took; the near-miss (0.25 s), hub (2 s, 15 s) and
+  sweep (30 s) CPU bounds become step bounds at about three times the measured count (fail-closed: 0); the two hub
+  `ITIMER_PROF` timers stay only as a 120 s hang guard; `test_speed_bound_counts_cpu_not_waiting` and `import time`
+  go. Two new tests: a cache hit counts nothing and the count repeats exactly; the steps grow linearly (doubling the
+  input at most 2.5 times the steps) for `key_in` and hub routing. `dashed_in` is counted, beyond the card's two,
+  because the near-miss tests run it and their CPU bounds used to cover it.
+- **Commits:** `cdeeddf8` (brief), `09687e08` (code and tests), `72b19c2f` and `1fbc3c5c` (fix-up 1: brief, code),
+  `b10ca074` and its brief (fix-up 2, test only), this record.
+- **Who built it:** Codex, from `plans/briefs/VF66-step-bounds.md`. Her sandbox could not write the git index, so V1
+  committed her trees, with small edits: `nonlocal work` at the top of `dashed`, and the comments on the zero bound and
+  the sweep bound; in fix-up 2, one assertion dropped that only checked the test's own dict.
+- **Measured (2026-12-08, Mimi):** near-miss 26 380, 5 150 and 25 397 steps (bounds 80 000, 16 000, 77 000, one per
+  leaf since fix-up 1), no-cap 1 041 and 1 324 (3 200 and 4 000),
+  equal-pairs sweep about 4.19 million (13 000 000), NFC sweep about 178 000 (540 000), hub 1 048 577 and 41.3
+  million (3.2 and 130 million), distinct hub 44.8 million (140 million). **The sweeps' counts move by about 0.2%
+  between runs** (4 150 215 to 4 193 596): set order decides where an early match returns. The brief asked for
+  identical counts; that holds for every count except the two sweeps, and 0.2% is far inside the headroom.
+- **Verified:** `python3 tests/crew_decisions_test.py` 374 tests OK (1 skipped), 68 s. Mutations with
+  `mutate-check.sh`, each restored: `WORK_STEPS[k] += 10 * work` is killed for `key_in` (six tests), `dashed_in`
+  (`test_key_matcher_no_cap_or_blow_up`) and `hub` (three tests); hub's window widened to the whole prefix
+  (quadratic) is killed (three tests); `key_in`'s and hub's per-step increments times ten are killed. Survived: ten
+  times `dashed_in`'s per-character term alone, because on dash-heavy names its per-run term dominates, so the total
+  barely moves (not ten times the work). In `test_key_matcher_many_accents` the bound sums `key_in` and `dashed_in`,
+  and `dashed_in` is about 2% of it there; its blow-up is caught by the no-cap test instead.
+- **Security review:** a sub-agent read the diff (an AST comparison of every changed function before and after,
+  with the counters removed, came out identical apart from the `entries` local): no critical, high or medium
+  findings. One low, accepted: the step bounds see only the three counted loops, so code around them in a
+  `folder_compartment` or `hub_compartment` call (`key_producers`, the fence spelling lists, `dashed_prefix`, the
+  `last_components` scan, the regex scan between matches) is no longer speed-bounded. The card scoped the counters to
+  the matchers; the correctness checks are all kept.
+- **Verifier, first pass (Fable): FAIL.** Must-fix: hub routing counted the folded window after its cut, so
+  `prefix = fold(value[:match.start()])[-window:]` (quadratic: 0.15 s to 12.3 s, measured by her) passed with the
+  same counts. Should-fix: one many-accents bound was over 15 times one leaf's count. Nits: the counts move with
+  `TMPDIR`'s length; the rest accepted (the sweeps' ~1% spread, the many-accents sum, the uncounted `dash_steps`
+  memo and route cache, one code commit where the brief asked for two). **Fix-up 1:** a local `folded()` in
+  `hub_compartment` counts 1 plus the length of every text it folds; `test_hub_steps_count_the_folded_text` (a
+  `fold` spy) fails when the loop bypasses it; one bound per leaf; a comment on `TMPDIR`. Both mutants killed.
+- **Verifier, repeat pass (Opus 5.5): PASS-WITH-SHOULD-FIX.** Should-fix: two quadratic hub mutants still passed,
+  `fold` written inline and `folded(value[:match.start()][-window:])`, since neither passes the wide text through
+  the wrapper. **Fix-up 2** (20 test lines, inside the 60 a pass keeps): `test_hub_routing_slices_stay_linear`
+  hands `hub_compartment` a `str` subclass that adds up every slice's width and bounds it at 75 times the value's
+  length (measured 9 816 905 for 262 144, 37 times; each match slices its window); both mutants slice 3.6 billion
+  and fail. Her nits (the memo off adds 1.3 times; `dashed_in`'s cache removed is caught only by `cache_clear`)
+  accepted.
+- **Gate:** the full `bash scripts/ci-local.sh` through `direct-to-main.sh land` (a code change, not V-Q19's
+  test-only rule).
+
 ## VL1.4: the egress bridge into the Linux sandbox (2026-12-07, lane: V1)
 
 - **Status:** built and verified; the land owed. Commits `f6313a0f` (brief), `ef420746` (code) and
