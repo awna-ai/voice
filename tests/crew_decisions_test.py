@@ -3901,6 +3901,26 @@ class Compartments(unittest.TestCase):
         self.assertGreaterEqual(steps, sum(len(call.args[0]) for call in spy.call_args_list
                                            if isinstance(call.args[0], str) and len(call.args[0]) > 64))
 
+    def test_hub_routing_slices_stay_linear(self):
+        sliced = [0]
+
+        class SliceCountingStr(str):
+            def __getitem__(self, index):
+                if isinstance(index, slice):
+                    sliced[0] += len(range(*index.indices(len(self))))
+                return str.__getitem__(self, index)
+
+        mention = "~/.hub/projects/client-stack/queue.md "
+        size = 256 * 1024
+        plain = (mention * (size // len(mention) + 1))[:size]
+        value = SliceCountingStr(plain)
+        record = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"file_path": value}}]}}
+        self.assertEqual(self.c.hub_compartment(
+            self.config, ENCODED_HOME + "--hub", "work", [record]), "client")
+        # Measured 9,816,905 sliced characters for 262,144 characters; allow about twice that ratio.
+        self.assertLessEqual(sliced[0], 75 * len(value))
+
     def test_key_matcher_no_cap_or_blow_up(self):
         # The near miss is not fenced, so the key matcher runs to the end instead of stopping at an existing spelling.
         for name, near_miss in (("ş" * 7 + "-notes", "-" * 7 + "-notez"), ("śa" * 18, "-a" * 17 + "-b")):
