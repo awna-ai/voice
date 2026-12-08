@@ -56,6 +56,12 @@ One record per slice, newest first. Paraphrase only; no real person.
   length (measured 9 816 905 for 262 144, 37 times; each match slices its window); both mutants slice 3.6 billion
   and fail. Her nits (the memo off adds 1.3 times; `dashed_in`'s cache removed is caught only by `cache_clear`)
   accepted.
+- **Verifier, delta pass on the rebased head (Opus 5.5): PASS-WITH-SHOULD-FIX.** The rebase onto main changed no
+  code (`git range-diff`: commits identical). Should-fix: the 75 times bound grows with `TMPDIR`'s length, since the
+  window holds the temporary HOME's path, and fails at a 146-character `TMPDIR` (measured 20 611 098). **Fix-up 3:**
+  the bound is 1 000 times (the mutants are about 13 800 times) and a lower bound (`sliced > len(value)`) fails if
+  the counting string ever stops reaching the loop. Her nit recorded: a mutant that copies the value with `str()`
+  and folds inline still gets past all three guards; the counters measure the loop as written.
 - **Gate:** the full `bash scripts/ci-local.sh` through `direct-to-main.sh land` (a code change, not V-Q19's
   test-only rule).
 
