@@ -60,8 +60,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   code (`git range-diff`: commits identical). Should-fix: the 75 times bound grows with `TMPDIR`'s length, since the
   window holds the temporary HOME's path, and fails at a 146-character `TMPDIR` (measured 20 611 098). **Fix-up 3:**
   the bound is 1 000 times (the mutants are about 13 800 times) and a lower bound (`sliced > len(value)`) fails if
-  the counting string ever stops reaching the loop. Her nit recorded: a mutant that copies the value with `str()`
-  and folds inline still gets past all three guards; the counters measure the loop as written.
+  the counting string ever stops reaching the loop; it also kills a mutant that copies the value with `str()`
+  before slicing it from the start (measured by the fix-up 3 delta pass, Opus 5.5: PASS-WITH-SHOULD-FIX, whose
+  should-fix was this sentence). Her nit, left for a card if it ever bites: `test_hub_steps_count_the_folded_text`
+  also depends on `TMPDIR`'s length, passing at 418 characters and failing from about 604 (measured).
 - **Gate:** the full `bash scripts/ci-local.sh` through `direct-to-main.sh land` (a code change, not V-Q19's
   test-only rule).
 
