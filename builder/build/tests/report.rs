@@ -517,3 +517,55 @@ fn render_short_interview_at_150_and_full_at_149() {
             .contains("answer the interview (voice interview draft)")
     );
 }
+
+#[test]
+fn generated_by_names_the_server_and_mixed_providers_in_order_without_repeats() {
+    let member: voice_core::member::Member =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    let mut built = built();
+    for (providers, expected) in [
+        (
+            vec![("self-hosted", "one")],
+            "a model server on the person's own machines",
+        ),
+        (
+            vec![
+                ("self-hosted", "one"),
+                ("claude-code", "two"),
+                ("self-hosted", "three"),
+                ("another-provider", "four"),
+            ],
+            "a model server on the person's own machines and Claude Code and another-provider",
+        ),
+    ] {
+        built.by = providers
+            .into_iter()
+            .map(|(id, model)| (id.into(), model.into()))
+            .collect();
+        let text = voice_build::draft::decisions(&member, &book(), &built);
+        assert_eq!(
+            text.lines()
+                .find(|line| line.starts_with("generated_by: "))
+                .unwrap(),
+            format!(
+                "generated_by: voice build (counts) and distillation by {expected} over labelled records (paraphrase only)"
+            )
+        );
+    }
+    for providers in [
+        vec![],
+        vec![
+            ("claude-code".to_owned(), "one".to_owned()),
+            ("claude-code".to_owned(), "two".to_owned()),
+        ],
+    ] {
+        built.by = providers;
+        let text = voice_build::draft::decisions(&member, &book(), &built);
+        assert_eq!(
+            text.lines()
+                .find(|line| line.starts_with("generated_by: "))
+                .unwrap(),
+            "generated_by: voice build (counts) and Claude Code distillation over labelled records (paraphrase only)"
+        );
+    }
+}

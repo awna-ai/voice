@@ -591,3 +591,78 @@ fn replace_calibration_handles_the_edges() {
     assert!(backtest::replace_calibration("# A\n## Calibration\nold\n", &new).is_none());
     assert!(backtest::replace_calibration(&format!("x{HEADING}\n"), &new).is_none());
 }
+
+struct Routed {
+    reach: voice_agent::provider::Reach,
+    who: &'static str,
+}
+impl voice_agent::provider::Provider for Routed {
+    fn id(&self) -> &'static str {
+        self.who
+    }
+    fn name(&self) -> &'static str {
+        self.who
+    }
+    fn short_name(&self) -> &'static str {
+        self.who
+    }
+    fn default_model(&self) -> &str {
+        "test-model"
+    }
+    fn reach(&self) -> voice_agent::provider::Reach {
+        self.reach
+    }
+    fn call(
+        &self,
+        _session: &Session,
+        _sealed: &voice_agent::guard::Sealed,
+    ) -> Result<voice_agent::provider::Reply> {
+        panic!("an oversized backtest must not call a provider");
+    }
+}
+
+#[test]
+fn mixed_backtest_long_names_the_routed_model_server() {
+    use voice_agent::provider::Reach;
+    let s = Setup::new();
+    s.keep_tests("2026-03-04", 32);
+    rewrite_cases(&s, |cases| cases[1].area = "x".repeat(600));
+    let claude = Routed {
+        reach: Reach::Anthropic,
+        who: "Claude",
+    };
+    let server = Routed {
+        reach: Reach::OwnMachines,
+        who: "your model server",
+    };
+    let mut member = s.f.member.clone();
+    member.extra.insert(
+        "ceilings".into(),
+        json!({"crew-folder":"local-only", "typed":"local-only", "claude-history":"local-only"}),
+    );
+    let guard = Guard::new(
+        vec![&claude, &server],
+        Ceilings::for_member(&member).unwrap(),
+    );
+    let session = Session::open(&s.f.home, &member.slug, Cap::default()).unwrap();
+    let error = backtest::backtest(
+        &guard,
+        &session,
+        &s.f.home,
+        &s.store(),
+        &member,
+        &s.dir,
+        &s.filters(),
+        "test-model",
+        NOW,
+        None,
+        &mut |_| {},
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("nothing was sent to your model server"),
+        "{error}"
+    );
+    assert!(!error.contains("Claude"), "{error}");
+}

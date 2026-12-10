@@ -1992,6 +1992,10 @@ fn limit_set(member_dir: PathBuf, daily_usd: f64, step_usd: f64) -> Result<()> {
     }
     Ok(())
 }
+fn model_or_default(model: Option<String>, chosen: &voice_agent::chosen::Chosen) -> String {
+    model.unwrap_or_else(|| chosen.default_model().to_owned())
+}
+
 fn closing_spend(
     session: &voice_agent::ledger::Session,
     subscription: bool,
@@ -2046,10 +2050,7 @@ fn build(member_dir: PathBuf, args: BuildArgs) -> Result<()> {
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
-    let model = args
-        .model
-        .clone()
-        .unwrap_or_else(|| chosen.default_model().to_owned());
+    let model = model_or_default(args.model.clone(), &chosen);
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2218,10 +2219,7 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
-    let model = args
-        .model
-        .clone()
-        .unwrap_or_else(|| chosen.default_model().to_owned());
+    let model = model_or_default(args.model.clone(), &chosen);
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2368,7 +2366,7 @@ fn refresh_draft(
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
-    let model = model.unwrap_or_else(|| chosen.default_model().to_owned());
+    let model = model_or_default(model, &chosen);
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2493,7 +2491,7 @@ fn refresh_apply(
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
-    let model = model.unwrap_or_else(|| chosen.default_model().to_owned());
+    let model = model_or_default(model, &chosen);
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -3499,6 +3497,31 @@ mod sign_out_tests {
 #[cfg(test)]
 mod provider_model_tests {
     use super::*;
+
+    #[test]
+    fn model_resolution_keeps_an_explicit_model_and_defaults_to_the_server() {
+        let home =
+            std::env::temp_dir().join(format!("voice-model-resolution-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        member.slug = "wren".into();
+        voice_agent::self_hosted::Server::new("http://127.0.0.1:1", "qwen3:8b", false)
+            .unwrap()
+            .save(&home, &member.slug)
+            .unwrap();
+        let chosen = voice_agent::chosen::choose_with(&home, &member, &mut || {
+            Err(Error::Invalid(voice_agent::text::NOT_INSTALLED.into()))
+        })
+        .unwrap();
+        assert!(!chosen.uses_claude());
+        assert_eq!(
+            model_or_default(Some("explicit-model".into()), &chosen),
+            "explicit-model"
+        );
+        assert_eq!(model_or_default(None, &chosen), "qwen3:8b");
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn own_server_spend_explains_that_there_are_no_fees() {

@@ -185,7 +185,7 @@ pub fn decisions(member: &Member, book: &Book, built: &Built) -> String {
         } else if line.starts_with("sources: ") {
             out.push(format!("sources: {}", sources(built)));
         } else if line.starts_with("generated_by: ") {
-            out.push("generated_by: voice build (counts) and Claude Code distillation over labelled records (paraphrase only)".to_owned());
+            out.push(generated_by(built));
         } else {
             out.push(line.to_owned());
             if line.starts_with("|---") && heading.starts_with("Calibration") {
@@ -194,6 +194,27 @@ pub fn decisions(member: &Member, book: &Book, built: &Built) -> String {
         }
     }
     out.join("\n") + "\n"
+}
+
+fn generated_by(built: &Built) -> String {
+    if built.by.iter().all(|(id, _)| id == "claude-code") {
+        return "generated_by: voice build (counts) and Claude Code distillation over labelled records (paraphrase only)".to_owned();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let who = built
+        .by
+        .iter()
+        .filter(|(id, _)| seen.insert(id.as_str()))
+        .map(|(id, _)| match id.as_str() {
+            "claude-code" => "Claude Code",
+            "self-hosted" => "a model server on the person's own machines",
+            _ => id.as_str(),
+        })
+        .collect::<Vec<_>>()
+        .join(" and ");
+    format!(
+        "generated_by: voice build (counts) and distillation by {who} over labelled records (paraphrase only)"
+    )
 }
 
 fn tiers(s: &Score) -> String {

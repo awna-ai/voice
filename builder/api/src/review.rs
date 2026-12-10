@@ -287,6 +287,10 @@ pub fn draft_refresh_in(
     {
         return Err(failure(ALREADY_OPEN));
     }
+    let who = guard
+        .route(voice_build::build::SOURCES)
+        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
+        .short_name();
     let proposed = refresh::propose(
         &guard,
         &session,
@@ -298,7 +302,7 @@ pub fn draft_refresh_in(
         chosen.default_model(),
         &store::utc_now(),
     )
-    .map_err(|e| call_failure(e, &session, &refresh_failed(chosen.short_name())))?;
+    .map_err(|e| call_failure(e, &session, &refresh_failed(who)))?;
     Ok(RefreshDrafted {
         change: match proposed {
             refresh::Proposed::Nothing => None,
@@ -332,6 +336,10 @@ pub fn backtest_refresh_in(
     {
         return Err(failure(ALREADY_OPEN));
     }
+    let who = guard
+        .route(voice_build::build::SOURCES)
+        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
+        .short_name();
     let proposed = backtest::backtest(
         &guard,
         &session,
@@ -346,7 +354,7 @@ pub fn backtest_refresh_in(
         Some(backtest::UNATTENDED_MOST),
         &mut |_| {},
     )
-    .map_err(|e| call_failure(e, &session, &refresh_failed(chosen.short_name())))?;
+    .map_err(|e| call_failure(e, &session, &refresh_failed(who)))?;
     Ok(RefreshDrafted {
         change: match proposed {
             backtest::Backtested::Drafted(p) => Some(change(p, false)),
@@ -395,7 +403,11 @@ pub fn practice_draft_in(
         return Ok(None);
     }
     let weights: Vec<_> = kinds.iter().map(|kind| (kind.clone(), None)).collect();
-    let failed = practice_failed(chosen.short_name());
+    let who = guard
+        .route(voice_build::interview::SOURCES)
+        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
+        .short_name();
+    let failed = practice_failed(who);
     let drafted = interview::draft(
         interview::Form::Practice { per_kind: 1 },
         &guard,

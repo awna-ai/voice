@@ -153,7 +153,7 @@ fn message(error: Error) -> String {
         _ => voice_agent::text::FAILED.into(),
     }
 }
-fn turn_error(error: Error) -> String {
+fn turn_error(error: Error, uses_claude: bool) -> String {
     use voice_agent::text as agent_text;
     match error {
         Error::Invalid(value)
@@ -162,6 +162,7 @@ fn turn_error(error: Error) -> String {
                 agent_text::SIGNED_OUT,
                 agent_text::KEY_INVALID,
                 agent_text::FAILED,
+                agent_text::SERVER_TURN_FAILED,
                 agent_text::STOPPED,
                 agent_text::DOES_NOT_RUN,
             ]
@@ -174,6 +175,7 @@ fn turn_error(error: Error) -> String {
         {
             value
         }
+        _ if !uses_claude => agent_text::SERVER_TURN_FAILED.into(),
         _ => agent_text::FAILED.into(),
     }
 }
@@ -195,13 +197,21 @@ impl Turns for ClaudeTurns {
             system,
             prompt,
             self.chosen[seat].default_model(),
+            self.chosen[seat].uses_claude(),
         )
     }
 }
 
 pub const SOURCES: &[Source] = &[Source::CrewFolder, Source::Typed];
 
-fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str, model: &str) -> Turn {
+fn ask(
+    guard: &Guard,
+    session: &Session,
+    system: &str,
+    prompt: &str,
+    model: &str,
+    uses_claude: bool,
+) -> Turn {
     let schema = serde_json::json!({"type":"object","properties":{"post":{"type":"string","minLength":1,"maxLength":12000}},"required":["post"],"additionalProperties":false});
     match guard.call(
         session,
@@ -236,7 +246,7 @@ fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str, model: &str
             }
         }
         Err(error) => Turn {
-            error: Some(turn_error(error)),
+            error: Some(turn_error(error, uses_claude)),
             ..Turn::default()
         },
     }
@@ -279,7 +289,7 @@ mod tests {
     fn sign_in_guidance_is_shown_verbatim() {
         use voice_agent::text;
         for message in [text::KEY_INVALID, text::SIGNED_OUT] {
-            assert_eq!(turn_error(Error::Invalid(message.into())), message);
+            assert_eq!(turn_error(Error::Invalid(message.into()), true), message);
         }
     }
 
@@ -287,8 +297,84 @@ mod tests {
     fn server_turn_errors_are_shown_verbatim() {
         use voice_agent::text;
         for message in [text::SERVER_FAILED.to_owned(), text::server_cut_off(3)] {
-            assert_eq!(turn_error(Error::Invalid(message.clone())), message);
+            assert_eq!(turn_error(Error::Invalid(message.clone()), true), message);
         }
+    }
+
+    #[test]
+    fn generic_server_failure_is_passed_through_for_either_seat_choice() {
+        for uses_claude in [false, true] {
+            assert_eq!(
+                turn_error(
+                    Error::Invalid(voice_agent::text::SERVER_TURN_FAILED.into()),
+                    uses_claude
+                ),
+                voice_agent::text::SERVER_TURN_FAILED
+            );
+        }
+    }
+
+    struct FailingServer;
+    impl Provider for FailingServer {
+        fn id(&self) -> &'static str {
+            "self-hosted"
+        }
+        fn name(&self) -> &'static str {
+            "your model server"
+        }
+        fn short_name(&self) -> &'static str {
+            "your model server"
+        }
+        fn default_model(&self) -> &str {
+            "test-model"
+        }
+        fn reach(&self) -> Reach {
+            Reach::OwnMachines
+        }
+        fn call(&self, _session: &Session, sealed: &Sealed) -> voice_core::error::Result<Reply> {
+            sealed.check(self.id(), self.reach())?;
+            Err(Error::Invalid("private unexpected server detail".into()))
+        }
+    }
+
+    #[test]
+    fn server_only_seat_hides_unrecognised_errors_and_names_the_server() {
+        let home = Scratch(std::env::temp_dir().join(format!(
+            "panel-server-failure-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )));
+        std::fs::create_dir(&home.0).unwrap();
+        let member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        voice_agent::self_hosted::Server::new("http://127.0.0.1:1", "test-model", false)
+            .unwrap()
+            .save(&home.0, &member.slug)
+            .unwrap();
+        let chosen = chosen::choose_with(&home.0, &member, &mut || {
+            Err(Error::Invalid(voice_agent::text::NOT_INSTALLED.into()))
+        })
+        .unwrap();
+        assert!(!chosen.uses_claude());
+        let session = Session::open(&home.0, &member.slug, Cap::default()).unwrap();
+        let server = FailingServer;
+        let guard = Guard::new(vec![&server], Ceilings::defaults());
+        let turn = ask(
+            &guard,
+            &session,
+            "Answer briefly.",
+            "Choose a step.",
+            chosen.default_model(),
+            chosen.uses_claude(),
+        );
+        assert_eq!(
+            turn.error.as_deref(),
+            Some(
+                "Your model server couldn't finish this step. Check it's running and answers, then try again."
+            )
+        );
+        assert!(turn.post.is_none());
+        assert!(turn.usage.is_none());
     }
 
     struct Fake(Mutex<Vec<Vec<Source>>>, String);
@@ -347,6 +433,7 @@ mod tests {
             "Answer as Pebble.",
             "Choose a small step.",
             "sonnet",
+            true,
         );
         assert_eq!(turn.error, None);
         assert_eq!(turn.post.as_deref(), Some("Try a small step."));
@@ -374,6 +461,7 @@ mod tests {
                 "Answer as Pebble.",
                 "Choose a small step.",
                 "sonnet",
+                true,
             );
             if length > 12000 {
                 assert!(turn.post.is_none(), "accepted a 12,001-character post");

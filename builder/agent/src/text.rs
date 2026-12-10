@@ -250,6 +250,8 @@ pub fn kept_home(
 pub const SERVER_UNREACHABLE: &str = "Voice couldn't reach your model server. Check it's running and that its address is right (`voice self-hosted show`), then try again.";
 pub const SERVER_NOT_THIS_COMPUTER: &str = "Nothing was sent. Your model server's address isn't this computer, and you haven't said to use your network. To use another computer on your own network, set it up again with --network.";
 pub const SERVER_NOT_OWN: &str = "Nothing was sent. Your model server's address leads outside this computer and your own network, so Voice won't use it. Give it the address of a computer on your own network.";
+pub const SERVER_TURN_FAILED: &str =
+    "Your model server couldn't finish this step. Check it's running and answers, then try again.";
 pub const SERVER_FAILED: &str = "Your model server couldn't finish this step. Check it answers you and has the model loaded, then try again.";
 pub const SERVER_STOPPED: &str = "Voice stopped before asking your model server, as you asked.";
 pub const BAD_SERVER_URL: &str = "A model server's address looks like http://192.168.1.20:11434 or http://localhost:1234: http or https, a computer's name or address, and a port, with nothing after it.";

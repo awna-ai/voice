@@ -409,3 +409,76 @@ fn asker_records_the_answering_provider_and_model_once_even_when_reused() {
     );
     assert_eq!(resumed.by(), asker.by());
 }
+
+struct Routed {
+    fake: Fake,
+    reach: Reach,
+    who: &'static str,
+}
+impl Provider for Routed {
+    fn id(&self) -> &'static str {
+        self.who
+    }
+    fn name(&self) -> &'static str {
+        self.who
+    }
+    fn short_name(&self) -> &'static str {
+        self.who
+    }
+    fn default_model(&self) -> &str {
+        "test-model"
+    }
+    fn reach(&self) -> Reach {
+        self.reach
+    }
+    fn call(&self, _session: &Session, sealed: &Sealed) -> Result<Reply> {
+        sealed.check(self.id(), self.reach())?;
+        Ok(self
+            .fake
+            .replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("canned reply"))
+    }
+}
+
+#[test]
+fn mixed_interview_failure_names_the_routed_model_server() {
+    let home = Scratch::new();
+    let session = session(&home.0);
+    let claude = Routed {
+        fake: Fake::new(vec![]),
+        reach: Reach::Anthropic,
+        who: "Claude",
+    };
+    let server = Routed {
+        fake: Fake::new(vec![json!({}), json!({})]),
+        reach: Reach::OwnMachines,
+        who: "your model server",
+    };
+    let mut member = member();
+    member
+        .extra
+        .insert("ceilings".into(), json!({"crew-folder":"local-only"}));
+    let guard = Guard::new(
+        vec![&claude, &server],
+        Ceilings::for_member(&member).unwrap(),
+    );
+    let error = interview::draft(
+        Form::Full,
+        &guard,
+        &session,
+        "test-model",
+        &book(&member).unwrap(),
+        &[("scope".into(), None)],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.starts_with("Your model server drafted interview questions"),
+        "{error}"
+    );
+    assert!(!error.contains("Claude"), "{error}");
+    assert!(server.fake.replies.lock().unwrap().is_empty());
+}
