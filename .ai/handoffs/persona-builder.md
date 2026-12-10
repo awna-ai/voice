@@ -20,10 +20,11 @@ One record per slice, newest first. Paraphrase only; no real person.
   (with fix-up 1).
 - **Who built it:** Codex, from the brief and fix-up 1. Her sandbox could not stage commits or bind sockets, so I
   committed her work as she split it (tests, then code) and ran every socket test. I wrote the spec paragraph.
-- **Tests (red first):** nine behaviour tests in `builder/api/tests/{ask,building,panels}.rs` and
-  `builder/cli/tests/interview.rs`, each with no `claude` on `PATH` and a loopback fake server
-  (`builder/test-support/model_server.rs`, shared by `#[path]`), plus two in `builder/agent/tests/chosen.rs`.
-  Against the old api, panel-runner and CLI source all nine failed on assertions (the spend test with
+- **Tests (red first):** eight behaviour tests in `builder/api/tests/{ask,building,panels}.rs` and
+  `builder/cli/tests/interview.rs` with a loopback fake server (`builder/test-support/model_server.rs`, shared by
+  `#[path]`), each with no `claude` on `PATH` except the spend test, which keeps a stub `claude` there to prove it
+  never runs; plus two in `builder/agent/tests/chosen.rs`. Against the old api, panel-runner and CLI source all eight
+  failed on assertions (the spend test with
   `--features claude-subscription`, since without it no subscription is offered either way). Fix-up 1 added a mixed
   panel (each seat's turns go only to its own provider), per-seat prompt checks in the fake servers, a mismatched
   slug, and `voice spend` for a server assistant; Codex saw the slug and spend tests red first.
