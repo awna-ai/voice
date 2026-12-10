@@ -2,13 +2,17 @@
 use serde_json::json;
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::Command,
+    process::{Command, Stdio},
     sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 use voice_api::{dto::*, *};
 use voice_build::report;
@@ -956,4 +960,301 @@ fn practice_maps_round_errors_after_the_model_call() {
             assert!(!round_path.exists());
         }
     }
+}
+
+const NO_SERVER: &str = "This assistant is set to use a model server, but none is set up for it. Set one up with `voice self-hosted set`, then try again.";
+
+struct FakeServer {
+    dir: PathBuf,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+impl FakeServer {
+    fn new(h: &Home, fixture: &str) -> Self {
+        let dir = h.path.join("server");
+        fs::create_dir(&dir).unwrap();
+        let stub = dir.join(fixture);
+        fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../grow/tests/fixtures")
+                .join(fixture),
+            &stub,
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        voice_agent::self_hosted::Server::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "qwen3:8b",
+            false,
+        )
+        .unwrap()
+        .save(&h.path, "wren")
+        .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let worker = thread::spawn(move || {
+            while !stopping.load(Ordering::Relaxed) {
+                let mut socket = match listener.accept() {
+                    Ok((socket, _)) => socket,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = vec![];
+                loop {
+                    let mut b = [0];
+                    socket.read_exact(&mut b).unwrap();
+                    bytes.push(b[0]);
+                    if bytes.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let headers = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+                assert!(headers.starts_with("post /v1/chat/completions "));
+                let length: usize = headers
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).unwrap();
+                let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let prompt = request["messages"][1]["content"].as_str().unwrap();
+                let mut child = Command::new("python3")
+                    .arg("-I")
+                    .arg(&stub)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(prompt.as_bytes())
+                    .unwrap();
+                let output = child.wait_with_output().unwrap();
+                assert!(output.status.success());
+                let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+                let body = json!({"choices":[{"message":{"content":reply["structured_output"].to_string()},"finish_reason":"stop"}]}).to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        Self {
+            dir,
+            stop,
+            worker: Some(worker),
+        }
+    }
+    fn calls(&self) -> usize {
+        (0..)
+            .take_while(|n| self.dir.join(format!("stdin{n}")).exists())
+            .count()
+    }
+}
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let result = self.worker.take().unwrap().join();
+        if !thread::panicking() {
+            result.unwrap();
+        }
+    }
+}
+impl Home {
+    fn set_provider(&self, provider: Option<&str>) {
+        let path = self.dir().join("member.json");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        match provider {
+            Some(provider) => {
+                value["provider"] = json!(provider);
+            }
+            None => {
+                value.as_object_mut().unwrap().remove("provider");
+            }
+        }
+        fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+    fn marker_stub(&self) {
+        self.stub(false, |s| {
+            s.replace(
+                "def main():\n",
+                "def main():\n    open(os.path.join(HERE, 'ran'), 'w').close()\n",
+            )
+        });
+    }
+    fn backtest(&self) -> Result<RefreshDrafted, Failure> {
+        voice_api::review::backtest_refresh_in(&self.path, Some(self.bin.as_os_str()), &[], slug())
+    }
+}
+
+#[test]
+fn model_server_runs_the_whole_loop_without_claude() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    for provider in [Some("self-hosted"), None] {
+        let h = Home::new(true);
+        h.set_provider(provider);
+        h.built();
+        h.keep();
+        let server = FakeServer::new(&h, "refresh_stub.py");
+        let drafted = h.draft();
+        assert!(drafted.is_ok(), "{drafted:?}");
+        let drafted = drafted.unwrap();
+        assert_eq!(drafted.spend.usage, None);
+        let id = drafted.change.unwrap().id;
+        assert!(server.calls() >= 1);
+        drop(server);
+        fs::remove_dir_all(h.path.join("server")).unwrap();
+        h.approve(&id, true).unwrap();
+        let before = fs::read(h.dir().join("decisions.md")).unwrap();
+        let server = FakeServer::new(&h, "apply_stub.py");
+        let applied = h.apply(&id, &mut |_| {});
+        assert!(applied.is_ok(), "{applied:?}");
+        let applied = applied.unwrap();
+        assert!(applied.kept);
+        assert_eq!(applied.reason, text::KEEP_REASON);
+        assert_ne!(fs::read(h.dir().join("decisions.md")).unwrap(), before);
+        assert!(server.calls() >= 1);
+    }
+}
+
+#[test]
+fn model_server_practices_without_claude() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(None);
+    h.practice_tables();
+    let server = FakeServer::new(&h, "practice_stub.py");
+    let result = h.practice();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(result.unwrap().is_some());
+    assert_eq!(server.calls(), 1);
+}
+
+#[test]
+fn model_server_backtests_without_claude() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("self-hosted"));
+    h.built();
+    let member = voice_core::member::read_member(&h.dir().join("member.json")).unwrap();
+    fs::write(
+        h.dir().join("decisions.md"),
+        voice_build::draft::filled_template(&member),
+    )
+    .unwrap();
+    let filters = voice_ingest::filters::Filters::compile(&member.filters).unwrap();
+    for i in 0..voice_build::build::MIN_HELD {
+        let input = json!({"kind":"correction", "area":"scope",
+            "situation":format!("Test {i}: a student asks to move a quiz."),
+            "wanted":format!("EXPECTED-{i} offer a smaller make-up slot in the same week."),
+            "source":"review-report"});
+        voice_grow::keep::keep(
+            &h.store(),
+            &member,
+            &filters,
+            input.to_string().as_bytes(),
+            &format!("2026-03-04T10:{i:02}:00Z"),
+        )
+        .unwrap();
+    }
+    let server = FakeServer::new(&h, "backtest_stub.py");
+    let result = h.backtest();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(server.calls() >= 1);
+}
+
+#[test]
+fn chosen_model_server_never_checks_or_runs_claude() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("self-hosted"));
+    h.built();
+    h.keep();
+    h.marker_stub();
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    let result = h.draft();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(server.calls() >= 1);
+    assert!(!h.bin.join("ran").exists());
+    assert_eq!(h.calls(), 0);
+}
+
+#[test]
+fn chosen_model_server_without_a_server_refuses_every_step_without_claude() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.built();
+    h.keep();
+    h.marker_stub();
+    h.set_provider(Some("self-hosted"));
+    safe(&h, h.draft(), NO_SERVER);
+    safe(&h, h.backtest(), NO_SERVER);
+    safe(&h, h.practice(), NO_SERVER);
+    assert_eq!(h.calls(), 0);
+    assert!(!h.bin.join("ran").exists());
+    h.set_provider(Some("claude-code"));
+    let id = h.draft().unwrap().change.unwrap().id;
+    h.approve(&id, true).unwrap();
+    fs::remove_file(h.bin.join("ran")).unwrap();
+    let calls = h.calls();
+    h.set_provider(Some("self-hosted"));
+    safe(&h, h.apply(&id, &mut |_| {}), NO_SERVER);
+    assert_eq!(h.calls(), calls);
+    assert!(!h.bin.join("ran").exists());
+}
+
+#[test]
+fn chosen_claude_is_not_replaced_by_a_server() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("claude-code"));
+    h.built();
+    h.keep();
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    safe(&h, h.draft(), voice_agent::text::NOT_INSTALLED);
+    assert_eq!(server.calls(), 0);
+}
+
+#[test]
+fn absent_provider_with_claude_found_still_drafts_on_claude() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(None);
+    h.built();
+    h.keep();
+    h.stub(false, |s| s);
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    let result = h.draft();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(h.calls() >= 1);
+    assert_eq!(server.calls(), 0);
+}
+
+#[test]
+fn unknown_provider_is_refused_before_any_call() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("openai"));
+    h.built();
+    h.marker_stub();
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    safe(&h, h.draft(), FIND);
+    assert_eq!(server.calls(), 0);
+    assert!(!h.bin.join("ran").exists());
 }
