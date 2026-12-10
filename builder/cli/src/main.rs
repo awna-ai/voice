@@ -477,8 +477,9 @@ enum Command {
         /// Your merged history: a file in your assistant's private folder.
         #[arg(long, default_value = "decisions.jsonl")]
         corpus: String,
-        #[arg(long, default_value = voice_agent::claude::DEFAULT_MODEL)]
-        model: String,
+        /// The model to build with. Default: the one your assistant's provider uses.
+        #[arg(long)]
+        model: Option<String>,
         /// The daily limit, in US dollars as Claude Code estimates them; 0 for no limit (default: the limit set for this assistant, else $50). Anthropic Console sign-in only.
         #[arg(long)]
         daily_cap_usd: Option<f64>,
@@ -755,9 +756,9 @@ enum RefreshCommand {
     /// Draft a change to how your assistant decides, from the answers you've given it.
     Propose {
         member_dir: PathBuf,
-        /// The Claude model to draft with.
-        #[arg(long, default_value = voice_agent::claude::DEFAULT_MODEL)]
-        model: String,
+        /// The model to draft with. Default: the one your assistant's provider uses.
+        #[arg(long)]
+        model: Option<String>,
         /// The daily limit, in US dollars as Claude Code estimates them; 0 for no limit (default: the limit set for this assistant, else $50). Anthropic Console sign-in only.
         #[arg(long)]
         daily_cap_usd: Option<f64>,
@@ -768,9 +769,9 @@ enum RefreshCommand {
     /// Re-measure your assistant blind on the answers kept since the last kept change, and draft a change to its Calibration section only.
     Backtest {
         member_dir: PathBuf,
-        /// The Claude model to backtest with.
-        #[arg(long, default_value = voice_agent::claude::DEFAULT_MODEL)]
-        model: String,
+        /// The model to backtest with. Default: the one your assistant's provider uses.
+        #[arg(long)]
+        model: Option<String>,
         /// The daily limit, in US dollars as Claude Code estimates them; 0 for no limit (default: the limit set for this assistant, else $50). Anthropic Console sign-in only.
         #[arg(long)]
         daily_cap_usd: Option<f64>,
@@ -784,9 +785,9 @@ enum RefreshCommand {
         /// The change's id, as `refresh show` prints it.
         #[arg(value_name = "CHANGE")]
         proposal: String,
-        /// The Claude model to test with.
-        #[arg(long, default_value = voice_agent::claude::DEFAULT_MODEL)]
-        model: String,
+        /// The model to test with. Default: the one your assistant's provider uses.
+        #[arg(long)]
+        model: Option<String>,
         /// The daily limit, in US dollars as Claude Code estimates them; 0 for no limit (default: the limit set for this assistant, else $50). Anthropic Console sign-in only.
         #[arg(long)]
         daily_cap_usd: Option<f64>,
@@ -839,8 +840,9 @@ enum InterviewCommand {
         /// With --kind: how many questions on each kind, 1 to 4.
         #[arg(long, value_name = "N", default_value_t = 4, requires = "kind", value_parser = clap::value_parser!(u8).range(1..=4))]
         per_kind: u8,
-        #[arg(long, default_value = voice_agent::claude::DEFAULT_MODEL)]
-        model: String,
+        /// The model to draft with. Default: the one your assistant's provider uses.
+        #[arg(long)]
+        model: Option<String>,
         /// The daily limit, in US dollars as Claude Code estimates them; 0 for no limit (default: the limit set for this assistant, else $50). Anthropic Console sign-in only.
         #[arg(long)]
         daily_cap_usd: Option<f64>,
@@ -1990,9 +1992,15 @@ fn limit_set(member_dir: PathBuf, daily_usd: f64, step_usd: f64) -> Result<()> {
     }
     Ok(())
 }
-fn closing_spend(session: &voice_agent::ledger::Session, subscription: bool) -> Result<String> {
+fn closing_spend(
+    session: &voice_agent::ledger::Session,
+    subscription: bool,
+    uses_claude: bool,
+) -> Result<String> {
     use voice_agent::text;
-    if subscription {
+    if !uses_claude {
+        Ok(text::SPEND_OWN_SERVER.into())
+    } else if subscription {
         Ok(text::usage(session.used_today()?))
     } else {
         Ok(text::spend(
@@ -2020,12 +2028,12 @@ fn spend(member_dir: PathBuf, daily_cap_usd: Option<f64>) -> Result<()> {
     let subscription = signed_in_with_subscription(&home, &member);
     let cap = cap_for(&home, &member.slug, daily_cap_usd, None, subscription)?;
     let session = Session::open(&home, &member.slug, cap)?;
-    println!("{}", closing_spend(&session, subscription)?);
+    println!("{}", closing_spend(&session, subscription, true)?);
     Ok(())
 }
 struct BuildArgs {
     corpus: String,
-    model: String,
+    model: Option<String>,
     daily_cap_usd: Option<f64>,
     call_cap_usd: Option<f64>,
 }
@@ -2038,6 +2046,10 @@ fn build(member_dir: PathBuf, args: BuildArgs) -> Result<()> {
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
+    let model = args
+        .model
+        .clone()
+        .unwrap_or_else(|| chosen.default_model().to_owned());
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2062,17 +2074,20 @@ fn build(member_dir: PathBuf, args: BuildArgs) -> Result<()> {
         &guard,
         &session,
         &home,
-        &prepared.inputs(&member, &args.corpus, &args.model),
+        &prepared.inputs(&member, &args.corpus, &model),
         &mut |p| println!("{}", p.line),
     )?;
     println!("{}", text::CHECKING);
-    let checked = run::check(&member, &prepared, &built, &args.model)?;
+    let checked = run::check(&member, &prepared, &built, &model)?;
     let report = run::save(&member, &member_dir, &home, checked)?;
     println!("{}", text::written(&member_dir.display().to_string()));
     for line in report::render(&report) {
         println!("{line}");
     }
-    println!("{}", closing_spend(&session, subscription)?);
+    println!(
+        "{}",
+        closing_spend(&session, subscription, chosen.uses_claude())?
+    );
     Ok(())
 }
 fn report(member_dir: PathBuf) -> Result<()> {
@@ -2100,7 +2115,7 @@ struct DraftArgs {
     labels: Option<String>,
     kind: Vec<String>,
     per_kind: u8,
-    model: String,
+    model: Option<String>,
     daily_cap_usd: Option<f64>,
     call_cap_usd: Option<f64>,
     replace: bool,
@@ -2203,6 +2218,10 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
+    let model = args
+        .model
+        .clone()
+        .unwrap_or_else(|| chosen.default_model().to_owned());
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2237,7 +2256,7 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
     {
         return Err(Error::Invalid(text::ALREADY_DRAFTED.into()));
     }
-    let drafted = interview::draft(form, &guard, &session, &args.model, &book, &weights)?;
+    let drafted = interview::draft(form, &guard, &session, &model, &book, &weights)?;
     write_private(
         &home,
         &member.slug,
@@ -2267,7 +2286,10 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
             _ => text::swap(&folder),
         }
     );
-    println!("{}", closing_spend(&session, subscription)?);
+    println!(
+        "{}",
+        closing_spend(&session, subscription, chosen.uses_claude())?
+    );
     Ok(())
 }
 fn interview_answer(
@@ -2319,6 +2341,7 @@ type Drafter<'a> = Box<
             &voice_grow::store::Store,
             &voice_core::member::Member,
             &voice_ingest::filters::Filters,
+            &str,
         ) -> Result<()>
         + 'a,
 >;
@@ -2327,6 +2350,7 @@ type Drafter<'a> = Box<
 /// guard and the session, then the closing spend line.
 fn refresh_draft(
     member_dir: &Path,
+    model: Option<String>,
     daily_cap_usd: Option<f64>,
     call_cap_usd: Option<f64>,
     draft: Drafter<'_>,
@@ -2344,6 +2368,7 @@ fn refresh_draft(
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
+    let model = model.unwrap_or_else(|| chosen.default_model().to_owned());
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2355,13 +2380,16 @@ fn refresh_draft(
     let guard = Guard::new(chosen.providers(), Ceilings::for_member(&member)?);
     let store = Store::open(&home, &member)?;
     let session = Session::open(&home, &member.slug, cap)?;
-    draft(&guard, &session, &home, &store, &member, &filters)?;
-    println!("{}", closing_spend(&session, subscription)?);
+    draft(&guard, &session, &home, &store, &member, &filters, &model)?;
+    println!(
+        "{}",
+        closing_spend(&session, subscription, chosen.uses_claude())?
+    );
     Ok(())
 }
 fn refresh_propose(
     member_dir: PathBuf,
-    model: String,
+    model: Option<String>,
     daily_cap_usd: Option<f64>,
     call_cap_usd: Option<f64>,
 ) -> Result<()> {
@@ -2372,9 +2400,10 @@ fn refresh_propose(
     };
     refresh_draft(
         &member_dir,
+        model,
         daily_cap_usd,
         call_cap_usd,
-        Box::new(|guard, session, home, store, member, filters| {
+        Box::new(|guard, session, home, store, member, filters, model| {
             match refresh::propose(
                 guard,
                 session,
@@ -2383,7 +2412,7 @@ fn refresh_propose(
                 member,
                 &member_dir,
                 filters,
-                &model,
+                model,
                 &utc_now(),
             )? {
                 Proposed::Nothing => println!("{}", text::NOTHING_TO_REFRESH),
@@ -2399,7 +2428,7 @@ fn refresh_propose(
 }
 fn refresh_backtest(
     member_dir: PathBuf,
-    model: String,
+    model: Option<String>,
     daily_cap_usd: Option<f64>,
     call_cap_usd: Option<f64>,
 ) -> Result<()> {
@@ -2411,9 +2440,10 @@ fn refresh_backtest(
     };
     refresh_draft(
         &member_dir,
+        model,
         daily_cap_usd,
         call_cap_usd,
-        Box::new(|guard, session, home, store, member, filters| {
+        Box::new(|guard, session, home, store, member, filters, model| {
             match backtest::backtest(
                 guard,
                 session,
@@ -2422,7 +2452,7 @@ fn refresh_backtest(
                 member,
                 &member_dir,
                 filters,
-                &model,
+                model,
                 &utc_now(),
                 None,
                 &mut |line| println!("{line}"),
@@ -2443,7 +2473,7 @@ fn refresh_backtest(
 }
 fn refresh_apply(
     member_dir: PathBuf,
-    model: String,
+    model: Option<String>,
     daily_cap_usd: Option<f64>,
     call_cap_usd: Option<f64>,
     id: String,
@@ -2463,6 +2493,7 @@ fn refresh_apply(
     let chosen =
         voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
             .map_err(Error::from)?;
+    let model = model.unwrap_or_else(|| chosen.default_model().to_owned());
     let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
@@ -2529,7 +2560,10 @@ fn refresh_apply(
     if let Some(line) = apply::growth(&store, built.as_ref().map(|report| report.built.as_str()))? {
         println!("{line}");
     }
-    println!("{}", closing_spend(&session, subscription)?);
+    println!(
+        "{}",
+        closing_spend(&session, subscription, chosen.uses_claude())?
+    );
     Ok(())
 }
 fn refresh_show(member_dir: PathBuf, proposal: Option<String>) -> Result<()> {
@@ -3459,5 +3493,58 @@ mod sign_out_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod provider_model_tests {
+    use super::*;
+
+    #[test]
+    fn own_server_spend_explains_that_there_are_no_fees() {
+        let home =
+            std::env::temp_dir().join(format!("voice-provider-spend-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        {
+            let session = voice_agent::ledger::Session::open(
+                &home,
+                "wren",
+                voice_agent::ledger::Cap::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                closing_spend(&session, false, false).unwrap(),
+                "Your model server runs on your own machines, so this step cost nothing in fees."
+            );
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn refresh_model_help_uses_the_providers_default() {
+        let help = Cli::command()
+            .find_subcommand_mut("refresh")
+            .unwrap()
+            .find_subcommand_mut("propose")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(
+            help.contains("Default: the one your assistant's provider uses"),
+            "{help}"
+        );
+        assert!(!help.contains("Claude model"), "{help}");
+    }
+
+    #[test]
+    fn refresh_propose_without_a_model_leaves_it_to_the_provider() {
+        let args = Cli::try_parse_from(["voice", "refresh", "propose", "assistant"]).unwrap();
+        let Some(Command::Refresh {
+            command: RefreshCommand::Propose { model, .. },
+        }) = args.command
+        else {
+            panic!("expected refresh propose");
+        };
+        assert_eq!(format!("{model:?}"), "None");
     }
 }

@@ -51,6 +51,12 @@ pub trait Provider: Send + Sync {
     fn id(&self) -> &'static str;
     /// Its name, for people.
     fn name(&self) -> &'static str;
+    /// The short name a message gives it as the one that did the work, written to sit mid-sentence:
+    /// `Claude`, `your model server`. Use `text::sentence_start` at the start of a sentence.
+    fn short_name(&self) -> &'static str;
+    /// The model it runs when the person names none: Claude Code's default, or the model the
+    /// server was set up with.
+    fn default_model(&self) -> &str;
     /// Where it sends a brief.
     fn reach(&self) -> Reach;
     /// The model this provider runs for a brief that asks for `asked`. Claude Code runs the one

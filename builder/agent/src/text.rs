@@ -1,6 +1,18 @@
 //! Every sentence the agent crate shows a person: plain words, no tool words.
 use std::path::Path;
 
+pub const SPEND_OWN_SERVER: &str =
+    "Your model server runs on your own machines, so this step cost nothing in fees.";
+
+/// Upper-cases the first character, leaving the rest of the words as they are.
+pub fn sentence_start(words: &str) -> String {
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 pub const CHOSEN_NO_SERVER: &str = "This assistant is set to use a model server, but none is set up for it. Set one up with `voice self-hosted set`, then try again.";
 
 #[cfg(not(target_os = "macos"))]
@@ -518,5 +530,19 @@ mod usage_tests {
                 expected
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sentence_tests {
+    #[test]
+    fn sentence_start_uppercases_only_the_first_character() {
+        assert_eq!(
+            super::sentence_start("your model server"),
+            "Your model server"
+        );
+        assert_eq!(super::sentence_start("Claude"), "Claude");
+        assert_eq!(super::sentence_start("écho MODEL"), "Écho MODEL");
+        assert_eq!(super::sentence_start(""), "");
     }
 }

@@ -204,9 +204,9 @@ pub fn refresh_commands(member: &std::path::Path, id: &str) -> [String; 2] {
 
 pub const DECISIONS_HIDDEN: &str = "Your assistant's decisions.md has a hidden character near the change, so nothing was saved. Remove it, then try again.";
 
-pub fn refresh_misfit(what: &str, problem: &str, _times: usize) -> String {
+pub fn refresh_misfit(who: &str, what: &str, problem: &str, _times: usize) -> String {
     format!(
-        "{what}: Claude's draft didn't fit twice, so nothing was saved ({problem}). Run `voice refresh propose` again."
+        "{what}: {who}'s draft didn't fit twice, so nothing was saved ({problem}). Run `voice refresh propose` again."
     )
 }
 
@@ -243,9 +243,9 @@ pub fn was_rejected(id: &str) -> String {
 pub fn cases_moved(_id: &str) -> String {
     "Some of the tests this change was meant to pass have changed since you approved it. Draft a new one with `voice refresh propose`.".into()
 }
-pub fn apply_misfit(what: &str, problem: &str, _times: usize) -> String {
+pub fn apply_misfit(who: &str, what: &str, problem: &str, _times: usize) -> String {
     format!(
-        "{what}: Claude's answers didn't fit twice, so nothing was saved ({problem}). Run `voice refresh apply` again."
+        "{what}: {who}'s answers didn't fit twice, so nothing was saved ({problem}). Run `voice refresh apply` again."
     )
 }
 pub fn kept(_id: &str) -> String {
@@ -329,9 +329,9 @@ pub const BACKTEST_UNCHANGED: &str =
 pub const BACKTEST_NONE_RIGHT: &str = "Your assistant got none of the tests right, so there's no test to check a new Calibration section with. Try `voice refresh propose` first.";
 pub const BACKTEST_WHY: &str =
     "A fresh blind backtest of these decisions on the answers kept since the last kept change.";
-pub fn backtest_misfit(what: &str, problem: &str, _times: usize) -> String {
+pub fn backtest_misfit(who: &str, what: &str, problem: &str, _times: usize) -> String {
     format!(
-        "{what}: Claude's answers didn't fit twice, so nothing was saved ({problem}). Run `voice refresh backtest` again."
+        "{what}: {who}'s answers didn't fit twice, so nothing was saved ({problem}). Run `voice refresh backtest` again."
     )
 }
 pub fn backtesting(n: usize) -> String {
@@ -380,7 +380,11 @@ pub fn backtest_area(id: &str) -> String {
         "Test {id} from your answers has a kind of question with a line break, a | or a \\ in it, which can't go in the Calibration table, so nothing was backtested."
     )
 }
-pub const BACKTEST_LONG: &str = "A line of the new Calibration section would be too long for a change (over 512 characters) or hold a hidden character, most likely from the list of kinds of question, so nothing was backtested and nothing was sent to Claude.";
+pub fn backtest_long(who: &str) -> String {
+    format!(
+        "A line of the new Calibration section would be too long for a change (over 512 characters) or hold a hidden character, most likely from the list of kinds of question, so nothing was backtested and nothing was sent to {who}."
+    )
+}
 pub const BACKTEST_DECLINED: &str = "The backtest drafted the same Calibration change you said no to, or that was tested and undone, so nothing was saved. Keep more answers and run it again.";
 
 // A private change waiting for the person's answer.
@@ -500,4 +504,54 @@ pub const PRACTICE_ANSWER_FILE: &str =
 pub fn practice_heading(drafted: &str) -> String {
     let date = drafted.get(..10).unwrap_or(drafted);
     format!("Practice round drafted {date}")
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn model_server_refresh_misfit_names_the_provider() {
+        let message = refresh_misfit(
+            voice_agent::self_hosted::SHORT_NAME,
+            "Refreshing",
+            "bad form",
+            1,
+        );
+        assert!(
+            message.contains("your model server's draft didn't fit twice"),
+            "{message}"
+        );
+        assert!(!message.contains("Claude"));
+    }
+
+    #[test]
+    fn model_server_apply_misfit_names_the_provider() {
+        let message = apply_misfit(
+            voice_agent::self_hosted::SHORT_NAME,
+            "Testing",
+            "bad form",
+            1,
+        );
+        assert!(
+            message.contains("your model server's answers didn't fit twice"),
+            "{message}"
+        );
+        assert!(!message.contains("Claude"));
+    }
+
+    #[test]
+    fn model_server_backtest_misfit_names_the_provider() {
+        let message = backtest_misfit(
+            voice_agent::self_hosted::SHORT_NAME,
+            "Backtesting",
+            "bad form",
+            1,
+        );
+        assert!(
+            message.contains("your model server's answers didn't fit twice"),
+            "{message}"
+        );
+        assert!(!message.contains("Claude"));
+    }
 }

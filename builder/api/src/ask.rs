@@ -103,7 +103,7 @@ pub fn ask_in(
                 step: STEP,
                 system: text::SYSTEM,
                 prompt: &prompt,
-                model: claude::DEFAULT_MODEL,
+                model: found.default_model(),
                 schema: &schema(),
             },
         )

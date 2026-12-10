@@ -34,11 +34,20 @@ const KEEP_PRIVATE: &str = "That looked personal or secret, so it wasn't kept. L
 const NOT_BUILT_YET: &str = "Build your assistant first: there's nothing to refresh yet.";
 const ALREADY_OPEN: &str =
     "A change is already waiting for your answer. Approve or reject it first.";
-const REFRESH_FAILED: &str = "Claude's draft didn't fit, twice, so nothing was saved. Try again.";
+fn refresh_failed(who: &str) -> String {
+    format!(
+        "{}'s draft didn't fit, twice, so nothing was saved. Try again.",
+        voice_agent::text::sentence_start(who)
+    )
+}
 const PRACTICE_OPEN: &str =
     "A practice round is already waiting for answers, so Voice didn't draft another.";
-const PRACTICE_FAILED: &str =
-    "Claude's practice questions didn't fit, twice, so no round was saved.";
+fn practice_failed(who: &str) -> String {
+    format!(
+        "{}'s practice questions didn't fit, twice, so no round was saved.",
+        voice_agent::text::sentence_start(who)
+    )
+}
 const PRACTICE_SAVE: &str = "Voice couldn't save the new practice round, so none is waiting.";
 const PRACTICE_NOT_BUILT: &str = "Build the assistant first: there's nothing to practise yet.";
 const CHANGE_GONE: &str =
@@ -286,10 +295,10 @@ pub fn draft_refresh_in(
         &member,
         &dir,
         &filters,
-        claude::DEFAULT_MODEL,
+        chosen.default_model(),
         &store::utc_now(),
     )
-    .map_err(|e| call_failure(e, &session, REFRESH_FAILED))?;
+    .map_err(|e| call_failure(e, &session, &refresh_failed(chosen.short_name())))?;
     Ok(RefreshDrafted {
         change: match proposed {
             refresh::Proposed::Nothing => None,
@@ -331,13 +340,13 @@ pub fn backtest_refresh_in(
         &member,
         &dir,
         &filters,
-        claude::DEFAULT_MODEL,
+        chosen.default_model(),
         &store::utc_now(),
         // Only the weekly tick calls this backtest.
         Some(backtest::UNATTENDED_MOST),
         &mut |_| {},
     )
-    .map_err(|e| call_failure(e, &session, REFRESH_FAILED))?;
+    .map_err(|e| call_failure(e, &session, &refresh_failed(chosen.short_name())))?;
     Ok(RefreshDrafted {
         change: match proposed {
             backtest::Backtested::Drafted(p) => Some(change(p, false)),
@@ -386,15 +395,16 @@ pub fn practice_draft_in(
         return Ok(None);
     }
     let weights: Vec<_> = kinds.iter().map(|kind| (kind.clone(), None)).collect();
+    let failed = practice_failed(chosen.short_name());
     let drafted = interview::draft(
         interview::Form::Practice { per_kind: 1 },
         &guard,
         &session,
-        claude::DEFAULT_MODEL,
+        chosen.default_model(),
         &book,
         &weights,
     )
-    .map_err(|e| call_failure(e, &session, PRACTICE_FAILED))?;
+    .map_err(|e| call_failure(e, &session, &failed))?;
     // The checked draft has one question per kind, in the order Claude returned.
     let order: Vec<String> = drafted["questions"]
         .as_array()
@@ -412,7 +422,7 @@ pub fn practice_draft_in(
     sorted_order.sort();
     sorted_kinds.sort();
     if order.len() != kinds.len() || sorted_order != sorted_kinds {
-        return Err(failure(PRACTICE_FAILED));
+        return Err(failure(&failed));
     }
     // The session holds the assistant's state lock.
     let round =
@@ -426,7 +436,7 @@ pub fn practice_draft_in(
                 Error::Invalid(message)
                     if message == text::practice_refused(text::PRACTICE_QUESTIONS) =>
                 {
-                    PRACTICE_FAILED
+                    &failed
                 }
                 _ => PRACTICE_SAVE,
             })
@@ -511,7 +521,7 @@ pub fn apply_refresh_in(
         &member,
         &dir,
         &filters,
-        claude::DEFAULT_MODEL,
+        chosen.default_model(),
         &request.id,
         &store::utc_now,
         &mut |line| {

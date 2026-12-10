@@ -1052,7 +1052,7 @@ fn merge_by_id(last: &Value, reply: &Value, list: &str, asked: &HashSet<&str>) -
 }
 
 pub struct Asker<'a> {
-    misfit: fn(&str, &str, usize) -> String,
+    misfit: fn(&str, &str, &str, usize) -> String,
     guard: &'a Guard<'a>,
     sources: &'a [Source],
     session: &'a Session,
@@ -1086,7 +1086,7 @@ impl<'a> Asker<'a> {
             misfit: crate::text::misfit,
         }
     }
-    pub fn with_misfit(mut self, misfit: fn(&str, &str, usize) -> String) -> Self {
+    pub fn with_misfit(mut self, misfit: fn(&str, &str, &str, usize) -> String) -> Self {
         self.misfit = misfit;
         self
     }
@@ -1282,7 +1282,8 @@ impl<'a> Asker<'a> {
             }
         }
         let times = self.stopped_times(&name);
-        Err(Error::Invalid((self.misfit)(what, &last.shown, times)))
+        let who = self.guard.route(self.sources)?.short_name();
+        Err(Error::Invalid((self.misfit)(who, what, &last.shown, times)))
     }
 }
 

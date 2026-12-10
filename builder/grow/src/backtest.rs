@@ -277,7 +277,9 @@ pub fn backtest(
     }
     let (section, summary) = drafted_words(member, &book, &longest, &first, &last);
     if section.lines().chain([summary.as_str()]).any(apply::unfit) {
-        return Err(Error::Invalid(text::BACKTEST_LONG.into()));
+        return Err(Error::Invalid(text::backtest_long(
+            guard.route(voice_build::build::SOURCES)?.short_name(),
+        )));
     }
     draft::check_private(
         filters,

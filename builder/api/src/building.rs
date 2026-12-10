@@ -50,8 +50,12 @@ const ENOUGH: &str =
     "Your history already holds enough answers to build from, and no kind of decision is thin.";
 const ALREADY_DRAFTED: &str =
     "Your questions are already drafted. Answer them, or draft different ones.";
-const DRAFT_FAILED: &str =
-    "Claude drafted questions that didn't fit, twice, so none were saved. Try again.";
+fn draft_failed(who: &str) -> String {
+    format!(
+        "{} drafted questions that didn't fit, twice, so none were saved. Try again.",
+        voice_agent::text::sentence_start(who)
+    )
+}
 const NO_QUESTIONS: &str = "Draft the questions first.";
 const ANSWER_BAD: &str = "Voice couldn't keep that answer. Close it and open it again.";
 const NO_ANSWERS: &str = "Answer at least one question first.";
@@ -219,7 +223,7 @@ pub fn build_assistant_in(
             &guard,
             &session,
             home,
-            &prepared.inputs(&member, CORPUS, claude::DEFAULT_MODEL),
+            &prepared.inputs(&member, CORPUS, found.default_model()),
             &mut send,
         )
     }
@@ -237,7 +241,7 @@ pub fn build_assistant_in(
         spend: last_spend.clone(),
         steps: Some(last_steps),
     });
-    let checked = run::check(&member, &prepared, &built, claude::DEFAULT_MODEL)
+    let checked = run::check(&member, &prepared, &built, found.default_model())
         .map_err(|_| failure(PRIVATE))?;
     if running.stop.load(Ordering::SeqCst) {
         return Err(failure(STOPPED));
@@ -449,11 +453,11 @@ pub fn draft_interview_in(
         form,
         &guard,
         &session,
-        claude::DEFAULT_MODEL,
+        chosen.default_model(),
         &book,
         &weights,
     )
-    .map_err(|e| call_failure(e, &session, DRAFT_FAILED))?;
+    .map_err(|e| call_failure(e, &session, &draft_failed(chosen.short_name())))?;
     if request.replace {
         private::remove_private(home, &request.slug, form.answers_file())
             .map_err(|_| failure(ANSWERS_SAVE))?;
@@ -661,13 +665,18 @@ mod limit_tests {
         let home = std::env::temp_dir().join(format!("pb-misfit-failure-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let session = Session::open(&home, "wren", Cap::default()).unwrap();
-        let message = text::misfit(&text::labelling(1, 2), "1 label didn't fit the codebook", 1);
+        let message = text::misfit(
+            "Claude",
+            &text::labelling(1, 2),
+            "1 label didn't fit the codebook",
+            1,
+        );
         assert_eq!(
             call_failure(Error::Invalid(message.clone()), &session, BUILD_FAILED).message,
             message
         );
         for message in [
-            text::misfit(&text::labelling(1, 2), "bad\nproblem", 1),
+            text::misfit("Claude", &text::labelling(1, 2), "bad\nproblem", 1),
             "untrusted failure".into(),
         ] {
             assert_eq!(
@@ -721,7 +730,12 @@ mod limit_tests {
                     "daily={daily}, step={step}, spent={spent}: {message:?} instead of {expected:?}"
                 ));
             }
-            let misfit = text::misfit(&text::labelling(1, 2), "1 label didn't fit the codebook", 1);
+            let misfit = text::misfit(
+                "Claude",
+                &text::labelling(1, 2),
+                "1 label didn't fit the codebook",
+                1,
+            );
             let message =
                 call_failure(Error::Invalid(misfit.clone()), &session, BUILD_FAILED).message;
             let expected = if reached {

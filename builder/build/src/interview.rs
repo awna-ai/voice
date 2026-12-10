@@ -404,7 +404,10 @@ pub fn draft(
             }
         }
     }
-    Err(invalid(text::draft_failed(&problem)))
+    Err(invalid(text::draft_failed(
+        guard.route(SOURCES)?.short_name(),
+        &problem,
+    )))
 }
 
 /// The person's answers as training records (the form's round, project `interview`), by

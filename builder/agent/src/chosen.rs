@@ -35,6 +35,7 @@ impl From<Problem> for Error {
 }
 
 /// Found, never checked: `check` says whether a chosen Claude Code is ready.
+/// Always holds at least one provider: `choose_with` never constructs an empty choice.
 pub struct Chosen {
     claude: Option<Claude>,
     server: Option<SelfHosted>,
@@ -83,6 +84,14 @@ pub fn choose_with(
     })
 }
 impl Chosen {
+    /// The first provider's default, in `providers()` order; this choice is never empty.
+    pub fn default_model(&self) -> &str {
+        self.providers()[0].default_model()
+    }
+    /// The first provider's short name, in `providers()` order; this choice is never empty.
+    pub fn short_name(&self) -> &'static str {
+        self.providers()[0].short_name()
+    }
     /// In the guard's order: Claude Code when it is chosen, then the model server when one is set up.
     pub fn providers(&self) -> Vec<&dyn Provider> {
         let mut providers: Vec<&dyn Provider> = vec![];

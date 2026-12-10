@@ -31,6 +31,7 @@ use voice_ingest::private::{read_private_optional, remove_private, write_private
 
 pub const AGENT_ID: &str = "self-hosted";
 pub const AGENT_NAME: &str = "A model server on your own machines";
+pub const SHORT_NAME: &str = "your model server";
 pub const REACH: Reach = Reach::OwnMachines;
 /// Saved in the assistant's state folder, 0600, beside limit.json.
 pub const FILE: &str = "self-hosted.json";
@@ -425,6 +426,12 @@ impl Provider for SelfHosted {
     }
     fn name(&self) -> &'static str {
         AGENT_NAME
+    }
+    fn short_name(&self) -> &'static str {
+        SHORT_NAME
+    }
+    fn default_model(&self) -> &str {
+        self.server.model()
     }
     fn reach(&self) -> Reach {
         REACH

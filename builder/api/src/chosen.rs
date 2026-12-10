@@ -17,6 +17,12 @@ pub(crate) struct Chosen {
     pub(crate) subscription: bool,
 }
 impl Chosen {
+    pub(crate) fn default_model(&self) -> &str {
+        self.found.default_model()
+    }
+    pub(crate) fn short_name(&self) -> &'static str {
+        self.found.short_name()
+    }
     pub(crate) fn providers(&self) -> Vec<&dyn Provider> {
         self.found.providers()
     }

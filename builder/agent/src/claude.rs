@@ -85,6 +85,7 @@ fn login_args(sign_in: SignIn) -> Option<[&'static str; 3]> {
 
 pub const AGENT_ID: &str = "claude-code";
 pub const AGENT_NAME: &str = "Claude, through your own Claude Code";
+pub const SHORT_NAME: &str = "Claude";
 pub const REACH: Reach = Reach::Anthropic;
 pub const DEFAULT_MODEL: &str = "sonnet";
 /// How long one call may take before it is killed: a 300-record labelling step can take minutes.
@@ -760,6 +761,12 @@ impl Provider for Claude {
     }
     fn name(&self) -> &'static str {
         AGENT_NAME
+    }
+    fn short_name(&self) -> &'static str {
+        SHORT_NAME
+    }
+    fn default_model(&self) -> &str {
+        DEFAULT_MODEL
     }
     fn reach(&self) -> Reach {
         REACH

@@ -45,9 +45,19 @@ pub fn enough(answered: usize) -> String {
     )
 }
 
-pub fn draft_failed(problem: &str) -> String {
+pub fn draft_failed(who: &str, problem: &str) -> String {
+    let fix = match who {
+        voice_agent::claude::SHORT_NAME => {
+            "Try again; if it keeps happening, try another model with --model."
+        }
+        voice_agent::self_hosted::SHORT_NAME => {
+            "Try again; if it keeps happening, set your model server up with another model (voice self-hosted set)."
+        }
+        _ => "Try again.",
+    };
+    let who = voice_agent::text::sentence_start(who);
     format!(
-        "Claude drafted interview questions that didn't fit the form twice, so nothing was saved (the last problem: {problem}). Try again; if it keeps happening, try another model with --model."
+        "{who} drafted interview questions that didn't fit the form twice, so nothing was saved (the last problem: {problem}). {fix}"
     )
 }
 
@@ -113,35 +123,49 @@ pub fn too_few(held: usize) -> String {
     )
 }
 
-const MISFIT_PROBLEM: &str =
-    ": Claude's answer didn't fit twice, so the build stopped (the last problem: ";
+const MISFIT_PROBLEM: &str = "'s answer didn't fit twice, so the build stopped (the last problem: ";
 const MISFIT_END: &str = "). What it already finished is kept: run the build again to carry on.";
 
 const MISFIT_AGAIN: &str = "). This part has now stopped the build ";
-const MISFIT_AGAIN_END: &str = " times, so running the build again is unlikely to help. What it already finished is kept, and Claude's answers that didn't fit are saved privately on this computer.";
 
-pub fn misfit(what: &str, problem: &str, times: usize) -> String {
+fn misfit_again_end(who: &str) -> String {
+    format!(
+        " times, so running the build again is unlikely to help. What it already finished is kept, and {who}'s answers that didn't fit are saved privately on this computer."
+    )
+}
+
+pub fn misfit(who: &str, what: &str, problem: &str, times: usize) -> String {
     if times <= 1 {
-        format!("{what}{MISFIT_PROBLEM}{problem}{MISFIT_END}")
+        format!("{what}: {who}{MISFIT_PROBLEM}{problem}{MISFIT_END}")
     } else {
-        format!("{what}{MISFIT_PROBLEM}{problem}{MISFIT_AGAIN}{times}{MISFIT_AGAIN_END}")
+        let end = misfit_again_end(who);
+        format!("{what}: {who}{MISFIT_PROBLEM}{problem}{MISFIT_AGAIN}{times}{end}")
     }
 }
 
 /// Only the build's fixed failure sentences, safe to show at the app boundary.
 pub fn is_misfit(message: &str) -> bool {
     !message.chars().any(char::is_control)
-        && (message.ends_with(MISFIT_END)
-            || message
-                .strip_suffix(MISFIT_AGAIN_END)
-                .and_then(|rest| rest.rsplit_once(MISFIT_AGAIN))
-                .is_some_and(|(_, times)| {
-                    !times.is_empty() && times.bytes().all(|b| b.is_ascii_digit())
-                }))
-        && message.split_once(MISFIT_PROBLEM).is_some_and(|(what, _)| {
-            [LABELLING, DISTILLING, TESTING]
-                .iter()
-                .any(|opening| what.starts_with(opening))
+        && [
+            voice_agent::claude::SHORT_NAME,
+            voice_agent::self_hosted::SHORT_NAME,
+        ]
+        .iter()
+        .any(|who| {
+            (message.ends_with(MISFIT_END)
+                || message
+                    .strip_suffix(&misfit_again_end(who))
+                    .and_then(|rest| rest.rsplit_once(MISFIT_AGAIN))
+                    .is_some_and(|(_, times)| {
+                        !times.is_empty() && times.bytes().all(|b| b.is_ascii_digit())
+                    }))
+                && message
+                    .split_once(&format!(": {who}{MISFIT_PROBLEM}"))
+                    .is_some_and(|(what, _)| {
+                        [LABELLING, DISTILLING, TESTING]
+                            .iter()
+                            .any(|opening| what.starts_with(opening))
+                    })
         })
 }
 
@@ -257,28 +281,85 @@ mod tests {
         for what in [labelling(1, 2), distilling(1, 2), testing(1, 2, 32)] {
             for times in [1, 2, 12] {
                 assert!(
-                    is_misfit(&misfit(&what, "1 label didn't fit the codebook", times)),
+                    is_misfit(&misfit(
+                        "Claude",
+                        &what,
+                        "1 label didn't fit the codebook",
+                        times
+                    )),
                     "{what}: {times}"
                 );
             }
         }
-        let again = misfit(&labelling(1, 2), "1 label didn't fit the codebook", 2);
+        let again = misfit(
+            "Claude",
+            &labelling(1, 2),
+            "1 label didn't fit the codebook",
+            2,
+        );
         for message in [
             again.replace("build 2 times", "build two times"),
             again.replace("build 2 times", "build  times"),
-            misfit(&labelling(1, 2), "bad\nproblem", 2),
+            misfit("Claude", &labelling(1, 2), "bad\nproblem", 2),
         ] {
             assert!(!is_misfit(&message), "{message}");
         }
         for message in [
-            draft_failed("a question didn't fit"),
+            draft_failed("Claude", "a question didn't fit"),
             "The build stopped before it finished, so your assistant is as it was. What it already finished is kept: run the build again to carry on.".into(),
-            misfit(&labelling(1, 2), "bad\nproblem", 1),
-            misfit("anything else", "bad", 1),
+            misfit("Claude", &labelling(1, 2), "bad\nproblem", 1),
+            misfit("Claude", "anything else", "bad", 1),
             "Refreshing your assistant: Claude's draft didn't fit twice, so nothing was saved (bad). Run `voice refresh propose` again.".into(),
             "Testing your assistant: Claude's answers didn't fit twice, so nothing was saved (bad). Run `voice refresh apply` again.".into(),
         ] {
             assert!(!is_misfit(&message), "{message}");
         }
+    }
+    #[test]
+    fn model_server_misfit_names_the_provider() {
+        let message = misfit(
+            voice_agent::self_hosted::SHORT_NAME,
+            &labelling(1, 2),
+            "bad form",
+            1,
+        );
+        assert!(
+            message.contains("your model server's answer didn't fit twice"),
+            "{message}"
+        );
+        assert!(!message.contains("Claude"));
+    }
+
+    #[test]
+    fn model_server_misfit_allowlist_is_fixed() {
+        for who in ["Claude", "your model server"] {
+            for times in [1, 2, 12] {
+                let message = misfit(who, &labelling(1, 2), "bad form", times);
+                assert!(is_misfit(&message), "{message}");
+            }
+        }
+        assert!(!is_misfit(&misfit(
+            "someone else",
+            &labelling(1, 2),
+            "bad form",
+            2
+        )));
+    }
+
+    #[test]
+    fn model_server_interview_failure_names_a_working_fix() {
+        let message = draft_failed(voice_agent::self_hosted::SHORT_NAME, "bad form");
+        assert!(
+            message.starts_with("Your model server drafted"),
+            "{message}"
+        );
+        assert!(message.contains("voice self-hosted set"), "{message}");
+        assert!(!message.contains("--model"));
+        assert_eq!(
+            draft_failed("another provider", "bad form")
+                .split(". ")
+                .last(),
+            Some("Try again.")
+        );
     }
 }

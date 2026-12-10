@@ -189,13 +189,19 @@ impl Turns for ClaudeTurns {
             };
         };
         let guard = Guard::new(self.chosen[seat].providers(), self.ceilings.clone());
-        ask(&guard, session, system, prompt)
+        ask(
+            &guard,
+            session,
+            system,
+            prompt,
+            self.chosen[seat].default_model(),
+        )
     }
 }
 
 pub const SOURCES: &[Source] = &[Source::CrewFolder, Source::Typed];
 
-fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str) -> Turn {
+fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str, model: &str) -> Turn {
     let schema = serde_json::json!({"type":"object","properties":{"post":{"type":"string","minLength":1,"maxLength":12000}},"required":["post"],"additionalProperties":false});
     match guard.call(
         session,
@@ -204,7 +210,7 @@ fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str) -> Turn {
             step: "panel-turn",
             system,
             prompt,
-            model: claude::DEFAULT_MODEL,
+            model,
             schema: &schema,
         },
     ) {
@@ -293,6 +299,12 @@ mod tests {
         fn name(&self) -> &'static str {
             "Fake"
         }
+        fn short_name(&self) -> &'static str {
+            "the test model"
+        }
+        fn default_model(&self) -> &str {
+            "sonnet"
+        }
         fn reach(&self) -> Reach {
             Reach::OwnMachines
         }
@@ -334,6 +346,7 @@ mod tests {
             &session,
             "Answer as Pebble.",
             "Choose a small step.",
+            "sonnet",
         );
         assert_eq!(turn.error, None);
         assert_eq!(turn.post.as_deref(), Some("Try a small step."));
@@ -360,6 +373,7 @@ mod tests {
                 &session,
                 "Answer as Pebble.",
                 "Choose a small step.",
+                "sonnet",
             );
             if length > 12000 {
                 assert!(turn.post.is_none(), "accepted a 12,001-character post");
