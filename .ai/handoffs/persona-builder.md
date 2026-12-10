@@ -55,6 +55,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   place of today's empty result (now routed only when a failure message is built); a panel turn chose its fallback by
   the seat's choice, not by where the turn was routed; three of the four app sites, and a Claude Code seat's panel
   fallback, had no test that fails on a forced name; this record's placeholder.
+  Delta pass on Opus 5.5 over fix-up 2 (`333ac6dd..745f34b1`): PASS, every mutant tried killed, two nits left by
+  choice: the no-route test covers refresh, not backtest (same shape); when a route fails, the fallback name is
+  Claude's, which is right today because only Claude Code can fail a route, and PG3's third-party provider must
+  revisit it.
 - **Not verified:** a live model server or a real Claude Code; a mixed setup end to end through the app; Linux. The
   app's own fallback texts in `builder/ui` (`Refresh.vue`, `Interview.vue`) still say Claude; they show only when the
   server sends no message, and they are PG1d's with the app's display of the provider.
