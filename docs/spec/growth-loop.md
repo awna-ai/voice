@@ -356,10 +356,12 @@ check leaves the file and approvals unchanged.
 An approval still has to be tested with `voice refresh apply <MEMBER_DIR> <CHANGE>`
 before the assistant learns it. The app's buttons are separate work.
 
-## Which provider the growth steps use
+## Which provider an assistant's steps use
 
-The app's growth steps (drafting a change, testing an approved change, the weekly
-backtest and a practice round) run on the provider the assistant's `member.json` names:
+Every step that calls a model runs on the provider the assistant's `member.json` names:
+the growth steps (drafting a change, testing an approved change, the weekly backtest
+and a practice round), asking the assistant, panels (each seat by its own assistant's
+setting), building and the interview, in the app and in the `voice` command:
 
 ```json
 {"provider": "self-hosted"}
@@ -376,9 +378,8 @@ backtest and a practice round) run on the provider the assistant's `member.json`
   set `"self-hosted"` to keep it on the server.
 
 Any other value makes the assistant's settings unreadable. The setting belongs only
-in `member.json`; `private.json` may not hold it. Asking the assistant, panels,
-building and the `voice` command still use Claude Code first; they follow this
-setting in later work.
+in `member.json`; `private.json` may not hold it. Today's spend for an assistant set
+to `"self-hosted"` never asks Claude Code about a subscription.
 
 ## Weekly learning on one computer
 
