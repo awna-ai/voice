@@ -99,7 +99,7 @@ pub struct Ready {
     pub version: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Claude {
     program: PathBuf,
     profile: PathBuf,

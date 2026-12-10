@@ -46,6 +46,14 @@ pub fn choose(
     fallbacks: &[PathBuf],
     member: &Member,
 ) -> Result<Chosen, Problem> {
+    choose_with(home, member, &mut || claude::find_in(home, path, fallbacks))
+}
+
+pub fn choose_with(
+    home: &Path,
+    member: &Member,
+    find: &mut dyn FnMut() -> Result<Claude, Error>,
+) -> Result<Chosen, Problem> {
     let choice = provider_choice(member);
     if choice == Some(ProviderChoice::SelfHosted) {
         let server = SelfHosted::load(home, &member.slug)
@@ -56,7 +64,7 @@ pub fn choose(
             server: Some(server),
         });
     }
-    let claude = match claude::find_in(home, path, fallbacks) {
+    let claude = match find() {
         Err(Error::Invalid(message)) if choice.is_none() && message == text::NOT_INSTALLED => {
             let server = SelfHosted::load(home, &member.slug)
                 .map_err(Problem::Settings)?

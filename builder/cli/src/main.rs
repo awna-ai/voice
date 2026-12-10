@@ -10,7 +10,7 @@ use voice_core::{
     error::{Error, Result},
     install::{self, FileState, Places},
     json::to_python_json,
-    member::read_member,
+    member::{Member, ProviderChoice, provider_choice, read_member},
 };
 use voice_ingest::private::StateLock;
 use voice_save::{
@@ -1962,7 +1962,7 @@ fn limit_show(member_dir: PathBuf) -> Result<()> {
     use voice_agent::{ledger::Cap, text};
     let (member, home) = member_and_home(&member_dir)?;
     let cap = Cap::load(&home, &member.slug)?;
-    if signed_in_with_subscription(&home) {
+    if signed_in_with_subscription(&home, &member) {
         println!("{}", text::LIMIT_SUBSCRIPTION);
     } else {
         println!("{}", text::limit(cap));
@@ -1983,7 +1983,7 @@ fn limit_set(member_dir: PathBuf, daily_usd: f64, step_usd: f64) -> Result<()> {
     )?;
     cap.save(&home, &member.slug)?;
     drop(_lock);
-    if signed_in_with_subscription(&home) {
+    if signed_in_with_subscription(&home, &member) {
         println!("{}", text::LIMIT_SAVED_SUBSCRIPTION);
     } else {
         println!("{}", text::limit(cap));
@@ -2002,8 +2002,11 @@ fn closing_spend(session: &voice_agent::ledger::Session, subscription: bool) -> 
     }
 }
 
-fn signed_in_with_subscription(home: &Path) -> bool {
+fn signed_in_with_subscription(home: &Path, member: &Member) -> bool {
     use voice_agent::claude;
+    if provider_choice(member) == Some(ProviderChoice::SelfHosted) {
+        return false;
+    }
     claude::SUBSCRIPTION_OFFERED
         && claude::find(std::env::var_os("PATH").as_deref(), home)
             .and_then(|claude| claude.status(home))
@@ -2014,7 +2017,7 @@ fn spend(member_dir: PathBuf, daily_cap_usd: Option<f64>) -> Result<()> {
     use voice_agent::ledger::Session;
     let home = home()?;
     let member = checked_member(&member_dir, &home)?;
-    let subscription = signed_in_with_subscription(&home);
+    let subscription = signed_in_with_subscription(&home, &member);
     let cap = cap_for(&home, &member.slug, daily_cap_usd, None, subscription)?;
     let session = Session::open(&home, &member.slug, cap)?;
     println!("{}", closing_spend(&session, subscription)?);
@@ -2334,10 +2337,7 @@ fn refresh_draft(
     let (member, home) = member_and_home(member_dir)?;
     let filters = Filters::compile(&member.filters)?;
     // Preserve the early Console-limit error, even when Claude Code is missing.
-    if voice_core::member::provider_choice(&member)
-        == Some(voice_core::member::ProviderChoice::SelfHosted)
-        || !signed_in_with_subscription(&home)
-    {
+    if !signed_in_with_subscription(&home, &member) {
         cap_for(&home, &member.slug, daily_cap_usd, call_cap_usd, false)?;
     }
     let path = std::env::var_os("PATH");

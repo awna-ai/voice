@@ -10,7 +10,7 @@ use std::{
 use voice_agent::provider::Provider;
 use voice_agent::{
     chosen::{self, Chosen, Problem},
-    claude,
+    claude::{self, Claude},
     guard::Guard,
     ledger::{Cap, Session},
     provider::Brief,
@@ -63,6 +63,7 @@ impl ClaudeTurns {
         seats: &[String],
     ) -> Result<Self, String> {
         let mut subscription = None;
+        let mut claude: Option<Result<Claude, Error>> = None;
         let mut sessions = BTreeMap::new();
         let mut ceilings = Vec::new();
         let mut chosen = BTreeMap::new();
@@ -75,6 +76,12 @@ impl ClaudeTurns {
             };
             let (member, seat_ceilings) = settings()
                 .map_err(|_| crate::text::assistant_problem(seat, crate::text::BAD_SETTINGS))?;
+            if member.slug != *seat {
+                return Err(crate::text::assistant_problem(
+                    seat,
+                    crate::text::BAD_SETTINGS,
+                ));
+            }
             ceilings.push(seat_ceilings);
             let problem = |problem| match problem {
                 Problem::Settings(_) => {
@@ -85,7 +92,14 @@ impl ClaudeTurns {
                 }
                 Problem::Claude(error) => message(error),
             };
-            let found = chosen::choose(home, path, fallbacks, &member).map_err(problem)?;
+            let found = chosen::choose_with(home, &member, &mut || match claude
+                .get_or_insert_with(|| claude::find_in(home, path, fallbacks))
+            {
+                Ok(claude) => Ok(claude.clone()),
+                Err(Error::Invalid(message)) => Err(Error::Invalid(message.clone())),
+                Err(_) => Err(Error::Invalid(voice_agent::text::FAILED.into())),
+            })
+            .map_err(problem)?;
             let seat_subscription = if found.uses_claude() {
                 match subscription {
                     Some(flag) => flag,

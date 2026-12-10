@@ -1112,3 +1112,31 @@ fn console_sign_in_bad_paste_preserves_an_unreadable_stored_key() {
     assert_eq!(fs::read_to_string(store).unwrap(), "old-unreadable-value");
     assert!(!f.bin.join("ran").exists());
 }
+
+#[cfg(feature = "claude-subscription")]
+#[test]
+fn self_hosted_spend_never_checks_a_claude_subscription() {
+    let f = Fixture::new();
+    f.stub(r#"case "$1" in --version) echo '2.1.292 (Claude Code)';; auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}';; esac"#);
+    let file = f.member.join("member.json");
+    let mut member: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    member["provider"] = serde_json::json!("self-hosted");
+    fs::write(file, serde_json::to_vec(&member).unwrap()).unwrap();
+    let out = f.run(&["spend", f.member.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        !voice_agent::claude::profile_folder(&f.home).exists(),
+        "Claude Code must never be found"
+    );
+    assert!(
+        !f.bin.join("api-key").exists(),
+        "Claude Code must never run"
+    );
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "{}\n",
+            voice_agent::text::spend(0.0, Cap::default().daily_usd())
+        )
+    );
+}

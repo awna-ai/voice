@@ -145,3 +145,46 @@ tests you could not run; I will run them.
   (red), then the code (green). No AI trailer, no `Co-Authored-By`.
 - Report: files changed, which tests went red first and on what assertion, which tests you ran and which you could
   not, and anything in this brief you could not follow and why.
+
+## Fix-up 1: the Verifier's and the security review's should-fixes
+
+Same worktree and branch (`lane-v1/PG1b`, head `ecfa13ff`). Same skills and rules as above. Tests first where a
+behaviour changes. One commit, message in a file, ending `(written by Codex) (lane: V1)`. Do not touch
+`docs/spec/growth-loop.md` (I am editing it) or `.ai/`.
+
+1. **Find Claude Code once per panel, not once per seat** (`builder/panel-runner/src/turns.rs`). `claude::find_in`
+   runs `ensure_profile`, the backup exclusion and the Keychain read each time; the old code ran it once per panel.
+   - `builder/agent/src/claude.rs`: derive `Clone` on `Claude` (its fields are two `PathBuf`s, a `Duration` and an
+     `Option<Arc<AtomicBool>>`).
+   - `builder/agent/src/chosen.rs`: split `choose` into
+     `pub fn choose_with(home: &Path, member: &Member, find: &mut dyn FnMut() -> Result<Claude, Error>) -> Result<Chosen, Problem>`,
+     which holds today's body with `find()` in place of `claude::find_in(home, path, fallbacks)`, and `choose`, which
+     calls it with `&mut || claude::find_in(home, path, fallbacks)`. `find` is called only when the choice is not
+     `"self-hosted"`, exactly where `find_in` is called today.
+   - `ClaudeTurns::new`: keep one `Option<Result<Claude, Error>>` for the whole panel; each seat calls `choose_with`
+     with a closure that fills it on first use and otherwise returns a clone (`Ok(claude.clone())`, or for an error
+     `Error::Invalid(message.clone())` when it is `Error::Invalid(message)`, else `Error::Invalid(voice_agent::text::FAILED.into())`,
+     which is what `message()` turns any other error into today).
+   - Test (in `builder/panel-runner`, or `builder/api/tests/panels.rs` with the stub `claude` there): a panel of two
+     seats with no setting and a stub Claude Code finds it once. If counting finds is not observable from a test
+     without new production hooks, say so and skip the test rather than add a hook.
+2. **The panel refuses a seat whose `member.json` names another slug** (`ClaudeTurns::new`): after reading the
+   member, `if member.slug != *seat` return `assistant_problem(seat, BAD_SETTINGS)`, before `choose_with`. A unit
+   test in `turns.rs`'s test module or `builder/api/tests/panels.rs`, whichever can build a mismatched seat.
+3. **A mixed panel** (`builder/api/tests/panels.rs`): one seat set to `"self-hosted"` with its own fake server, one
+   seat with `"claude-code"` and the stub Claude Code the panel tests already use. Assert the server got only its own
+   seat's turns and the stub got the other's. Also tighten `chosen_servers_run_each_panels_seat_without_claude`'s
+   fake servers so each one asserts (or records and the test checks) that every prompt it receives belongs to its own
+   seat (each seat's prompt names that assistant; read what the prompt holds before choosing the check). Do not
+   weaken any existing assertion.
+4. **The CLI's `spend`, `limit show` and `limit set` never look for Claude Code for a `"self-hosted"` assistant**
+   (`builder/cli/src/main.rs`): change `signed_in_with_subscription(home)` to
+   `signed_in_with_subscription(home, member: &Member)`, returning `false` without finding anything when
+   `provider_choice(member) == Some(ProviderChoice::SelfHosted)` (add the `use` lines; no fully qualified paths in
+   the function bodies). Each of its four callers passes its member; `refresh_draft` drops its own inline
+   `provider_choice` check, since the helper now does it. One CLI test: `voice spend` for a `"self-hosted"`
+   assistant with a stub `claude` that would report a subscription never runs it (follow the existing `spend` or
+   `limit` tests' stubs; if they only run with `--features claude-subscription`, mark it the same way they are).
+
+Run `cargo fmt`, `cargo clippy --all-targets --locked -- -D warnings`, and the tests you can. Report what you changed,
+what went red first, and what you could not run.

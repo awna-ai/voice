@@ -342,7 +342,10 @@ fn chosen_servers_run_each_panels_seat_without_claude() {
     fs::remove_file(h.bin.join("claude")).unwrap();
     let servers: Vec<_> = ["pebble", "quill"].into_iter().map(|seat| {
         model_server::set_provider(&h.path.join(".claude/crew").join(seat), Some("self-hosted"));
-        model_server::FakeServer::new(&h.path, seat, |request| {
+        model_server::FakeServer::new(&h.path, seat, move |request| {
+            let system = request["messages"][0]["content"].as_str().unwrap();
+            let name = if seat == "pebble" { "Pebble" } else { "Quill" };
+            assert!(system.starts_with(&format!("You are {name},")), "{system}");
             let prompt = request["messages"][1]["content"].as_str().unwrap();
             let position = if prompt.starts_with("Round 1.") { "propose" } else { "agree" };
             serde_json::json!({"post":format!("Try a short trial.\n```deliberation\nposition: {position}\nitems: [\"A short trial\"]\nobjections: \"\"\n```")})
@@ -387,4 +390,68 @@ fn chosen_panel_server_missing_names_its_seat() {
         message.contains("This assistant is set to use a model server, but none is set up for it."),
         "{message}"
     );
+}
+
+#[test]
+fn panel_refuses_a_member_with_another_slug_before_choosing_a_provider() {
+    let h = Home::new(true);
+    let file = h.path.join(".claude/crew/pebble/member.json");
+    let mut member: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    member["slug"] = serde_json::json!("quill");
+    fs::write(file, serde_json::to_vec(&member).unwrap()).unwrap();
+    let result = voice_panel_runner::turns::ClaudeTurns::new(
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        &["pebble".into()],
+    );
+    assert_eq!(
+        result.err().as_deref(),
+        Some(
+            voice_panel_runner::text::assistant_problem(
+                "pebble",
+                voice_panel_runner::text::BAD_SETTINGS,
+            )
+            .as_str()
+        )
+    );
+    assert!(!voice_agent::claude::profile_folder(&h.path).exists());
+}
+
+#[test]
+fn mixed_panel_routes_each_seat_to_its_chosen_provider() {
+    let h = Home::new(true);
+    model_server::set_provider(&h.path.join(".claude/crew/pebble"), Some("self-hosted"));
+    model_server::set_provider(&h.path.join(".claude/crew/quill"), Some("claude-code"));
+    let stub = h.bin.join("claude");
+    let script = fs::read_to_string(&stub).unwrap().replace(
+        "    prompt = sys.stdin.read()",
+        "    from pathlib import Path\n    system = args[args.index('--system-prompt') + 1]\n    assert system.startswith('You are Quill,'), system\n    with Path(__file__).with_name('turns').open('a') as turns:\n        turns.write(system + '\\n')\n    prompt = sys.stdin.read()",
+    );
+    fs::write(&stub, script).unwrap();
+    let server = model_server::FakeServer::new(&h.path, "pebble", |request| {
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        assert!(system.starts_with("You are Pebble,"), "{system}");
+        let prompt = request["messages"][1]["content"].as_str().unwrap();
+        let position = if prompt.starts_with("Round 1.") {
+            "propose"
+        } else {
+            "agree"
+        };
+        serde_json::json!({"post":format!("Try a short trial.\n```deliberation\nposition: {position}\nitems: [\"A short trial\"]\nobjections: \"\"\n```")})
+    });
+    let result = convene_panel_in(
+        &Panels::new(),
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        h.request(),
+        &|_| true,
+        &mut |_| {},
+    );
+    assert!(result.is_ok(), "mixed panel should close: {result:?}");
+    assert_eq!(result.unwrap().status, "closed");
+    assert!(server.calls() >= 1);
+    let turns = fs::read_to_string(h.bin.join("turns")).unwrap();
+    assert!(turns.starts_with("You are Quill,"), "{turns}");
 }
