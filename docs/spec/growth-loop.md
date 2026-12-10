@@ -358,8 +358,8 @@ before the assistant learns it. The app's buttons are separate work.
 
 ## Which provider the growth steps use
 
-The app's growth steps (drafting a change, testing it, the weekly test and a
-practice round) run on the provider the assistant's `member.json` names:
+The app's growth steps (drafting a change, testing an approved change, the weekly
+backtest and a practice round) run on the provider the assistant's `member.json` names:
 
 ```json
 {"provider": "self-hosted"}
@@ -372,6 +372,8 @@ practice round) run on the provider the assistant's `member.json` names:
   says so.
 - No setting: Claude Code when Voice finds it on this computer, otherwise the model
   server when one is set up, otherwise the step stops because Claude Code wasn't found.
+  An assistant without the setting moves to Claude Code once Claude Code is installed;
+  set `"self-hosted"` to keep it on the server.
 
 Any other value makes the assistant's settings unreadable. The setting belongs only
 in `member.json`; `private.json` may not hold it. Asking the assistant, panels,
