@@ -2,6 +2,57 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG1b: Ask, panels, the build and the interview run on the assistant's chosen provider (2026-12-10, lane: V1)
+
+- **Why:** plan PG, step PG1 (split 2026-12-10), after PG1a. Ask, panels, the app's build and interview draft, and
+  the CLI's `build`, `interview draft`, `refresh draft` and `refresh apply` still found and checked Claude Code
+  first, so on a computer with no Claude Code an assistant set to (or falling back to) its model server could not
+  use them.
+- **What:** PG1a's rule moves into `builder/agent/src/chosen.rs` (`choose` finds the providers without checking
+  Claude Code; `Chosen::check` returns the subscription flag only when Claude Code is chosen), so the panel runner
+  and the CLI can use it; `builder/api/src/chosen.rs` is a thin adapter with PG1a's error mapping, and `review.rs` is
+  unchanged. Ask still checks Claude Code only when the guard routes the question to it. Each panel seat follows its
+  own assistant's setting, Claude Code is found and checked at most once per panel, and a seat whose `member.json`
+  names another slug is refused. Today's spend (app and CLI) and the CLI's `limit show`/`limit set` never look for
+  Claude Code for a `"self-hosted"` assistant. The CLI's four commands were outside the card's text; I took them in
+  the same pass because they were the same breakage (they had their own lookup). `docs/spec/growth-loop.md`'s
+  section is now *Which provider an assistant's steps use*. Brief: `plans/briefs/PG1b-chosen-provider-ask-panels-build.md`
+  (with fix-up 1).
+- **Who built it:** Codex, from the brief and fix-up 1. Her sandbox could not stage commits or bind sockets, so I
+  committed her work as she split it (tests, then code) and ran every socket test. I wrote the spec paragraph.
+- **Tests (red first):** nine behaviour tests in `builder/api/tests/{ask,building,panels}.rs` and
+  `builder/cli/tests/interview.rs`, each with no `claude` on `PATH` and a loopback fake server
+  (`builder/test-support/model_server.rs`, shared by `#[path]`), plus two in `builder/agent/tests/chosen.rs`.
+  Against the old api, panel-runner and CLI source all nine failed on assertions (the spend test with
+  `--features claude-subscription`, since without it no subscription is offered either way). Fix-up 1 added a mixed
+  panel (each seat's turns go only to its own provider), per-seat prompt checks in the fake servers, a mismatched
+  slug, and `voice spend` for a server assistant; Codex saw the slug and spend tests red first.
+- **Mutants:** 5 of 5 killed with `mutate-check.sh`: the self-hosted branch in `choose` pointed at Claude Code, Ask
+  checking Claude Code whatever the route, the panel's seat-named no-server message dropped, spend's self-hosted
+  short-circuit dropped, and the panel's slug check dropped. Not observable without a new hook, so not tested: that a
+  panel finds Claude Code once (by reading).
+- **Verified:** after fix-up 1, 618 Rust tests, 0 failed (voice-agent, voice-panel-runner, voice-api ask, building,
+  panels and review, voice-cli agent, interview, panel, refresh and build, and voice-cli agent with
+  `--features claude-subscription`); the four api suites with `--features claude-subscription` before the fix-up
+  (114/114); `tests/growth_loop_spec_test.py` 15/15; `cargo fmt --check` and clippy `-D warnings` on the four
+  crates in both feature modes. The full `bash scripts/ci-local.sh` runs as the land's gate.
+- **Security review:** the full branch diff at `ecfa13ff` (15 files, +777 −164): no critical, high or medium
+  findings. Four lows: the panel loaded a seat's server by the slug in its `member.json` (fixed in fix-up 1, the slug
+  check); the panel test could not tell a server swap (fixed, the per-seat prompt checks and the mixed panel); the
+  CLI's spend and limit commands still found Claude Code for a server assistant (fixed); an explicit `"claude-code"`
+  choice still sends a source Claude Code may not get to a set-up server (PG1a's rule as written; accepted).
+- **Verifier:** first pass Fable, PASS-WITH-SHOULD-FIX, no must-fix. All five should-fixes taken in fix-up 1
+  (`00bf16aa`) and the spec commit (`aeb3642f`): the spec text, one Claude Code find per panel, the CLI's spend and
+  limit commands, the panel's own slug check, the mixed-panel test. Nits left by choice: when a server's settings
+  are damaged and Claude Code's check also fails, the settings message now comes first; `guard::providers` stays
+  (tests use it); PG1a's copy of the fake server stays in `review.rs`, since existing tests are not edited.
+  Repeat pass on Opus 5.5 over fix-up 1 (`ecfa13ff..aeb3642f`): PASS, all five should-fixes confirmed fixed. Two nits
+  left: the once-per-panel find has no test (the brief's own escape clause), and `limit show` and `limit set` share
+  the tested `spend` helper with no test of their own.
+- **Not verified:** a live model server through the app or the CLI; no CLI test runs `build`, `refresh draft` or
+  `refresh apply` on a server (by reading only); Linux. Words that name Claude where any provider could stand, and
+  the `--model` default, are PG1c; the app's display of the choice is PG1d.
+
 ## PG1a: the growth loop runs on the assistant's chosen provider (2026-12-10, lane: V1)
 
 - **Why:** plan PG, step PG1 (split 2026-12-10). Every growth step in `builder/api/src/review.rs` found and checked
