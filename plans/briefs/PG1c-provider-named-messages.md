@@ -142,3 +142,51 @@ then the code (`cli, api: PG1c, the model default and model-step messages come f
 
 Your report: the files changed, each decision's tests (name, red output line, green), the mutation results, any
 message you listed under D3's last paragraph, and anything you could not do.
+
+## Fix-up 1 (the Verifier's must-fixes and should-fixes, and the security review's low)
+
+The first pass found that the app names the first chosen provider, not the one the step was routed to. With Claude
+Code chosen, a model server also set up, and the step's sources kept to the person's own machines (`voice ceilings
+set … local-only`), `Guard::route` sends the step to the server, but `Chosen::short_name()` says "Claude". D3 was
+wrong to allow `Chosen::short_name()` here; every message names the routed provider. Do all of these, tests first
+(red on an assertion, then green), and keep every existing expected string as it is:
+
+1. **Must-fix.** `builder/api/src/review.rs` (`draft_refresh_in`, `backtest_refresh_in`: sources
+   `voice_build::build::SOURCES`; `practice_draft_in`: `voice_build::interview::SOURCES`) and
+   `builder/api/src/building.rs` (`draft_interview_in`: `interview::SOURCES`) take `who` from
+   `guard.route(<that step's sources>)` on the guard each already builds, not from `chosen.short_name()`. If the route
+   itself fails there, return the route's own error through the same `call_failure` path the step's call would have
+   taken (it is the same error the call returns). Then remove `Chosen::short_name()` from both `voice_agent::chosen`
+   and `builder/api/src/chosen.rs` if nothing else uses it (grep first; keep it if something does).
+2. **The mixed case, tested.** One test in `builder/build` (interview draft) and one in `builder/grow` (backtest's
+   too-long message, `backtest_long`) with a guard of two fake providers: the first with `Reach::Anthropic` and
+   `short_name` `"Claude"`, the second with `Reach::OwnMachines` and `short_name` `"your model server"`, and ceilings
+   that keep the step's sources local only, so the step routes to the second. Each message must name
+   "your model server" / "Your model server", never Claude. Use the existing fake-provider patterns in those crates'
+   tests. For `builder/api`, add one test for `draft_interview_in` or `draft_refresh_in` in the same mixed setup only
+   if the api tests already have a way to put a stub `claude` on `PATH` (PG1b's spend test does); otherwise say so.
+3. **A misleading test.** `builder/api/tests/review.rs` `model_server_refresh_records_its_configured_model` stays
+   green whatever the default model is (the ledger records `provider.model(asked)`). Delete it.
+4. **The CLI's `--model` resolution, tested.** Pull the five `model.unwrap_or_else(|| chosen.default_model().to_owned())`
+   lines into one `fn model_or_default(model: Option<String>, chosen: &voice_agent::chosen::Chosen) -> String` in
+   `builder/cli/src/main.rs`, and unit-test it in the CLI's own test module: an explicit model wins; with none, a
+   server-only `Chosen` (from `voice_agent::chosen::choose_with` with a saved self-hosted setting and a `find` closure
+   returning `NOT_INSTALLED`, as `builder/agent/tests/chosen.rs` does) gives the server's model.
+5. **`generated_by` in decisions.md** (`builder/build/src/draft.rs`, the `generated_by: ` line). When `built.by` is
+   empty or names only `claude-code`, keep today's line byte for byte. Otherwise write
+   `generated_by: voice build (counts) and distillation by <who> over labelled records (paraphrase only)`, where
+   `<who>` joins with " and ", in `built.by`'s order and without repeats: `claude-code` → `Claude Code`,
+   `self-hosted` → `a model server on the person's own machines`, any other id as it is. Test: a server-only build
+   and a mixed one; the existing Claude Code expectations stay.
+6. **A panel turn on a server seat.** `builder/panel-runner/src/turns.rs` maps any unrecognised error to
+   `agent_text::FAILED` ("Claude Code couldn't finish this step…"). When the seat's `Chosen` has no Claude Code
+   (`!uses_claude()`), map it to a new `voice_agent::text::SERVER_FAILED`:
+   `"Your model server couldn't finish this step. Check it's running and answers, then try again."`, and let
+   `turn_error` pass that constant through as it passes `FAILED`. Test it with a server-only seat whose fake server
+   returns an error the runner doesn't recognise.
+
+Run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and the tests of the crates you touched.
+Commit as one commit, `git commit -F <file>`, subject
+`api, build, cli: PG1c fix-up 1, every message names the routed provider (written by Codex) (lane: V1)`, with a body
+listing the six items. If the sandbox refuses the commit, leave the changes in the working tree and say so. Report as
+before: files, each item's test (red line, green), anything you could not do.

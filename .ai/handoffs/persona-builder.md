@@ -2,6 +2,60 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG1c: the CLI's model default and every model-step message come from the provider (2026-12-10, lane: V1)
+
+- **Why:** plan PG, step PG1 (split 2026-12-10), after PG1b. The CLI's `--model` flags defaulted to Claude Code's
+  "sonnet" and the app's model steps passed it too, and the messages after a model step said "Claude" even when the
+  person's model server did the work.
+- **What:** the `Provider` trait gains `short_name()` ("Claude", "your model server") and `default_model()` (Claude
+  Code's default, or the model the server was set up with). The CLI's five `--model` flags (`build`, `interview
+  draft`, `refresh propose`, `backtest`, `apply`) are optional and resolve to the chosen provider's model after
+  `choose`; an explicit `--model` still wins. The app's model steps (review, ask, building, panel turns) pass the same
+  default. Every message after a model step names the provider the guard routed that step to (build and refresh
+  misfits, the interview and practice draft failures, the refresh failure, the backtest too-long message), and
+  `is_misfit` stays a fixed allowlist, now of the two known short names. After a CLI step on the model server, the
+  spend line says it cost nothing in fees. Fix-up 1: the app's four failure messages name the routed provider (not
+  the first chosen one); a server-built `decisions.md` says who distilled it in `generated_by`; a panel turn on a
+  server seat that fails for an unknown reason says the model server couldn't finish, not Claude Code. A Claude Code
+  user sees the same words as before: every existing expected string is unchanged except three `--model` help
+  lines, which the card changes on purpose. Brief: `plans/briefs/PG1c-provider-named-messages.md` (with fix-up 1).
+- **Who built it:** Codex, from the brief and fix-up 1. Her sandbox could not take git's index lock, so I committed
+  her work (tests, then code) and updated the three help expectations myself.
+- **Tests (red first):** each new test was seen red on an assertion before its code (Codex's report): the providers'
+  short names and default models and `Chosen`'s (`builder/agent/tests`), `sentence_start`, the build misfit and its
+  allowlist for both names and the interview failure's fix line (`builder/build`), the three grow misfits and a
+  model-server-only refresh whose draft doesn't fit twice (`builder/grow/tests/refresh.rs`), the app's refresh
+  failure for a server assistant (`builder/api/tests/review.rs`), the `--model` help and parse and the no-fees
+  spend line (the CLI's test module). Fix-up 1 added the mixed case (Claude Code first, the step's sources kept
+  local, so the step goes to the server) for the app's refresh failure, the interview draft and `backtest_long`;
+  `model_or_default` (an explicit model wins; a server-only choice gives the server's model); `generated_by` for a
+  server-only and a mixed build; a server seat's unknown panel error. It deleted one test that could not fail.
+- **Mutants:** by Codex, by hand and restored (not with `mutate-check.sh`), each killed: `Chosen::default_model`
+  always Claude Code's; `Asker` always passing "Claude"; fix-up 1's interview and backtest names forced to "Claude";
+  `model_or_default` ignoring the server. The Verifier's own scratch-copy mutations matched these.
+- **Verified:** after fix-up 1, Codex measured 2,054 Rust tests passed, 0 failed, 1 ignored (the attended network
+  test) across the six crates, with `cargo fmt --check` and clippy `-D warnings` clean. I then kept the existing
+  `SERVER_FAILED` constant as it was (Codex had renamed it and reused the name for the new panel text, which is now
+  `SERVER_TURN_FAILED`) and re-ran voice-agent and voice-panel-runner (all passed) and clippy (clean). The Verifier
+  compared 13 messages built with "Claude" against `origin/main`: identical. The full `bash scripts/ci-local.sh` runs
+  as the land's gate.
+- **Security review:** the branch diff at `af430b39` (29 files, +774 −99): no critical, high or medium findings. One
+  low, the app's fallback messages naming the first chosen provider rather than the routed one: fixed in fix-up 1.
+  It confirmed `is_misfit` admits nothing new, `Chosen`'s first-provider index can't panic on input, and the model
+  string reaches no new path or argv.
+- **Verifier:** first pass Fable at `af430b39`, FAIL: four must-fixes (the same routed-provider defect in
+  `review.rs` and `building.rs`, which the brief's D3 had allowed) and should-fixes (a test that could not fail,
+  untested routed names and `--model` resolution, `generated_by`, the panel fallback). All taken in fix-up 1. Left by
+  choice: `voice spend` (not a step) keeps "as Claude Code estimates it"; in a mixed setup the closing spend line is
+  still Claude Code's; `backtest_long` now routes before it reports, so an assistant with no allowed route sees the
+  kept-home message first. FILL repeat pass.
+- **Not verified:** a live model server or a real Claude Code; a mixed setup end to end through the app; Linux. The
+  app's own fallback texts in `builder/ui` (`Refresh.vue`, `Interview.vue`) still say Claude; they show only when the
+  server sends no message, and they are PG1d's with the app's display of the provider.
+- **Session note:** the session-start check said the flightdeck plugin's guard hooks may differ from the
+  workspace's (`flightdeck adapters install claude` would sync them); this unattended run committed and landed with
+  whatever was loaded.
+
 ## PG1b: Ask, panels, the build and the interview run on the assistant's chosen provider (2026-12-10, lane: V1)
 
 - **Why:** plan PG, step PG1 (split 2026-12-10), after PG1a. Ask, panels, the app's build and interview draft, and
