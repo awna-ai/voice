@@ -765,3 +765,27 @@ fn practice_stays_apart_from_waiting_interview_questions_and_replaces_only_itsel
     assert_eq!(fs::read(&short_path).unwrap(), short.as_bytes());
     assert!(!f.state().join("interview-questions.json").exists());
 }
+
+#[path = "../../test-support/model_server.rs"]
+mod model_server;
+
+#[test]
+fn chosen_server_drafts_interview_without_claude() {
+    let f = Fixture::new();
+    f.write_state("decisions.jsonl", &corpus(3));
+    model_server::set_provider(&f.member, Some("self-hosted"));
+    let server = model_server::FakeServer::new(&f.home, "wren", |_| draft());
+    let out = Command::new(env!("CARGO_BIN_EXE_voice"))
+        .env("HOME", &f.home)
+        .env("PATH", &f.bin)
+        .env_remove("ANTHROPIC_API_KEY")
+        .args(["interview", "draft", &f.member()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let saved: Value =
+        serde_json::from_slice(&fs::read(f.state().join("interview-questions.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["questions"].as_array().unwrap().len(), 20);
+    assert_eq!(server.calls(), 1);
+}

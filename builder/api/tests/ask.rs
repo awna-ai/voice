@@ -594,3 +594,43 @@ fn subscription_ask_ignores_daily_limit() {
         }
     }
 }
+
+#[path = "../../test-support/model_server.rs"]
+mod model_server;
+
+#[test]
+fn chosen_server_answers_ask_without_claude() {
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    for provider in [Some("self-hosted"), None] {
+        let h = Home::new();
+        fs::remove_file(h.bin.join("claude")).unwrap();
+        model_server::set_provider(&h.member(), provider);
+        let server = model_server::FakeServer::new(
+            &h.path,
+            "wren",
+            |_| json!({"answer":"Try the smaller change."}),
+        );
+        let result = h.no_read(h.request(&[]));
+        assert!(result.is_ok(), "server should answer Ask: {result:?}");
+        assert_eq!(result.unwrap().answer, "Try the smaller change.");
+        assert_eq!(server.calls(), 1);
+        assert!(!h.bin.join("checked").exists());
+    }
+}
+
+#[test]
+fn chosen_server_ask_without_settings_refuses_before_sending() {
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new();
+    fs::remove_file(h.bin.join("claude")).unwrap();
+    model_server::set_provider(&h.member(), Some("self-hosted"));
+    let server = model_server::FakeServer::new(&h.path, "wren", |_| panic!("nothing may be sent"));
+    fs::remove_file(h.state("self-hosted.json")).unwrap();
+    safe(
+        &h,
+        h.no_read(h.request(&[])),
+        "This assistant is set to use a model server, but none is set up for it. Set one up with `voice self-hosted set`, then try again.",
+    );
+    assert_eq!(server.calls(), 0);
+    assert!(!h.state("runs.jsonl").exists());
+}

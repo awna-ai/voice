@@ -1449,3 +1449,96 @@ fn subscription_interview_ignores_daily_limit() {
         }
     }
 }
+
+#[path = "../../test-support/model_server.rs"]
+mod model_server;
+
+#[test]
+fn chosen_server_drafts_interview_without_claude() {
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.corpus(12, 0);
+    model_server::set_provider(&h.member(), Some("self-hosted"));
+    let server = model_server::FakeServer::new(&h.path, "wren", |_| questions());
+    let result = h.draft(false);
+    assert!(
+        result.is_ok(),
+        "server should draft the interview: {result:?}"
+    );
+    assert_eq!(result.unwrap().questions.len(), 20);
+    assert_eq!(server.calls(), 1);
+}
+
+#[test]
+fn chosen_server_builds_without_claude() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.corpus(12, 32);
+    model_server::set_provider(&h.member(), Some("self-hosted"));
+    let stub = h.path.join("server-stub.py");
+    fs::write(
+        &stub,
+        include_str!("../../build/tests/fixtures/claude_stub.py"),
+    )
+    .unwrap();
+    let server = model_server::FakeServer::new(&h.path, "wren", move |request| {
+        let mut child = Command::new("python3")
+            .arg("-I")
+            .arg(&stub)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(
+                request["messages"][1]["content"]
+                    .as_str()
+                    .unwrap()
+                    .as_bytes(),
+            )
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["structured_output"].clone()
+    });
+    let result = h.build(&Builds::new(), &mut |_| {});
+    assert!(result.is_ok(), "server should build: {result:?}");
+    let done = result.unwrap();
+    assert_eq!((done.answered, done.held_out, done.tested), (44, 32, true));
+    assert_eq!(done.spend.spent_usd, 0.0);
+    assert!(server.calls() >= 6);
+}
+
+#[test]
+fn chosen_server_spend_never_checks_subscription_claude() {
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    model_server::set_provider(&h.member(), Some("self-hosted"));
+    h.stub(|s| {
+        s.replace("api_key", "claude.ai").replace(
+            "def main():\n",
+            "def main():\n    open(os.path.join(HERE, 'checked'), 'w').close()\n",
+        )
+    });
+    let today = local_day(SystemTime::now());
+    h.write(
+        "runs.jsonl",
+        format!(
+            "{}\n",
+            json!({"day":today,"cost_usd":1,"input_tokens":100,"output_tokens":200})
+        )
+        .as_bytes(),
+    );
+    let spend = spend_today_in(&h.path, Some(h.bin.as_os_str()), &[], slug()).unwrap();
+    assert_eq!(spend.usage, None);
+    assert_eq!(spend.spent_usd, 1.0);
+    assert!(
+        !h.bin.join("checked").exists(),
+        "server-only spend must never run Claude Code"
+    );
+}

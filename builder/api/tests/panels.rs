@@ -332,3 +332,59 @@ fn refused_resume_leaves_skill_manifest_unchanged() {
     );
     assert_eq!(fs::read(manifest(&h)).unwrap(), before);
 }
+
+#[path = "../../test-support/model_server.rs"]
+mod model_server;
+
+#[test]
+fn chosen_servers_run_each_panels_seat_without_claude() {
+    let h = Home::new(true);
+    fs::remove_file(h.bin.join("claude")).unwrap();
+    let servers: Vec<_> = ["pebble", "quill"].into_iter().map(|seat| {
+        model_server::set_provider(&h.path.join(".claude/crew").join(seat), Some("self-hosted"));
+        model_server::FakeServer::new(&h.path, seat, |request| {
+            let prompt = request["messages"][1]["content"].as_str().unwrap();
+            let position = if prompt.starts_with("Round 1.") { "propose" } else { "agree" };
+            serde_json::json!({"post":format!("Try a short trial.\n```deliberation\nposition: {position}\nitems: [\"A short trial\"]\nobjections: \"\"\n```")})
+        })
+    }).collect();
+    let result = convene_panel_in(
+        &Panels::new(),
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        h.request(),
+        &|_| true,
+        &mut |_| {},
+    );
+    assert!(
+        result.is_ok(),
+        "chosen servers should run the panel: {result:?}"
+    );
+    assert_eq!(result.unwrap().status, "closed");
+    assert!(servers.iter().all(|server| server.calls() >= 1));
+}
+
+#[test]
+fn chosen_panel_server_missing_names_its_seat() {
+    let h = Home::new(true);
+    fs::remove_file(h.bin.join("claude")).unwrap();
+    for seat in ["pebble", "quill"] {
+        model_server::set_provider(&h.path.join(".claude/crew").join(seat), Some("self-hosted"));
+    }
+    let result = convene_panel_in(
+        &Panels::new(),
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        h.request(),
+        &|_| true,
+        &mut |_| {},
+    );
+    let message = result.unwrap_err().message;
+    assert!(message.contains("pebble"), "missing seat: {message}");
+    assert!(
+        message.contains("This assistant is set to use a model server, but none is set up for it."),
+        "{message}"
+    );
+}
