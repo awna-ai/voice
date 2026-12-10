@@ -1258,3 +1258,59 @@ fn unknown_provider_is_refused_before_any_call() {
     assert_eq!(server.calls(), 0);
     assert!(!h.bin.join("ran").exists());
 }
+
+#[test]
+fn no_provider_no_claude_no_server_says_claude_code_was_not_found() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(None);
+    h.built();
+    h.keep();
+    safe(&h, h.draft(), voice_agent::text::NOT_INSTALLED);
+}
+
+#[test]
+fn chosen_claude_with_no_claude_and_no_server_says_not_found() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("claude-code"));
+    h.built();
+    h.keep();
+    safe(&h, h.draft(), voice_agent::text::NOT_INSTALLED);
+}
+
+#[test]
+fn no_provider_signed_out_claude_never_falls_back_to_the_server() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(None);
+    h.built();
+    h.keep();
+    h.stub(false, |s| {
+        let signed_out = s.replace("\"loggedIn\": True", "\"loggedIn\": False");
+        assert_ne!(signed_out, s);
+        signed_out
+    });
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    safe(&h, h.draft(), voice_agent::text::SIGNED_OUT);
+    assert_eq!(server.calls(), 0);
+}
+
+#[test]
+fn no_provider_found_claude_whose_profile_fails_never_falls_back_to_the_server() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(None);
+    h.built();
+    h.keep();
+    h.stub(false, |s| s);
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    let profile = voice_agent::claude::profile_folder(&h.path);
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    fs::write(&profile, b"").unwrap();
+    let message = h.draft().unwrap_err().message;
+    assert_ne!(message, NO_SERVER);
+    assert_eq!(message, voice_agent::text::PROFILE_FAILED);
+    assert_eq!(server.calls(), 0);
+    assert_eq!(h.calls(), 0);
+}
