@@ -3,6 +3,7 @@
 //! Every call spends against a daily cap and leaves one ledger line.
 
 pub mod agents;
+pub mod chosen;
 pub mod claude;
 pub mod console_key;
 pub mod egress;

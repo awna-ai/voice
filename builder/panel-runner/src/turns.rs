@@ -1,4 +1,4 @@
-//! Panel model calls through the person's Claude Code or per-seat model servers.
+//! Panel model calls through each seat's chosen provider.
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use std::{
@@ -9,11 +9,11 @@ use std::{
 #[cfg(test)]
 use voice_agent::provider::Provider;
 use voice_agent::{
-    claude::{self, Claude},
-    guard::{self, Guard},
+    chosen::{self, Chosen, Problem},
+    claude,
+    guard::Guard,
     ledger::{Cap, Session},
     provider::Brief,
-    self_hosted::SelfHosted,
 };
 use voice_core::{
     assistants::assistant_dir,
@@ -48,42 +48,60 @@ pub trait Turns: Sync {
         false
     }
 }
-/// Claude Code, per-seat model servers and sessions, and the whole panel's ceilings.
+/// Each seat's chosen provider and session, and the whole panel's ceilings.
 pub struct ClaudeTurns {
-    claude: Claude,
     sessions: BTreeMap<String, Session>,
-    servers: BTreeMap<String, Option<SelfHosted>>,
+    chosen: BTreeMap<String, Chosen>,
     ceilings: Ceilings,
 }
 impl ClaudeTurns {
-    /// Find and check Claude Code and lock each assistant's spending session.
+    /// Find each seat's chosen provider and lock each assistant's spending session.
     pub fn new(
         home: &Path,
         path: Option<&OsStr>,
         fallbacks: &[PathBuf],
         seats: &[String],
     ) -> Result<Self, String> {
-        let claude = claude::find_in(home, path, fallbacks).map_err(message)?;
-        let ready = claude.check(home).map_err(message)?;
+        let mut subscription = None;
         let mut sessions = BTreeMap::new();
         let mut ceilings = Vec::new();
-        let mut servers = BTreeMap::new();
+        let mut chosen = BTreeMap::new();
         for seat in seats {
-            let settings = || -> voice_core::error::Result<Ceilings> {
+            let settings = || {
                 let folder = assistant_dir(home, seat)?;
-                Ceilings::for_member(&read_member(&folder.join("member.json"))?)
+                let member = read_member(&folder.join("member.json"))?;
+                let ceilings = Ceilings::for_member(&member)?;
+                Ok::<_, Error>((member, ceilings))
             };
-            ceilings
-                .push(settings().map_err(|_| {
-                    crate::text::assistant_problem(seat, crate::text::BAD_SETTINGS)
-                })?);
-            let server = SelfHosted::load(home, seat)
-                .map_err(|_| crate::text::assistant_problem(seat, crate::text::BAD_SERVER))?
-                .map(|server| server.with_timeout(Duration::from_secs(600)));
-            servers.insert(seat.clone(), server);
+            let (member, seat_ceilings) = settings()
+                .map_err(|_| crate::text::assistant_problem(seat, crate::text::BAD_SETTINGS))?;
+            ceilings.push(seat_ceilings);
+            let problem = |problem| match problem {
+                Problem::Settings(_) => {
+                    crate::text::assistant_problem(seat, crate::text::BAD_SERVER)
+                }
+                Problem::NoServer => {
+                    crate::text::assistant_problem(seat, voice_agent::text::CHOSEN_NO_SERVER)
+                }
+                Problem::Claude(error) => message(error),
+            };
+            let found = chosen::choose(home, path, fallbacks, &member).map_err(problem)?;
+            let seat_subscription = if found.uses_claude() {
+                match subscription {
+                    Some(flag) => flag,
+                    None => {
+                        let flag = found.check(home).map_err(problem)?;
+                        subscription = Some(flag);
+                        flag
+                    }
+                }
+            } else {
+                false
+            };
+            chosen.insert(seat.clone(), found.with_timeout(Duration::from_secs(600)));
             let cap = Cap::load(home, seat)
                 .map_err(|_| crate::text::assistant_problem(seat, crate::text::BAD_LIMIT))?
-                .for_sign_in(ready.subscription);
+                .for_sign_in(seat_subscription);
             let session = Session::open_existing(home, seat, cap).map_err(|error| {
                 let reason = if matches!(&error, Error::Invalid(value) if value == voice_ingest::private::BUSY) {
                     crate::text::ASSISTANT_BUSY
@@ -93,24 +111,17 @@ impl ClaudeTurns {
             sessions.insert(seat.clone(), session);
         }
         Ok(Self {
-            claude: claude.with_timeout(Duration::from_secs(600)),
             sessions,
-            servers,
+            chosen,
             ceilings: panel_ceilings(&ceilings),
         })
     }
     /// Attach the app's stop flag to model calls.
     pub fn with_stop(mut self, stop: Arc<AtomicBool>) -> Self {
-        self.claude = self.claude.with_stop(Arc::clone(&stop));
-        self.servers = self
-            .servers
+        self.chosen = self
+            .chosen
             .into_iter()
-            .map(|(seat, server)| {
-                (
-                    seat,
-                    server.map(|server| server.with_stop(Arc::clone(&stop))),
-                )
-            })
+            .map(|(seat, found)| (seat, found.with_stop(Arc::clone(&stop))))
             .collect();
         self
     }
@@ -163,10 +174,7 @@ impl Turns for ClaudeTurns {
                 ..Turn::default()
             };
         };
-        let guard = Guard::new(
-            guard::providers(&self.claude, self.servers[seat].as_ref()),
-            self.ceilings.clone(),
-        );
+        let guard = Guard::new(self.chosen[seat].providers(), self.ceilings.clone());
         ask(&guard, session, system, prompt)
     }
 }

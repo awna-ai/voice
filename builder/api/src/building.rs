@@ -1,6 +1,7 @@
 //! Building, spending and the interview at the app boundary. Raw errors never cross it.
 use crate::{
     assistants::{claude_message, home},
+    chosen,
     dto::*,
     history::{BUSY, FIND, PERMISSION, count, failure, locked, readable},
 };
@@ -17,14 +18,17 @@ use std::{
 };
 use voice_agent::{
     claude,
-    guard::{self, Guard},
+    guard::Guard,
     ledger::{Cap, Session, local_day},
-    self_hosted::SelfHosted,
     text as agent_text,
 };
 use voice_build::{build, interview, report, run, text};
 use voice_core::ceilings::Ceilings;
-use voice_core::{assistants, error::Error, member::Member};
+use voice_core::{
+    assistants,
+    error::Error,
+    member::{Member, ProviderChoice, provider_choice},
+};
 use voice_ingest::{corpus::read_records, filters::Filters, mine::to_jsonl, private};
 use voice_steps::{book::book, input::pretty, round};
 
@@ -169,17 +173,13 @@ pub fn build_assistant_in(
         return Err(failure(NOTHING_YET));
     }
     let prepared = run::prepare(&member, &dir, home, CORPUS).map_err(|_| failure(SETTINGS))?;
-    let claude = claude::find_in(home, path, fallbacks)
-        .map_err(|e| failure(&claude_message(e)))?
+    let found = chosen::find(home, path, fallbacks, &member, SETTINGS)?
         .with_stop(Arc::clone(&running.stop));
-    let ready = claude
+    let subscription = found
         .check(home)
-        .map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, &request.slug)
-        .map_err(|_| failure(SETTINGS))?
-        .map(|server| server.with_stop(Arc::clone(&running.stop)));
+        .map_err(|error| chosen::problem(error, SETTINGS))?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        found.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(SETTINGS))?,
     );
     let session = if request.no_limit {
@@ -189,7 +189,7 @@ pub fn build_assistant_in(
             Cap::new(0.0, 0.0).map_err(|_| failure(LIMIT_BAD))?,
         )?
     } else {
-        open(home, &request.slug, ready.subscription)?
+        open(home, &request.slug, subscription)?
     };
     if !crate::read_consent(home, &request.slug).agreed {
         return Err(failure(PERMISSION));
@@ -206,7 +206,7 @@ pub fn build_assistant_in(
                 done: count(p.done),
                 total: count(p.total),
             };
-            if let Ok(now) = spend(&session, ready.subscription) {
+            if let Ok(now) = spend(&session, subscription) {
                 last_spend = now;
             }
             progress(BuildProgress {
@@ -247,7 +247,7 @@ pub fn build_assistant_in(
         answered: count(prepared.answered),
         held_out: count(built.held),
         tested: built.backtest.is_some(),
-        spend: spend(&session, ready.subscription).unwrap_or(last_spend),
+        spend: spend(&session, subscription).unwrap_or(last_spend),
     })
 }
 pub fn stop_build_in(builds: &Builds, request: SlugRequest) -> Result<()> {
@@ -267,8 +267,9 @@ pub fn spend_today_in(
     fallbacks: &[PathBuf],
     request: SlugRequest,
 ) -> Result<Spend> {
-    readable(home, &request.slug)?;
-    let subscription = claude::SUBSCRIPTION_OFFERED
+    let member = readable(home, &request.slug)?;
+    let subscription = provider_choice(&member) != Some(ProviderChoice::SelfHosted)
+        && claude::SUBSCRIPTION_OFFERED
         && claude::find_in(home, path, fallbacks)
             .and_then(|claude| claude.status(home))
             .is_ok_and(|status| status.subscription);
@@ -432,16 +433,12 @@ pub fn draft_interview_in(
     let member = readable(home, &request.slug)?;
     can_draft(home, &member, request.replace)?;
     let book = book(&member).map_err(|_| failure(SETTINGS))?;
-    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
-    let ready = claude
-        .check(home)
-        .map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(SETTINGS))?;
+    let chosen = chosen::choose(home, path, fallbacks, &member, SETTINGS)?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        chosen.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(SETTINGS))?,
     );
-    let session = open(home, &request.slug, ready.subscription)?;
+    let session = open(home, &request.slug, chosen.subscription)?;
     if !crate::read_consent(home, &request.slug).agreed {
         return Err(failure(PERMISSION));
     }

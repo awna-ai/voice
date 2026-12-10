@@ -1,6 +1,8 @@
 //! Every sentence the agent crate shows a person: plain words, no tool words.
 use std::path::Path;
 
+pub const CHOSEN_NO_SERVER: &str = "This assistant is set to use a model server, but none is set up for it. Set one up with `voice self-hosted set`, then try again.";
+
 #[cfg(not(target_os = "macos"))]
 pub const NOT_INSTALLED: &str = "Voice works through your own Claude Code, and it isn't on this computer yet. Install it (https://code.claude.com/docs/en/setup), then try again. Voice signs it in with an Anthropic Console account, which is billed for what it uses (API billing).";
 #[cfg(all(target_os = "macos", feature = "claude-subscription"))]

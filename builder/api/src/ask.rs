@@ -1,8 +1,8 @@
 //! One private question to one assistant, with only the sources chosen for this call.
 use crate::dto::*;
 use crate::{
-    assistants::{claude_message, home},
-    building,
+    assistants::home,
+    building, chosen,
     history::{self, failure},
 };
 use radio_panels::{clean, fence};
@@ -12,14 +12,7 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
-use voice_agent::{
-    claude,
-    grants::Capability,
-    guard::{self, Guard},
-    ledger::local_day,
-    provider::Brief,
-    self_hosted::SelfHosted,
-};
+use voice_agent::{claude, grants::Capability, guard::Guard, ledger::local_day, provider::Brief};
 use voice_core::{
     assistants,
     ceilings::{Ceilings, Source},
@@ -67,10 +60,9 @@ pub fn ask_in(
         .ok_or_else(|| failure(text::NOT_BUILT))?;
     let mut sources = vec![Source::CrewFolder, Source::Typed];
     sources.extend(capabilities.iter().map(|capability| capability.source()));
-    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, slug).map_err(|_| failure(building::SETTINGS))?;
+    let found = chosen::find(home, path, fallbacks, &member, building::SETTINGS)?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        found.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(building::SETTINGS))?,
     );
     let provider = guard.route(&sources).map_err(|e| match e {
@@ -78,10 +70,9 @@ pub fn ask_in(
         _ => failure(text::FAILED),
     })?;
     let subscription = if provider.id() == claude::AGENT_ID {
-        claude
+        found
             .check(home)
-            .map_err(|e| failure(&claude_message(e)))?
-            .subscription
+            .map_err(|error| chosen::problem(error, building::SETTINGS))?
     } else {
         false
     };

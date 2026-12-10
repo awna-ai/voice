@@ -1,7 +1,7 @@
 use clap::{CommandFactory, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use voice_agent::{
-    guard::{self, Guard},
+    guard::Guard,
     self_hosted::{SelfHosted, Server},
 };
 use voice_core::ceilings::Ceilings;
@@ -2032,20 +2032,18 @@ fn build(member_dir: PathBuf, args: BuildArgs) -> Result<()> {
     let (member, home) = member_and_home(&member_dir)?;
     run::prepare(&member, &member_dir, &home, &args.corpus)?;
     let path = std::env::var_os("PATH");
-    let claude = claude::find(path.as_deref(), &home)?;
-    let ready = claude.check(&home)?;
+    let chosen =
+        voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
+            .map_err(Error::from)?;
+    let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
         &member.slug,
         args.daily_cap_usd,
         args.call_cap_usd,
-        ready.subscription,
+        subscription,
     )?;
-    let server = SelfHosted::load(&home, &member.slug)?;
-    let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
-        Ceilings::for_member(&member)?,
-    );
+    let guard = Guard::new(chosen.providers(), Ceilings::for_member(&member)?);
     let session =
         Session::open_existing(&home, &member.slug, cap).map_err(|error| match error {
             Error::Io { ref source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
@@ -2071,7 +2069,7 @@ fn build(member_dir: PathBuf, args: BuildArgs) -> Result<()> {
     for line in report::render(&report) {
         println!("{line}");
     }
-    println!("{}", closing_spend(&session, ready.subscription)?);
+    println!("{}", closing_spend(&session, subscription)?);
     Ok(())
 }
 fn report(member_dir: PathBuf) -> Result<()> {
@@ -2199,20 +2197,18 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
         return Err(Error::Invalid(text::ALREADY_DRAFTED.into()));
     }
     let path = std::env::var_os("PATH");
-    let claude = claude::find(path.as_deref(), &home)?;
-    let ready = claude.check(&home)?;
+    let chosen =
+        voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
+            .map_err(Error::from)?;
+    let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
         &member.slug,
         args.daily_cap_usd,
         args.call_cap_usd,
-        ready.subscription,
+        subscription,
     )?;
-    let server = SelfHosted::load(&home, &member.slug)?;
-    let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
-        Ceilings::for_member(&member)?,
-    );
+    let guard = Guard::new(chosen.providers(), Ceilings::for_member(&member)?);
     let session = if existed {
         Session::open_existing(&home, &member.slug, cap).map_err(|error| match error {
             Error::Io { ref source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
@@ -2268,7 +2264,7 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
             _ => text::swap(&folder),
         }
     );
-    println!("{}", closing_spend(&session, ready.subscription)?);
+    println!("{}", closing_spend(&session, subscription)?);
     Ok(())
 }
 fn interview_answer(
@@ -2338,28 +2334,29 @@ fn refresh_draft(
     let (member, home) = member_and_home(member_dir)?;
     let filters = Filters::compile(&member.filters)?;
     // Preserve the early Console-limit error, even when Claude Code is missing.
-    if !signed_in_with_subscription(&home) {
+    if voice_core::member::provider_choice(&member)
+        == Some(voice_core::member::ProviderChoice::SelfHosted)
+        || !signed_in_with_subscription(&home)
+    {
         cap_for(&home, &member.slug, daily_cap_usd, call_cap_usd, false)?;
     }
     let path = std::env::var_os("PATH");
-    let claude = claude::find(path.as_deref(), &home)?;
-    let ready = claude.check(&home)?;
+    let chosen =
+        voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
+            .map_err(Error::from)?;
+    let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
         &member.slug,
         daily_cap_usd,
         call_cap_usd,
-        ready.subscription,
+        subscription,
     )?;
-    let server = SelfHosted::load(&home, &member.slug)?;
-    let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
-        Ceilings::for_member(&member)?,
-    );
+    let guard = Guard::new(chosen.providers(), Ceilings::for_member(&member)?);
     let store = Store::open(&home, &member)?;
     let session = Session::open(&home, &member.slug, cap)?;
     draft(&guard, &session, &home, &store, &member, &filters)?;
-    println!("{}", closing_spend(&session, ready.subscription)?);
+    println!("{}", closing_spend(&session, subscription)?);
     Ok(())
 }
 fn refresh_propose(
@@ -2463,20 +2460,18 @@ fn refresh_apply(
     let (member, home) = member_and_home(&member_dir)?;
     let filters = Filters::compile(&member.filters)?;
     let path = std::env::var_os("PATH");
-    let claude = claude::find(path.as_deref(), &home)?;
-    let ready = claude.check(&home)?;
+    let chosen =
+        voice_agent::chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
+            .map_err(Error::from)?;
+    let subscription = chosen.check(&home).map_err(Error::from)?;
     let cap = cap_for(
         &home,
         &member.slug,
         daily_cap_usd,
         call_cap_usd,
-        ready.subscription,
+        subscription,
     )?;
-    let server = SelfHosted::load(&home, &member.slug)?;
-    let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
-        Ceilings::for_member(&member)?,
-    );
+    let guard = Guard::new(chosen.providers(), Ceilings::for_member(&member)?);
     let store = Store::open(&home, &member)?;
     let session = Session::open(&home, &member.slug, cap)?;
     let Measured {
@@ -2534,7 +2529,7 @@ fn refresh_apply(
     if let Some(line) = apply::growth(&store, built.as_ref().map(|report| report.built.as_str()))? {
         println!("{line}");
     }
-    println!("{}", closing_spend(&session, ready.subscription)?);
+    println!("{}", closing_spend(&session, subscription)?);
     Ok(())
 }
 fn refresh_show(member_dir: PathBuf, proposal: Option<String>) -> Result<()> {
