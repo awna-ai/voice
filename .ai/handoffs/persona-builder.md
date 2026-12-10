@@ -50,6 +50,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   Repeat pass on Opus 5.5 over fix-up 1 (`ecfa13ff..aeb3642f`): PASS, all five should-fixes confirmed fixed. Two nits
   left: the once-per-panel find has no test (the brief's own escape clause), and `limit show` and `limit set` share
   the tested `spend` helper with no test of their own.
+  A third pass on Opus over the records commit (the land's gate asked for one, since the record came after the
+  second pass): PASS-WITH-SHOULD-FIX, the record said nine behaviour tests and that none kept `claude` on `PATH`;
+  both corrected.
 - **Not verified:** a live model server through the app or the CLI; no CLI test runs `build`, `refresh draft` or
   `refresh apply` on a server (by reading only); Linux. Words that name Claude where any provider could stand, and
   the `--model` default, are PG1c; the app's display of the choice is PG1d.
