@@ -1314,3 +1314,40 @@ fn no_provider_found_claude_whose_profile_fails_never_falls_back_to_the_server()
     assert_eq!(server.calls(), 0);
     assert_eq!(h.calls(), 0);
 }
+
+#[test]
+fn model_server_refresh_failure_names_the_model_server() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("self-hosted"));
+    h.built();
+    h.keep();
+    let server = FakeServer::new(&h, "refresh_stub.py");
+    fs::write(server.dir.join("plan.json"), br#"{"0":"bad","1":"bad"}"#).unwrap();
+    let error = h.draft().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Your model server's draft didn't fit, twice, so nothing was saved. Try again."
+    );
+    assert_eq!(server.calls(), 2);
+}
+
+#[test]
+fn model_server_refresh_records_its_configured_model() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("self-hosted"));
+    h.built();
+    h.keep();
+    let _server = FakeServer::new(&h, "refresh_stub.py");
+    h.draft().unwrap();
+    let ledger = fs::read_to_string(h.state("runs.jsonl")).unwrap();
+    let lines: Vec<serde_json::Value> = ledger
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(!lines.is_empty());
+    for line in lines {
+        assert_eq!(line["model"], "qwen3:8b", "{line}");
+    }
+}

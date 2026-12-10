@@ -386,6 +386,12 @@ impl Provider for Forward<'_> {
     fn name(&self) -> &'static str {
         "Fake"
     }
+    fn short_name(&self) -> &'static str {
+        "the test model"
+    }
+    fn default_model(&self) -> &str {
+        self.0.default_model()
+    }
     fn reach(&self) -> Reach {
         Reach::OwnMachines
     }

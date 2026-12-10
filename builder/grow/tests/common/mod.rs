@@ -62,6 +62,12 @@ impl voice_agent::provider::Provider for RecordingProvider<'_> {
     fn name(&self) -> &'static str {
         self.inner.name()
     }
+    fn short_name(&self) -> &'static str {
+        "the test model"
+    }
+    fn default_model(&self) -> &str {
+        self.inner.default_model()
+    }
     fn reach(&self) -> voice_agent::provider::Reach {
         self.inner.reach()
     }

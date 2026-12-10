@@ -51,3 +51,51 @@ fn server_only_check_does_not_run_claude() {
     assert_eq!(found.providers()[0].id(), "self-hosted");
     assert!(!home.0.join("ran").exists());
 }
+
+#[test]
+fn chosen_server_supplies_its_model_default_and_short_name() {
+    let home = Scratch::new("chosen-server-defaults");
+    let mut member: Member =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    member.slug = "pebble".into();
+    member
+        .extra
+        .insert("provider".into(), serde_json::json!("self-hosted"));
+    Server::new("http://127.0.0.1:1", "qwen3:8b", false)
+        .unwrap()
+        .save(&home.0, &member.slug)
+        .unwrap();
+    let found = chosen::choose_with(&home.0, &member, &mut || {
+        panic!("a server-only assistant must never look for Claude Code")
+    })
+    .unwrap();
+    assert_eq!(
+        (found.short_name(), found.default_model()),
+        ("your model server", "qwen3:8b")
+    );
+}
+
+#[test]
+fn chosen_claude_supplies_its_model_default_and_short_name_before_the_server() {
+    let home = Scratch::new("chosen-claude-defaults");
+    let mut member: Member =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    member.slug = "pebble".into();
+    member
+        .extra
+        .insert("provider".into(), serde_json::json!("claude-code"));
+    Server::new("http://127.0.0.1:1", "qwen3:8b", false)
+        .unwrap()
+        .save(&home.0, &member.slug)
+        .unwrap();
+    let found = chosen::choose_with(&home.0, &member, &mut || {
+        Ok(voice_agent::claude::Claude::at(
+            home.0.join("claude"),
+            home.0.join("profile"),
+        ))
+    })
+    .unwrap();
+    assert_eq!(found.default_model(), "sonnet");
+    assert_eq!(found.short_name(), "Claude");
+    assert_eq!(found.providers().len(), 2);
+}

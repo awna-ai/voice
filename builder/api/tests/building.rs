@@ -476,6 +476,7 @@ fn a_misfit_build_shows_its_reason() {
             &h,
             h.build(&Builds::new(), &mut |_| {}),
             &build_text::misfit(
+                "Claude",
                 "Sorting your decisions by kind, part 1 of 2",
                 "1 label didn't fit the codebook",
                 times,

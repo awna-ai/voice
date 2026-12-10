@@ -467,7 +467,10 @@ fn refresh_help_calls_the_id_a_change_and_explains_the_model() {
     }
     let out = f.run(&["refresh", "propose", "--help"]);
     assert!(out.status.success());
-    assert!(text(&out.stdout).contains("The Claude model to draft with"));
+    assert!(
+        text(&out.stdout)
+            .contains("The model to draft with. Default: the one your assistant's provider uses")
+    );
 }
 
 #[test]
@@ -478,7 +481,9 @@ fn backtest_help_names_the_member_folder_and_the_model() {
     let shown = text(&out.stdout);
     assert!(shown.contains("<MEMBER_DIR>"), "{shown}");
     assert!(
-        shown.contains("The Claude model to backtest with"),
+        shown.contains(
+            "The model to backtest with. Default: the one your assistant's provider uses"
+        ),
         "{shown}"
     );
     assert!(shown.contains("Calibration section only"), "{shown}");
@@ -588,7 +593,10 @@ fn apply_help_explains_the_model_is_for_testing() {
     let f = Fixture::new();
     let out = f.run(&["refresh", "apply", "--help"]);
     assert!(out.status.success());
-    assert!(text(&out.stdout).contains("The Claude model to test with"));
+    assert!(
+        text(&out.stdout)
+            .contains("The model to test with. Default: the one your assistant's provider uses")
+    );
 }
 
 const FOLDER_KEPT_HOME: &str = "Nothing was sent. This step uses your assistant's own folder, which you keep on your own machines, and the provider for this step, Claude, through your own Claude Code, sends what it's given to Anthropic. To let it go there, run: voice ceilings set <assistant folder> crew-folder anthropic To run it without the data leaving your machines, set up a model server with `voice self-hosted set`.";

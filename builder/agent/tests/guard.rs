@@ -55,6 +55,12 @@ impl Provider for Fake {
     fn name(&self) -> &'static str {
         "Fake"
     }
+    fn short_name(&self) -> &'static str {
+        "the test model"
+    }
+    fn default_model(&self) -> &str {
+        "sonnet"
+    }
     fn reach(&self) -> Reach {
         self.reach
     }
@@ -250,6 +256,12 @@ impl Provider for Forwarder {
     }
     fn name(&self) -> &'static str {
         "Forwarder"
+    }
+    fn short_name(&self) -> &'static str {
+        "the test model"
+    }
+    fn default_model(&self) -> &str {
+        "sonnet"
     }
     fn reach(&self) -> Reach {
         Reach::OwnMachines

@@ -905,3 +905,42 @@ fn refresh_briefs_name_the_build_sources() {
             .all(|sources| sources == voice_build::build::SOURCES)
     );
 }
+
+#[allow(dead_code)]
+#[path = "../../test-support/model_server.rs"]
+mod model_server;
+
+#[test]
+fn model_server_refresh_misfit_names_the_routed_provider() {
+    let s = Setup::new(1);
+    let server = model_server::FakeServer::new(&s.f.home, &s.f.member.slug, |_| json!({}));
+    let no_claude = s.f.home.join("empty-path");
+    fs::create_dir(&no_claude).unwrap();
+    let chosen =
+        voice_agent::chosen::choose(&s.f.home, Some(no_claude.as_os_str()), &[], &s.f.member)
+            .unwrap();
+    let session = Session::open(&s.f.home, &s.f.member.slug, Cap::default()).unwrap();
+    let guard = Guard::new(chosen.providers(), Ceilings::defaults());
+    let error = refresh::propose(
+        &guard,
+        &session,
+        &s.f.home,
+        &s.store(),
+        &s.f.member,
+        &s.dir,
+        &s.filters(),
+        "qwen3:8b",
+        NOW,
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        error.contains("your model server's draft didn't fit twice"),
+        "{error}"
+    );
+    assert!(!error.contains("Claude"));
+    assert_eq!(server.calls(), 2);
+    assert!(s.store().proposals().unwrap().is_empty());
+    s.unchanged();
+}

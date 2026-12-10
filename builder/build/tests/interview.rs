@@ -424,7 +424,10 @@ fn draft_stops_after_two_drafts_that_do_not_fit() {
     assert_eq!(stub.calls(), 2);
     assert_eq!(
         error.to_string(),
-        text::draft_failed("question 2: the header must be one of the kinds of decision")
+        text::draft_failed(
+            "Claude",
+            "question 2: the header must be one of the kinds of decision"
+        )
     );
     assert!(!error.to_string().contains(SENTINEL));
 }

@@ -1419,6 +1419,12 @@ impl voice_agent::provider::Provider for RecordingClaude {
     fn name(&self) -> &'static str {
         self.claude.name()
     }
+    fn short_name(&self) -> &'static str {
+        "the test model"
+    }
+    fn default_model(&self) -> &str {
+        "sonnet"
+    }
     fn reach(&self) -> voice_agent::provider::Reach {
         self.claude.reach()
     }
@@ -1877,6 +1883,7 @@ fn a_part_that_stops_the_build_again_says_running_again_is_unlikely_to_help() {
         assert_eq!(
             error,
             voice_build::text::misfit(
+                "Claude",
                 &voice_build::text::labelling(1, 1),
                 "1 label didn't fit the codebook",
                 times
@@ -1936,6 +1943,7 @@ fn only_this_parts_second_tries_count() {
     assert_eq!(
         error,
         voice_build::text::misfit(
+            "Claude",
             &voice_build::text::labelling(1, 1),
             "1 label didn't fit the codebook",
             2
