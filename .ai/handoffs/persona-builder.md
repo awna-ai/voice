@@ -2,6 +2,45 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG1a: the growth loop runs on the assistant's chosen provider (2026-12-10, lane: V1)
+
+- **Why:** plan PG, step PG1 (split 2026-12-10). Every growth step in `builder/api/src/review.rs` found and checked
+  Claude Code before it loaded the model server, so on a computer with no Claude Code an assistant with a model server
+  set up could not draft, test, backtest or practise.
+- **What:** an assistant's `member.json` may name `"provider": "claude-code"` or `"self-hosted"` (the choice settled
+  at PG1's split). `voice_core::member` validates it (any other value makes the settings unreadable) and refuses it
+  in `private.json`; `provider_choice` reads it. A new module, `builder/api/src/chosen.rs`, returns the guard's
+  providers and the session's subscription flag: `claude-code` is today's path (find, check, then load the server;
+  Claude Code first in the guard's order); `self-hosted` loads the server only, never finds, checks or runs Claude
+  Code, opens the session with no subscription, and says so plainly when no server is set up; with no field, Claude
+  Code when it is found, else the server when one is set up, else today's "not found" message. Draft, backtest,
+  practice and apply use it; `weekly.rs` is unchanged (it calls those four). `docs/spec/growth-loop.md` gains *Which
+  provider the growth steps use*. Brief: `plans/briefs/PG1a-chosen-provider.md`.
+- **Who built it:** Codex, from the brief, plus three fix-ups: one line (the fake server's accepted socket inherited
+  the listener's non-blocking mode on macOS) and four tests from the Verifier's should-fix. Her sandbox could not open
+  sockets, so I ran the API tests. I wrote the spec paragraph.
+- **Tests (red first):** twelve in `builder/api/tests/review.rs` with a fake model server that answers through the
+  existing Python stubs, and four in `member.rs`. Against the old `review.rs` the five behaviour tests failed on their
+  assertions (the whole loop, practice and backtest with no Claude Code; a chosen server never runs Claude Code; no
+  server set up); the other three guard unchanged behaviour and passed before and after. The `member.rs` tests went
+  red on assertions before the code (Codex's report).
+- **Mutants:** 8 of 8 killed with `mutate-check.sh`: the self-hosted branch skipped, a chosen Claude Code falling
+  back to the server, the server put first, the subscription flag set on the server path, the not-installed test
+  inverted, any provider string accepted, `provider` allowed in `private.json`, and the not-installed guard dropped (so any find error fell back to the server).
+- **Verified:** `cargo test --locked -p voice-api --test review` 36/36 after the fix-ups (32/32 before them, and 35/35 with
+  `--features claude-subscription`), `cargo test --locked -p voice-core member` 50/50, `cargo fmt --check`; the full
+  `bash scripts/ci-local.sh` runs as the land's gate.
+- **Security review:** the diff of the first two commits (`builder/` 5 files, the brief, the spec): no critical, high or
+  medium findings. Two lows accepted: ask, panels, building and the CLI still ignore the setting (the spec says so;
+  PG1b and PG1c); the test-only fake server can be made to fail by another local process.
+- **Verifier:** Fable, PASS-WITH-SHOULD-FIX, no blockers. Taken: the two untested branches of the no-setting row
+  (fix-ups 2 and 3, four tests) and two doc nits. Filed: VF68 (`QBk0JM4j`), Claude Code's spend still stops calls to
+  the model server (`Session::start`), outside this diff. Left as nits: a damaged server file with no Claude Code now
+  gives the settings message (the brief's mapping); weekly learning follows the setting through the four steps (the
+  intended effect).
+- **Not verified:** a live model server (Ollama and the like) through the app; the app's display of the choice
+  (PG1d). Ask, panels, building and the CLI still put Claude Code first (PG1b, PG1c).
+
 ## VF66: the crew_decisions speed tests bound the matchers' steps, not CPU time (2026-12-08, lane: V1)
 
 - **Why:** VF65 moved the speed bounds to `time.process_time()`, but on Mimi under load CPU time still grows about
