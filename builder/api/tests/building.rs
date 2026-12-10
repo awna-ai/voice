@@ -1543,3 +1543,19 @@ fn chosen_server_spend_never_checks_subscription_claude() {
         "server-only spend must never run Claude Code"
     );
 }
+
+#[test]
+fn mixed_interview_failure_names_the_routed_model_server() {
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.corpus(12, 0);
+    model_server::set_provider(&h.member(), Some("claude-code"));
+    h.stub(|s| s);
+    keep_folder_local(&h.member());
+    let server = model_server::FakeServer::new(&h.path, "wren", |_| json!({}));
+    let error = h.draft(false).unwrap_err();
+    assert!(error.message.starts_with("Your model server"), "{error:?}");
+    assert!(!error.message.contains("Claude"));
+    assert_eq!(server.calls(), 2);
+    assert_eq!(h.calls(), 0);
+}

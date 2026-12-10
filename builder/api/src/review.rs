@@ -287,10 +287,6 @@ pub fn draft_refresh_in(
     {
         return Err(failure(ALREADY_OPEN));
     }
-    let who = guard
-        .route(voice_build::build::SOURCES)
-        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
-        .short_name();
     let proposed = refresh::propose(
         &guard,
         &session,
@@ -302,7 +298,12 @@ pub fn draft_refresh_in(
         chosen.default_model(),
         &store::utc_now(),
     )
-    .map_err(|e| call_failure(e, &session, &refresh_failed(who)))?;
+    .map_err(|e| {
+        let who = guard
+            .route(voice_build::build::SOURCES)
+            .map_or(voice_agent::claude::SHORT_NAME, |p| p.short_name());
+        call_failure(e, &session, &refresh_failed(who))
+    })?;
     Ok(RefreshDrafted {
         change: match proposed {
             refresh::Proposed::Nothing => None,
@@ -336,10 +337,6 @@ pub fn backtest_refresh_in(
     {
         return Err(failure(ALREADY_OPEN));
     }
-    let who = guard
-        .route(voice_build::build::SOURCES)
-        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
-        .short_name();
     let proposed = backtest::backtest(
         &guard,
         &session,
@@ -354,7 +351,12 @@ pub fn backtest_refresh_in(
         Some(backtest::UNATTENDED_MOST),
         &mut |_| {},
     )
-    .map_err(|e| call_failure(e, &session, &refresh_failed(who)))?;
+    .map_err(|e| {
+        let who = guard
+            .route(voice_build::build::SOURCES)
+            .map_or(voice_agent::claude::SHORT_NAME, |p| p.short_name());
+        call_failure(e, &session, &refresh_failed(who))
+    })?;
     Ok(RefreshDrafted {
         change: match proposed {
             backtest::Backtested::Drafted(p) => Some(change(p, false)),
@@ -403,11 +405,12 @@ pub fn practice_draft_in(
         return Ok(None);
     }
     let weights: Vec<_> = kinds.iter().map(|kind| (kind.clone(), None)).collect();
-    let who = guard
-        .route(voice_build::interview::SOURCES)
-        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
-        .short_name();
-    let failed = practice_failed(who);
+    let failed = || {
+        let who = guard
+            .route(voice_build::interview::SOURCES)
+            .map_or(voice_agent::claude::SHORT_NAME, |p| p.short_name());
+        practice_failed(who)
+    };
     let drafted = interview::draft(
         interview::Form::Practice { per_kind: 1 },
         &guard,
@@ -416,7 +419,7 @@ pub fn practice_draft_in(
         &book,
         &weights,
     )
-    .map_err(|e| call_failure(e, &session, &failed))?;
+    .map_err(|e| call_failure(e, &session, &failed()))?;
     // The checked draft has one question per kind, in the order Claude returned.
     let order: Vec<String> = drafted["questions"]
         .as_array()
@@ -434,25 +437,22 @@ pub fn practice_draft_in(
     sorted_order.sort();
     sorted_kinds.sort();
     if order.len() != kinds.len() || sorted_order != sorted_kinds {
-        return Err(failure(&failed));
+        return Err(failure(&failed()));
     }
     // The session holds the assistant's state lock.
-    let round =
-        practice::open_locked(&store, &drafted, &order, &store::utc_now()).map_err(|e| {
-            failure(match e {
-                Error::Invalid(message)
-                    if message == text::practice_refused(text::PRACTICE_OPEN) =>
-                {
-                    PRACTICE_OPEN
-                }
-                Error::Invalid(message)
-                    if message == text::practice_refused(text::PRACTICE_QUESTIONS) =>
-                {
-                    &failed
-                }
-                _ => PRACTICE_SAVE,
-            })
-        })?;
+    let round = practice::open_locked(&store, &drafted, &order, &store::utc_now()).map_err(
+        |e| match e {
+            Error::Invalid(message) if message == text::practice_refused(text::PRACTICE_OPEN) => {
+                failure(PRACTICE_OPEN)
+            }
+            Error::Invalid(message)
+                if message == text::practice_refused(text::PRACTICE_QUESTIONS) =>
+            {
+                failure(&failed())
+            }
+            _ => failure(PRACTICE_SAVE),
+        },
+    )?;
     Ok(Some(round.round))
 }
 

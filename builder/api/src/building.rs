@@ -449,10 +449,6 @@ pub fn draft_interview_in(
     can_draft(home, &member, request.replace)?;
     let form = form(home, &request.slug)?;
     let weights = interview_weights(home, &member, form)?;
-    let who = guard
-        .route(interview::SOURCES)
-        .map_err(|e| call_failure(e, &session, voice_agent::text::FAILED))?
-        .short_name();
     let drafted = interview::draft(
         form,
         &guard,
@@ -461,7 +457,12 @@ pub fn draft_interview_in(
         &book,
         &weights,
     )
-    .map_err(|e| call_failure(e, &session, &draft_failed(who)))?;
+    .map_err(|e| {
+        let who = guard
+            .route(interview::SOURCES)
+            .map_or(voice_agent::claude::SHORT_NAME, |p| p.short_name());
+        call_failure(e, &session, &draft_failed(who))
+    })?;
     if request.replace {
         private::remove_private(home, &request.slug, form.answers_file())
             .map_err(|_| failure(ANSWERS_SAVE))?;

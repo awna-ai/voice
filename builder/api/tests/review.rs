@@ -1352,3 +1352,76 @@ fn mixed_refresh_failure_names_the_routed_model_server() {
     assert_eq!(server.calls(), 2);
     assert_eq!(h.calls(), 0);
 }
+
+#[test]
+fn local_only_refresh_with_no_new_cases_needs_no_route() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("claude-code"));
+    h.built();
+    h.stub(false, |s| s);
+    keep_folder_local(&h.dir());
+    let result = h.draft();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(result.unwrap().change.is_none());
+    assert_eq!(h.calls(), 0);
+}
+
+#[test]
+fn mixed_practice_failure_names_the_routed_model_server() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("claude-code"));
+    h.practice_tables();
+    h.stub(false, |s| s);
+    keep_folder_local(&h.dir());
+    let server = FakeServer::new(&h, "practice_stub.py");
+    fs::write(server.dir.join("bad"), b"").unwrap();
+    let error = h.practice().unwrap_err();
+    assert!(error.message.starts_with("Your model server"), "{error:?}");
+    assert!(!error.message.contains("Claude"));
+    assert_eq!(server.calls(), 2);
+    assert_eq!(h.calls(), 0);
+}
+
+#[test]
+fn mixed_backtest_failure_names_the_routed_model_server() {
+    let _serial = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    h.set_provider(Some("claude-code"));
+    h.built();
+    h.stub(false, |s| s);
+    keep_folder_local(&h.dir());
+    let member = voice_core::member::read_member(&h.dir().join("member.json")).unwrap();
+    fs::write(
+        h.dir().join("decisions.md"),
+        voice_build::draft::filled_template(&member),
+    )
+    .unwrap();
+    let filters = voice_ingest::filters::Filters::compile(&member.filters).unwrap();
+    for i in 0..voice_build::build::MIN_HELD {
+        let input = json!({"kind":"correction", "area":"scope",
+            "situation":format!("Test {i}: a student asks to move a quiz."),
+            "wanted":format!("EXPECTED-{i} offer a smaller make-up slot in the same week."),
+            "source":"review-report"});
+        voice_grow::keep::keep(
+            &h.store(),
+            &member,
+            &filters,
+            input.to_string().as_bytes(),
+            &format!("2026-03-04T10:{i:02}:00Z"),
+        )
+        .unwrap();
+    }
+    let server = FakeServer::new(&h, "backtest_stub.py");
+    fs::write(
+        server.dir.join("plan.json"),
+        br#"{"0":"bad_confidence","1":"bad_confidence"}"#,
+    )
+    .unwrap();
+    let error = h.backtest().unwrap_err();
+    assert!(error.message.starts_with("Your model server"), "{error:?}");
+    assert!(!error.message.contains("Claude"));
+    assert_eq!(server.calls(), 2);
+    assert_eq!(h.calls(), 0);
+}

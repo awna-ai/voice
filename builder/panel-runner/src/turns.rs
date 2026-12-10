@@ -197,21 +197,13 @@ impl Turns for ClaudeTurns {
             system,
             prompt,
             self.chosen[seat].default_model(),
-            self.chosen[seat].uses_claude(),
         )
     }
 }
 
 pub const SOURCES: &[Source] = &[Source::CrewFolder, Source::Typed];
 
-fn ask(
-    guard: &Guard,
-    session: &Session,
-    system: &str,
-    prompt: &str,
-    model: &str,
-    uses_claude: bool,
-) -> Turn {
+fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str, model: &str) -> Turn {
     let schema = serde_json::json!({"type":"object","properties":{"post":{"type":"string","minLength":1,"maxLength":12000}},"required":["post"],"additionalProperties":false});
     match guard.call(
         session,
@@ -246,7 +238,12 @@ fn ask(
             }
         }
         Err(error) => Turn {
-            error: Some(turn_error(error, uses_claude)),
+            error: Some(turn_error(
+                error,
+                guard
+                    .route(SOURCES)
+                    .is_ok_and(|p| p.id() == claude::AGENT_ID),
+            )),
             ..Turn::default()
         },
     }
@@ -314,10 +311,14 @@ mod tests {
         }
     }
 
-    struct FailingServer;
+    struct FailingServer(bool);
     impl Provider for FailingServer {
         fn id(&self) -> &'static str {
-            "self-hosted"
+            if self.0 {
+                claude::AGENT_ID
+            } else {
+                "self-hosted"
+            }
         }
         fn name(&self) -> &'static str {
             "your model server"
@@ -329,7 +330,11 @@ mod tests {
             "test-model"
         }
         fn reach(&self) -> Reach {
-            Reach::OwnMachines
+            if self.0 {
+                Reach::Anthropic
+            } else {
+                Reach::OwnMachines
+            }
         }
         fn call(&self, _session: &Session, sealed: &Sealed) -> voice_core::error::Result<Reply> {
             sealed.check(self.id(), self.reach())?;
@@ -357,7 +362,7 @@ mod tests {
         .unwrap();
         assert!(!chosen.uses_claude());
         let session = Session::open(&home.0, &member.slug, Cap::default()).unwrap();
-        let server = FailingServer;
+        let server = FailingServer(false);
         let guard = Guard::new(vec![&server], Ceilings::defaults());
         let turn = ask(
             &guard,
@@ -365,7 +370,6 @@ mod tests {
             "Answer briefly.",
             "Choose a step.",
             chosen.default_model(),
-            chosen.uses_claude(),
         );
         assert_eq!(
             turn.error.as_deref(),
@@ -375,6 +379,46 @@ mod tests {
         );
         assert!(turn.post.is_none());
         assert!(turn.usage.is_none());
+    }
+
+    #[test]
+    fn mixed_seat_unknown_errors_name_the_routed_provider() {
+        let home = Scratch(std::env::temp_dir().join(format!(
+            "panel-mixed-failure-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )));
+        std::fs::create_dir(&home.0).unwrap();
+        let session = Session::open(&home.0, "pebble", Cap::default()).unwrap();
+        let claude = FailingServer(true);
+        let server = FailingServer(false);
+        for local in [false, true] {
+            let mut member: voice_core::member::Member =
+                serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+            if local {
+                member.extra.insert(
+                    "ceilings".into(),
+                    serde_json::json!({"crew-folder":"local-only"}),
+                );
+            }
+            let ceilings = Ceilings::for_member(&member).unwrap();
+            let guard = Guard::new(vec![&claude, &server], ceilings);
+            let turn = ask(
+                &guard,
+                &session,
+                "Answer briefly.",
+                "Choose a step.",
+                "sonnet",
+            );
+            assert_eq!(
+                turn.error.as_deref(),
+                Some(if local {
+                    voice_agent::text::SERVER_TURN_FAILED
+                } else {
+                    voice_agent::text::FAILED
+                })
+            );
+        }
     }
 
     struct Fake(Mutex<Vec<Vec<Source>>>, String);
@@ -433,7 +477,6 @@ mod tests {
             "Answer as Pebble.",
             "Choose a small step.",
             "sonnet",
-            true,
         );
         assert_eq!(turn.error, None);
         assert_eq!(turn.post.as_deref(), Some("Try a small step."));
@@ -461,7 +504,6 @@ mod tests {
                 "Answer as Pebble.",
                 "Choose a small step.",
                 "sonnet",
-                true,
             );
             if length > 12000 {
                 assert!(turn.post.is_none(), "accepted a 12,001-character post");
