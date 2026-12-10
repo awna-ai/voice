@@ -48,7 +48,13 @@ One record per slice, newest first. Paraphrase only; no real person.
   untested routed names and `--model` resolution, `generated_by`, the panel fallback). All taken in fix-up 1. Left by
   choice: `voice spend` (not a step) keeps "as Claude Code estimates it"; in a mixed setup the closing spend line is
   still Claude Code's; `backtest_long` now routes before it reports, so an assistant with no allowed route sees the
-  kept-home message first. FILL repeat pass.
+  kept-home message first. Repeat pass on Opus 5.5 over fix-up 1 and the record (`af430b39..333ac6dd`):
+  PASS-WITH-SHOULD-FIX, all four must-fixes confirmed fixed and 9 mutants killed in a scratch copy (829 + 84 + 38
+  tests passed, measured by her). Her should-fixes, taken in fix-up 2: fix-up 1 routed before the step ran, so a
+  Claude Code assistant whose step sources are kept local, with nothing new to draft, got the kept-home error in
+  place of today's empty result (now routed only when a failure message is built); a panel turn chose its fallback by
+  the seat's choice, not by where the turn was routed; three of the four app sites, and a Claude Code seat's panel
+  fallback, had no test that fails on a forced name; this record's placeholder.
 - **Not verified:** a live model server or a real Claude Code; a mixed setup end to end through the app; Linux. The
   app's own fallback texts in `builder/ui` (`Refresh.vue`, `Interview.vue`) still say Claude; they show only when the
   server sends no message, and they are PG1d's with the app's display of the provider.

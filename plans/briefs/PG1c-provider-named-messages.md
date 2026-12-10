@@ -190,3 +190,29 @@ Commit as one commit, `git commit -F <file>`, subject
 `api, build, cli: PG1c fix-up 1, every message names the routed provider (written by Codex) (lane: V1)`, with a body
 listing the six items. If the sandbox refuses the commit, leave the changes in the working tree and say so. Report as
 before: files, each item's test (red line, green), anything you could not do.
+
+## Fix-up 2 (the repeat Verifier's should-fixes)
+
+1. **Route only on failure.** In `builder/api/src/review.rs` (`draft_refresh_in`, `backtest_refresh_in`,
+   `practice_draft_in`) and `builder/api/src/building.rs` (`draft_interview_in`), fix-up 1 calls `guard.route(...)`
+   before the step runs, so a route failure is now reported up front: a Claude-only assistant with crew-folder kept
+   local and no new cases used to get `Ok(change: None)` and now gets the kept-home error. Move the route into the
+   failure path: the `who` is worked out only when a failure message is built, as
+   `guard.route(<same sources>).map_or(voice_agent::claude::SHORT_NAME, |p| p.short_name())` (when the route fails,
+   the step's own error is that route error, which `call_failure` passes through, so the fallback name is never
+   shown). In `practice_draft_in`, make `failed` a small closure used at its three sites. Test: the case above (a
+   Claude Code assistant whose step sources are kept local, and nothing new to draft) returns what it returned at
+   `af430b39`, if the api tests can set that up (a stub `claude` on `PATH`, as PG1b's spend test does); otherwise
+   say so.
+2. **Panel turns name the routed provider.** In `builder/panel-runner/src/turns.rs`, choose `SERVER_TURN_FAILED`
+   when the guard routes the turn (`SOURCES`) to a provider that is not Claude Code (`id() != claude::AGENT_ID`),
+   not by `uses_claude()`. Add a test with a guard of a fake Claude-Code-id provider (reach Anthropic) whose unknown
+   error must still read `agent_text::FAILED`, and keep the server-seat test.
+3. **Coverage for the other three api sites:** if item 1's stub-`claude` setup exists, add one mixed test each for
+   `backtest_refresh_in`, `practice_draft_in` and `draft_interview_in` (Claude Code chosen, model server set up, the
+   step's sources local only, the reply doesn't fit twice: the message names "Your model server"). If it does not
+   exist, skip this and say so.
+
+Same checks as before (`cargo fmt --check`, clippy `-D warnings`, the touched crates' tests). One commit, subject
+`api, panel-runner: PG1c fix-up 2, route only on failure and name a panel turn's routed provider (written by Codex)
+(lane: V1)`. If the sandbox refuses the commit, leave the changes in the working tree and say so.
