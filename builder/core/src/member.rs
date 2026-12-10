@@ -114,6 +114,21 @@ pub fn weekly_learning_computer(member: &Member) -> Option<&str> {
         .as_str()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderChoice {
+    ClaudeCode,
+    SelfHosted,
+}
+
+/// The provider this assistant's `member.json` names, if any. `read_member` has validated it.
+pub fn provider_choice(member: &Member) -> Option<ProviderChoice> {
+    match member.extra.get("provider").and_then(Value::as_str) {
+        Some("claude-code") => Some(ProviderChoice::ClaudeCode),
+        Some("self-hosted") => Some(ProviderChoice::SelfHosted),
+        _ => None,
+    }
+}
+
 /// Resolve only the member's exact private state folder, without touching the filesystem.
 pub fn private_state_dir(member: &Member, home: &Path) -> Option<PathBuf> {
     let path = match member.state_dir.strip_prefix("~/") {
@@ -158,6 +173,13 @@ fn validate_config(value: &Value, source: &str) -> Result<()> {
     {
         return Err(invalid(
             ": weekly_learning must be {\"computer\": \"<the computer's name>\"}",
+        ));
+    }
+    if let Some(provider) = object.get("provider")
+        && !matches!(provider.as_str(), Some("claude-code" | "self-hosted"))
+    {
+        return Err(invalid(
+            ": provider must be \"claude-code\" or \"self-hosted\"",
         ));
     }
     if let Some(ceilings) = object.get("ceilings") {
@@ -231,6 +253,12 @@ pub fn read_member(path: &Path) -> Result<Member> {
         if extra.get("weekly_learning").is_some() {
             return Err(Error::Invalid(
                 "member config: private.json: weekly_learning goes in member.json, not private.json".into(),
+            ));
+        }
+        if extra.get("provider").is_some() {
+            return Err(Error::Invalid(
+                "member config: private.json: provider goes in member.json, not private.json"
+                    .into(),
             ));
         }
         if extra.get("ceilings").is_some() {
@@ -312,6 +340,81 @@ mod tests {
     };
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn provider_choice_reads_extra_or_is_absent() {
+        let mut member = Member::from_value(config(), "fixture").unwrap();
+        assert_eq!(provider_choice(&member), None);
+        for (value, choice) in [
+            ("claude-code", ProviderChoice::ClaudeCode),
+            ("self-hosted", ProviderChoice::SelfHosted),
+        ] {
+            member.extra.insert("provider".into(), json!(value));
+            assert_eq!(provider_choice(&member), Some(choice));
+        }
+        for value in [json!("claude"), json!(1), json!(null), json!({})] {
+            member.extra.insert("provider".into(), value);
+            assert_eq!(provider_choice(&member), None);
+        }
+    }
+
+    #[test]
+    fn provider_accepts_each_choice_and_preserves_it() {
+        for choice in ["claude-code", "self-hosted"] {
+            let scratch = Scratch::new();
+            let path = scratch.path().join("member.json");
+            let mut value = config();
+            value["provider"] = json!(choice);
+            fs::write(&path, to_python_json(&value).unwrap()).unwrap();
+            let member = read_member(&path).unwrap();
+            assert_eq!(member.extra["provider"], value["provider"]);
+            write_member(&path, &member).unwrap();
+            let written: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(written["provider"], value["provider"]);
+        }
+    }
+
+    #[test]
+    fn provider_refuses_unknown_values_and_wrong_types() {
+        for setting in [
+            json!("claude"),
+            json!("openai"),
+            json!(""),
+            json!(1),
+            json!(null),
+            json!({}),
+        ] {
+            let mut value = config();
+            value["provider"] = setting;
+            let result = Member::from_value(value, "fixture");
+            assert!(result.is_err(), "invalid provider was accepted");
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "member config: fixture: provider must be \"claude-code\" or \"self-hosted\""
+            );
+        }
+    }
+
+    #[test]
+    fn private_json_cannot_supply_provider() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("member.json");
+        fs::write(&path, to_python_json(&config()).unwrap()).unwrap();
+        fs::write(
+            scratch.path().join("private.json"),
+            r#"{"provider":"self-hosted"}"#,
+        )
+        .unwrap();
+        let result = read_member(&path);
+        assert!(
+            result.is_err(),
+            "private.json was allowed to choose the provider"
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "member config: private.json: provider goes in member.json, not private.json"
+        );
+    }
 
     #[test]
     fn weekly_learning_computer_reads_extra_or_is_absent() {

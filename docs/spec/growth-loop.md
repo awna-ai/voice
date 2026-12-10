@@ -356,6 +356,28 @@ check leaves the file and approvals unchanged.
 An approval still has to be tested with `voice refresh apply <MEMBER_DIR> <CHANGE>`
 before the assistant learns it. The app's buttons are separate work.
 
+## Which provider the growth steps use
+
+The app's growth steps (drafting a change, testing it, the weekly test and a
+practice round) run on the provider the assistant's `member.json` names:
+
+```json
+{"provider": "self-hosted"}
+```
+
+- `"claude-code"`: Claude Code, as before. If the assistant also has a model server
+  set up, a step whose data may not go to Claude Code goes to the server.
+- `"self-hosted"`: the model server set up with `voice self-hosted set`. Voice never
+  looks for, checks or runs Claude Code. With no server set up, the step stops and
+  says so.
+- No setting: Claude Code when Voice finds it on this computer, otherwise the model
+  server when one is set up, otherwise the step stops because Claude Code wasn't found.
+
+Any other value makes the assistant's settings unreadable. The setting belongs only
+in `member.json`; `private.json` may not hold it. Asking the assistant, panels,
+building and the `voice` command still use Claude Code first; they follow this
+setting in later work.
+
 ## Weekly learning on one computer
 
 An assistant can draft a change once a week while Voice runs. Name the one computer

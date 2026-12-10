@@ -1,7 +1,8 @@
 //! Reports and the approved, measured growth loop at the app boundary.
 use crate::{
-    assistants::{claude_message, home},
+    assistants::home,
     building::{call_failure, open, spend},
+    chosen,
     dto::*,
     history::{FIND, PERMISSION, count, failure, locked, readable},
 };
@@ -10,11 +11,7 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
-use voice_agent::{
-    claude,
-    guard::{self, Guard},
-    self_hosted::SelfHosted,
-};
+use voice_agent::{claude, guard::Guard};
 use voice_build::{interview, report};
 use voice_core::ceilings::Ceilings;
 use voice_core::{assistants, error::Error, member::Member};
@@ -264,16 +261,12 @@ pub fn draft_refresh_in(
 ) -> Result<RefreshDrafted> {
     let member = readable(home, &request.slug)?;
     let filters = Filters::compile(&member.filters).map_err(|_| failure(REVIEW_SETTINGS))?;
-    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
-    let ready = claude
-        .check(home)
-        .map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let chosen = chosen::choose(home, path, fallbacks, &member, REVIEW_SETTINGS)?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        chosen.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(REVIEW_SETTINGS))?,
     );
-    let session = open(home, &request.slug, ready.subscription)?;
+    let session = open(home, &request.slug, chosen.subscription)?;
     if !crate::read_consent(home, &request.slug).agreed {
         return Err(failure(PERMISSION));
     }
@@ -302,7 +295,7 @@ pub fn draft_refresh_in(
             refresh::Proposed::Nothing => None,
             refresh::Proposed::Drafted(p) => Some(change(p, false)),
         },
-        spend: spend(&session, ready.subscription)?,
+        spend: spend(&session, chosen.subscription)?,
     })
 }
 pub fn backtest_refresh_in(
@@ -313,16 +306,12 @@ pub fn backtest_refresh_in(
 ) -> Result<RefreshDrafted> {
     let member = readable(home, &request.slug)?;
     let filters = Filters::compile(&member.filters).map_err(|_| failure(REVIEW_SETTINGS))?;
-    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
-    let ready = claude
-        .check(home)
-        .map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let chosen = chosen::choose(home, path, fallbacks, &member, REVIEW_SETTINGS)?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        chosen.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(REVIEW_SETTINGS))?,
     );
-    let session = open(home, &request.slug, ready.subscription)?;
+    let session = open(home, &request.slug, chosen.subscription)?;
     if !crate::read_consent(home, &request.slug).agreed {
         return Err(failure(PERMISSION));
     }
@@ -357,7 +346,7 @@ pub fn backtest_refresh_in(
             | backtest::Backtested::Unchanged
             | backtest::Backtested::Declined => None,
         },
-        spend: spend(&session, ready.subscription)?,
+        spend: spend(&session, chosen.subscription)?,
     })
 }
 pub fn practice_draft_in(
@@ -368,16 +357,12 @@ pub fn practice_draft_in(
 ) -> Result<Option<String>> {
     let member = readable(home, &request.slug)?;
     let _filters = Filters::compile(&member.filters).map_err(|_| failure(REVIEW_SETTINGS))?;
-    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
-    let ready = claude
-        .check(home)
-        .map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let chosen = chosen::choose(home, path, fallbacks, &member, REVIEW_SETTINGS)?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        chosen.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(REVIEW_SETTINGS))?,
     );
-    let session = open(home, &request.slug, ready.subscription)?;
+    let session = open(home, &request.slug, chosen.subscription)?;
     if !crate::read_consent(home, &request.slug).agreed {
         return Err(failure(PERMISSION));
     }
@@ -495,16 +480,12 @@ pub fn apply_refresh_in(
 ) -> Result<RefreshApplied> {
     let member = readable(home, &request.slug)?;
     let filters = Filters::compile(&member.filters).map_err(|_| failure(REVIEW_SETTINGS))?;
-    let claude = claude::find_in(home, path, fallbacks).map_err(|e| failure(&claude_message(e)))?;
-    let ready = claude
-        .check(home)
-        .map_err(|e| failure(&claude_message(e)))?;
-    let server = SelfHosted::load(home, &request.slug).map_err(|_| failure(REVIEW_SETTINGS))?;
+    let chosen = chosen::choose(home, path, fallbacks, &member, REVIEW_SETTINGS)?;
     let guard = Guard::new(
-        guard::providers(&claude, server.as_ref()),
+        chosen.providers(),
         Ceilings::for_member(&member).map_err(|_| failure(REVIEW_SETTINGS))?,
     );
-    let session = open(home, &request.slug, ready.subscription)?;
+    let session = open(home, &request.slug, chosen.subscription)?;
     if !crate::read_consent(home, &request.slug).agreed {
         return Err(failure(PERMISSION));
     }
@@ -534,7 +515,7 @@ pub fn apply_refresh_in(
         &request.id,
         &store::utc_now,
         &mut |line| {
-            if let Ok(now) = spend(&session, ready.subscription) {
+            if let Ok(now) = spend(&session, chosen.subscription) {
                 last_spend = now;
             }
             progress(BuildProgress {
@@ -563,7 +544,7 @@ pub fn apply_refresh_in(
     Ok(RefreshApplied {
         kept: finished.outcome == KeepOrRevert::Keep,
         reason: apply::reason(&measured.measurement),
-        spend: spend(&session, ready.subscription).unwrap_or(last_spend),
+        spend: spend(&session, chosen.subscription).unwrap_or(last_spend),
     })
 }
 pub fn show_report(request: SlugRequest) -> Result<ReportView> {
