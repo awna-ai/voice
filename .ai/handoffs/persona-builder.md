@@ -17,7 +17,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   practice and apply use it; `weekly.rs` is unchanged (it calls those four). `docs/spec/growth-loop.md` gains *Which
   provider the growth steps use*. Brief: `plans/briefs/PG1a-chosen-provider.md`.
 - **Who built it:** Codex, from the brief, plus three fix-ups: one line (the fake server's accepted socket inherited
-  the listener's non-blocking mode on macOS) and four tests from the Verifier's should-fix. Her sandbox could not open
+  the listener's non-blocking mode on macOS) and four tests for the Verifier's should-fix (three cover its branches, one the chosen Claude Code with neither). Her sandbox could not open
   sockets, so I ran the API tests. I wrote the spec paragraph.
 - **Tests (red first):** twelve in `builder/api/tests/review.rs` with a fake model server that answers through the
   existing Python stubs, and four in `member.rs`. Against the old `review.rs` the five behaviour tests failed on their
@@ -27,8 +27,8 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Mutants:** 8 of 8 killed with `mutate-check.sh`: the self-hosted branch skipped, a chosen Claude Code falling
   back to the server, the server put first, the subscription flag set on the server path, the not-installed test
   inverted, any provider string accepted, `provider` allowed in `private.json`, and the not-installed guard dropped (so any find error fell back to the server).
-- **Verified:** `cargo test --locked -p voice-api --test review` 36/36 after the fix-ups (32/32 before them, and 35/35 with
-  `--features claude-subscription`), `cargo test --locked -p voice-core member` 50/50, `cargo fmt --check`; the full
+- **Verified:** `cargo test --locked -p voice-api --test review` 36/36 after the fix-ups (32/32 before them), 39/39 with
+  `--features claude-subscription` (35/35 before them), `cargo test --locked -p voice-core member` 50/50, `cargo fmt --check`; the full
   `bash scripts/ci-local.sh` runs as the land's gate.
 - **Security review:** the diff of the first two commits (`builder/` 5 files, the brief, the spec): no critical, high or
   medium findings. Two lows accepted: ask, panels, building and the CLI still ignore the setting (the spec says so;
