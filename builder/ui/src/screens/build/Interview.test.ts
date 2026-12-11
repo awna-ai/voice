@@ -102,3 +102,11 @@ it('explains how twenty questions fill out a short history', async () => {
   await flushPromises()
   expect(wrapper.findAll('p')[0]!.text()).toBe('Your history holds 10 answered questions. It takes about 150 to know you well, so Voice asks you twenty questions about your work to fill it out.')
 })
+
+
+it('uses provider-neutral words when drafting fails', async () => {
+  const wrapper = screen(Interview, fakeBackend({ draftInterview: vi.fn().mockRejectedValue(new Error('private path')) }), { slug: 'example' })
+  await flushPromises()
+  await button(wrapper, 'Draft the questions').trigger('click'); await flushPromises()
+  expect(wrapper.get('.alert-danger').text()).toBe("The drafted questions didn't fit, twice, so none were saved. Try again.")
+})

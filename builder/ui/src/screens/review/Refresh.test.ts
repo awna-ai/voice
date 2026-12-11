@@ -103,7 +103,7 @@ it.each(['draft', 'answer'] as const)('shows the safe %s fallback', async action
   const backend = fakeBackend({ draftRefresh: vi.fn().mockRejectedValue(new Error('private path')), answerRefresh: vi.fn().mockRejectedValue(new Error('private path')) })
   const wrapper = screen(Refresh, backend, { slug: 'example', status: action === 'draft' ? status : { ...status, change } })
   await button(wrapper, action === 'draft' ? 'Draft a change' : 'Approve').trigger('click'); await flushPromises()
-  expect(wrapper.get('.alert-danger').text()).toBe(action === 'draft' ? "Claude's draft didn't fit, twice, so nothing was saved. Try again." : "Voice couldn't save your answer. Check there's space on this computer, then try again.")
+  expect(wrapper.get('.alert-danger').text()).toBe(action === 'draft' ? "The draft didn't fit, twice, so nothing was saved. Try again." : "Voice couldn't save your answer. Check there's space on this computer, then try again.")
 })
 it('shows nothing new as information after a previous kept change', async () => {
   const backend = fakeBackend({

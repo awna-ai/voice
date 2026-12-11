@@ -117,6 +117,8 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     spendToday: vi.fn().mockResolvedValue({ spentUsd: 0, dailyCapUsd: 50, usage: null }),
     spendingLimit: vi.fn().mockResolvedValue({ dailyUsd: 50, callUsd: 5 }),
     setSpendingLimit: vi.fn().mockImplementation(async request => ({ dailyUsd: request.dailyUsd, callUsd: request.callUsd })),
+    assistantProvider: vi.fn().mockResolvedValue({ chosen: null, inUse: 'claude-code', server: null }),
+    setAssistantProvider: vi.fn().mockImplementation(async request => ({ chosen: request.provider, inUse: request.provider, server: null })),
     interviewStatus: vi.fn().mockResolvedValue({ answered: 0, thinBelow: 150, thinKinds: [], questions: [], answers: [], kept: false }),
     draftInterview: vi.fn().mockResolvedValue({ answered: 0, thinBelow: 150, thinKinds: [], questions: [], answers: [], kept: false }),
     saveInterviewAnswers: vi.fn().mockResolvedValue({ answered: 0, thinBelow: 150, thinKinds: [], questions: [], answers: [], kept: false }),

@@ -138,15 +138,15 @@ it('keeps save enabled for unchanged amounts without decimal places', async () =
 it('explains the account, daily use and provider choice while checking and after loading', async () => {
   const check = deferred<ClaudeStatus>()
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockReturnValue(check.promise) }), { assistant })
-  const card = wrapper.findAll('.card')[0]!
+  const card = wrapper.findAll('.card')[1]!
   expect(card.text()).toContain('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses.')
   expect(card.text()).toContain('It checks that now, and you set how much it may use in a day.')
-  const explanation = "Voice never sees your password: you sign in on Anthropic's own page. Its sign-in is separate from the Claude app and from the Claude Code you use yourself. Claude is the only choice for now. Other AI providers come later."
+  const explanation = "Voice never sees your password: you sign in on Anthropic's own page. Its sign-in is separate from the Claude app and from the Claude Code you use yourself."
   expect(card.get('p.text-secondary.mt-3.mb-0').text()).toBe(explanation)
   expect(card.text()).toContain("Voice never sees your password: you sign in on Anthropic's own page.")
-  expect(card.text()).toContain('Claude is the only choice for now.')
-  expect(card.text()).toContain('Other AI providers come later.')
-  expect(wrapper.findAll('.card')[1]!.text()).not.toContain(explanation)
+  expect(card.text()).not.toContain('Claude is the only choice for now.')
+  expect(card.text()).not.toContain('Other AI providers come later.')
+  expect(wrapper.findAll('.card')[2]!.text()).not.toContain(explanation)
   check.resolve({ ready: true, subscription: false, message: 'Ready.', note: null, canSignIn: false, canSignInWithSubscription: false, consoleTakesKey: false })
   await flushPromises()
   expect(card.get('p.text-secondary.mt-3.mb-0').text()).toBe(explanation)
@@ -376,7 +376,7 @@ it('uses the backend sign-out confirmation instead of keeping its own sentence',
 it('shows no daily limit or dollars for a ready subscription', async () => {
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockResolvedValue({ ready: true, subscription: true, message: 'Ready.', note: null, canSignIn: false, canSignInWithSubscription: false, consoleTakesKey: false }) }), { assistant })
   await flushPromises()
-  const card = wrapper.findAll('section')[1]!
+  const card = wrapper.findAll('section')[2]!
   expect(card.findAll('p').map(p => p.text())).toEqual(["Signed in with your Claude subscription, Voice has no daily limit: it stops for the day when Claude Code says your plan is nearly used up, and leaves the rest for you. The daily limit is for an Anthropic Console sign-in only."])
   expect(card.find('input').exists()).toBe(false)
   expect(card.text()).not.toContain('$')
@@ -405,7 +405,7 @@ it('shows dollar fields for a subscription that is not ready', async () => {
 it('explains a ready subscription in exactly one first paragraph without Console or daily-limit words', async () => {
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockResolvedValue({ ...signedOut, ready: true, subscription: true }) }), { assistant })
   await flushPromises()
-  const card = wrapper.findAll('.card')[0]!
+  const card = wrapper.findAll('.card')[1]!
   expect(card.findAll('h2 + p')).toHaveLength(1)
   expect(card.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Claude subscription, so what it does uses your plan.')
   expect(card.text()).not.toContain('Anthropic Console account')
@@ -415,26 +415,26 @@ it('explains a ready subscription in exactly one first paragraph without Console
 it('keeps the exact first paragraph for a ready Console sign-in', async () => {
   const wrapper = screen(ConnectClaude, fakeBackend(), { assistant })
   await flushPromises()
-  expect(wrapper.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
+  expect(wrapper.findAll('.card')[1]!.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
 })
 
 it('keeps the exact first paragraph for a subscription that is not ready', async () => {
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockResolvedValue({ ...signedOut, subscription: true }) }), { assistant })
   await flushPromises()
-  expect(wrapper.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
+  expect(wrapper.findAll('.card')[1]!.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
 })
 
 it('keeps the Console first paragraph while checking and changes it after a ready subscription resolves', async () => {
   const pending = deferred<ClaudeStatus>()
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockReturnValue(pending.promise) }), { assistant })
-  expect(wrapper.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
+  expect(wrapper.findAll('.card')[1]!.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
   pending.resolve({ ...signedOut, ready: true, subscription: true }); await flushPromises()
-  expect(wrapper.findAll('.card')[0]!.findAll('h2 + p')).toHaveLength(1)
-  expect(wrapper.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Claude subscription, so what it does uses your plan.')
+  expect(wrapper.findAll('.card')[1]!.findAll('h2 + p')).toHaveLength(1)
+  expect(wrapper.findAll('.card')[1]!.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Claude subscription, so what it does uses your plan.')
 })
 
 const keyStatus = { ...signedOut, consoleTakesKey: true }
-const keyFooter = "Voice never sees your password. It keeps your Anthropic Console API key in this computer's password store and gives it only to Claude Code. Its sign-in is separate from the Claude app and from the Claude Code you use yourself. Claude is the only choice for now. Other AI providers come later."
+const keyFooter = "Voice never sees your password. It keeps your Anthropic Console API key in this computer's password store and gives it only to Claude Code. Its sign-in is separate from the Claude app and from the Claude Code you use yourself."
 it('offers a password key field instead of Console sign-in on a Mac', async () => {
   const backend = fakeBackend({ claudeCheck: vi.fn().mockResolvedValue(keyStatus) })
   const wrapper = screen(ConnectClaude, backend, { assistant })
@@ -500,3 +500,26 @@ it.each(['Check again', 'Sign in with a Claude subscription (testers)'])(
     expect(button(wrapper, 'Save the key').attributes('disabled')).toBeDefined()
   },
 )
+
+
+it('shows the model-server next step without Claude or spending cards', async () => {
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'self-hosted', inUse: 'self-hosted', server: { address: 'http://127.0.0.1:11434/', model: 'example-model', network: false } }) })
+  const wrapper = screen(ConnectClaude, backend, { assistant })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Which AI it uses')
+  expect(wrapper.text()).not.toContain('Connect Claude')
+  expect(wrapper.text()).not.toContain('How much it may use')
+  expect(wrapper.text()).toContain("Your model server runs on your own machines, so there's nothing to sign in to and nothing to pay.")
+  expect(backend.assistantProvider).toHaveBeenCalledExactlyOnceWith({ slug: assistant.slug })
+  await button(wrapper, 'Next: your history').trigger('click')
+  expect(wrapper.emitted('next')).toEqual([[]])
+})
+it('keeps the Claude cards when Claude Code is in use and removes the old footnote', async () => {
+  const wrapper = screen(ConnectClaude, fakeBackend(), { assistant })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Which AI it uses')
+  expect(wrapper.text()).toContain('Connect Claude')
+  expect(wrapper.text()).toContain('How much it may use')
+  expect(wrapper.text()).not.toContain('Claude is the only choice for now.')
+  expect(wrapper.text()).not.toContain('Other AI providers come later.')
+})
