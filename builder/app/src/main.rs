@@ -105,6 +105,8 @@ fn main() {
             commands::spend_today,
             commands::spending_limit,
             commands::set_spending_limit,
+            commands::assistant_provider,
+            commands::set_assistant_provider,
             commands::interview_status,
             commands::draft_interview,
             commands::save_interview_answers,

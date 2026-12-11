@@ -63,6 +63,8 @@
     "allow-spend-today",
     "allow-spending-limit",
     "allow-set-spending-limit",
+    "allow-assistant-provider",
+    "allow-set-assistant-provider",
     "allow-interview-status",
     "allow-draft-interview",
     "allow-save-interview-answers",

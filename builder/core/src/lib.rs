@@ -26,6 +26,7 @@ pub mod json;
 pub mod member;
 pub mod old_files;
 pub mod pack;
+pub mod provider_setting;
 pub mod replace_old;
 pub mod template;
 

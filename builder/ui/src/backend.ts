@@ -62,6 +62,8 @@ import type { TurnOffRequest } from './types/generated/TurnOffRequest'
 import type { ClaudeAiFiles } from './types/generated/ClaudeAiFiles'
 import type { ForgetPreview } from './types/generated/ForgetPreview'
 import type { ForgetRequest } from './types/generated/ForgetRequest'
+import type { ProviderSetting } from './types/generated/ProviderSetting'
+import type { ProviderRequest } from './types/generated/ProviderRequest'
 import type { SpendingLimit } from './types/generated/SpendingLimit'
 import type { SpendingLimitRequest } from './types/generated/SpendingLimitRequest'
 import type { Spend } from './types/generated/Spend'
@@ -149,6 +151,8 @@ export interface Backend {
   spendToday(request: SlugRequest): Promise<Spend>
   spendingLimit(request: SlugRequest): Promise<SpendingLimit>
   setSpendingLimit(request: SpendingLimitRequest): Promise<SpendingLimit>
+  assistantProvider(request: SlugRequest): Promise<ProviderSetting>
+  setAssistantProvider(request: ProviderRequest): Promise<ProviderSetting>
   interviewStatus(request: SlugRequest): Promise<InterviewStatus>
   draftInterview(request: DraftInterviewRequest): Promise<InterviewStatus>
   saveInterviewAnswers(request: InterviewAnswersRequest): Promise<InterviewStatus>

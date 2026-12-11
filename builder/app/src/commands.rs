@@ -370,6 +370,20 @@ pub fn set_spending_limit(
 }
 
 #[tauri::command(async)]
+pub fn assistant_provider(
+    request: voice_api::dto::SlugRequest,
+) -> Result<voice_api::dto::ProviderSetting, voice_api::dto::Failure> {
+    voice_api::assistant_provider(request)
+}
+
+#[tauri::command(async)]
+pub fn set_assistant_provider(
+    request: voice_api::dto::ProviderRequest,
+) -> Result<voice_api::dto::ProviderSetting, voice_api::dto::Failure> {
+    voice_api::set_assistant_provider(request)
+}
+
+#[tauri::command(async)]
 pub fn interview_status(
     request: voice_api::dto::SlugRequest,
 ) -> Result<voice_api::dto::InterviewStatus, voice_api::dto::Failure> {

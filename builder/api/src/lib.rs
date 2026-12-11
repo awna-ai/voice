@@ -34,6 +34,9 @@ pub use history::*;
 pub mod use_it;
 pub use use_it::*;
 
+pub mod provider_setting;
+pub use provider_setting::*;
+
 pub mod building;
 pub use building::*;
 

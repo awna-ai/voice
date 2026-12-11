@@ -60,6 +60,8 @@ pub const COMMANDS: &[&str] = &[
     "spend_today",
     "spending_limit",
     "set_spending_limit",
+    "assistant_provider",
+    "set_assistant_provider",
     "interview_status",
     "draft_interview",
     "save_interview_answers",

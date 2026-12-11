@@ -103,6 +103,8 @@ fn lockdown_1_command_lists_agree_in_order() {
             "spend_today",
             "spending_limit",
             "set_spending_limit",
+            "assistant_provider",
+            "set_assistant_provider",
             "interview_status",
             "draft_interview",
             "save_interview_answers",

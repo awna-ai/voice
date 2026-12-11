@@ -28,6 +28,7 @@ mod assistants;
 mod calendar;
 mod growth;
 mod panel;
+mod provider;
 mod radio;
 mod record;
 mod roles;
@@ -508,6 +509,11 @@ enum Command {
     SelfHosted {
         #[command(subcommand)]
         command: SelfHostedCommand,
+    },
+    /// Show or choose which AI this assistant uses
+    Provider {
+        #[command(subcommand)]
+        command: provider::ProviderCommand,
     },
     /// Show or set how much building this assistant may use.
     Limit {
@@ -3385,6 +3391,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode> {
         }) => ask::run(member_dir, question_file, capabilities),
         Some(Command::Audit { command }) => audit(command),
         Some(Command::SelfHosted { command }) => self_hosted(command),
+        Some(Command::Provider { command }) => provider::run(command),
         Some(Command::Limit { command }) => match command {
             LimitCommand::Show { member_dir } => limit_show(member_dir),
             LimitCommand::Set {

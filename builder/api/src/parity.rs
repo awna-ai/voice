@@ -217,6 +217,14 @@ pub const PARITY: &[Parity] = &[
         cli: &[&["limit", "set"]],
     },
     Parity {
+        app: "assistant_provider",
+        cli: &[&["provider", "show"]],
+    },
+    Parity {
+        app: "set_assistant_provider",
+        cli: &[&["provider", "set"]],
+    },
+    Parity {
         app: "interview_status",
         cli: &[&["interview", "draft"]],
     },

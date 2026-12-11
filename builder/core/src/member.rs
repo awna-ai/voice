@@ -120,11 +120,24 @@ pub enum ProviderChoice {
     SelfHosted,
 }
 
+impl ProviderChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::SelfHosted => "self-hosted",
+        }
+    }
+}
+
 /// The provider this assistant's `member.json` names, if any. `read_member` has validated it.
 pub fn provider_choice(member: &Member) -> Option<ProviderChoice> {
     match member.extra.get("provider").and_then(Value::as_str) {
-        Some("claude-code") => Some(ProviderChoice::ClaudeCode),
-        Some("self-hosted") => Some(ProviderChoice::SelfHosted),
+        Some(value) if value == ProviderChoice::ClaudeCode.as_str() => {
+            Some(ProviderChoice::ClaudeCode)
+        }
+        Some(value) if value == ProviderChoice::SelfHosted.as_str() => {
+            Some(ProviderChoice::SelfHosted)
+        }
         _ => None,
     }
 }

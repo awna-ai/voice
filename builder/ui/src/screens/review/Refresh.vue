@@ -39,7 +39,7 @@ async function draft() {
     if (result.change) await reload()
     else outcome.value = "There's nothing new to learn from yet. Keep answering your assistant, then try again."
   } catch (failure) {
-    error.value = failureMessage(failure, "Claude's draft didn't fit, twice, so nothing was saved. Try again.")
+    error.value = failureMessage(failure, "The draft didn't fit, twice, so nothing was saved. Try again.")
   } finally {
     busy.value = false
     drafting.value = false

@@ -258,6 +258,44 @@ pub const BAD_SERVER_URL: &str = "A model server's address looks like http://192
 pub const BAD_SERVER_MODEL: &str = "A model's name is letters and digits, and may have . _ - : / or @ in it, up to 128 in all, like qwen3:8b.";
 pub const NO_STATE_FOR_SERVER: &str = "This assistant has no private folder yet, so there's nowhere to keep its model server. Run `voice consent agree` first.";
 pub const NO_SERVER: &str = "No model server is set up for this assistant, so a step with data you keep on your own machines doesn't run.";
+pub const SET_UP_SERVER_FIRST: &str = "No model server is set up for this assistant yet. Set one up with `voice self-hosted set`, then choose it.";
+pub const NO_PROVIDER_CHOSEN: &str =
+    "You haven't chosen, and this assistant has neither Claude Code nor a model server to use.";
+
+pub fn provider_name(choice: voice_core::member::ProviderChoice) -> &'static str {
+    match choice {
+        voice_core::member::ProviderChoice::ClaudeCode => "Claude Code",
+        voice_core::member::ProviderChoice::SelfHosted => "your model server",
+    }
+}
+
+pub fn provider_shown(
+    chosen: Option<voice_core::member::ProviderChoice>,
+    in_use: Option<voice_core::member::ProviderChoice>,
+) -> String {
+    match (chosen, in_use) {
+        (Some(_), Some(in_use)) => {
+            format!(
+                "This assistant uses {}, as you chose.",
+                provider_name(in_use)
+            )
+        }
+        (None, Some(in_use)) => format!(
+            "You haven't chosen, so this assistant uses {}: Claude Code when it's on this computer, else your model server.",
+            provider_name(in_use)
+        ),
+        (None, None) => NO_PROVIDER_CHOSEN.into(),
+        (Some(chosen), None) => format!(
+            "This assistant is set to use {}, but it isn't available.",
+            provider_name(chosen)
+        ),
+    }
+}
+
+pub fn provider_saved(choice: voice_core::member::ProviderChoice) -> String {
+    format!("Saved. This assistant now uses {}.", provider_name(choice))
+}
+
 pub const SELF_HOSTED_HINT: &str = "To run it without the data leaving your machines, set up a model server with `voice self-hosted set`.";
 /// Every fixed sentence a model-server call can fail with, for callers that pass only known
 /// sentences on to a person.

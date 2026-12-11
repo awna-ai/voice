@@ -4,11 +4,17 @@ import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import type { Assistant } from '../types/generated/Assistant'
 import type { SpendingLimit } from '../types/generated/SpendingLimit'
+import ProviderChoice from './connect/ProviderChoice.vue'
+import type { ProviderSetting } from '../types/generated/ProviderSetting'
 import type { ClaudeStatus } from '../types/generated/ClaudeStatus'
 
 const props = defineProps<{ assistant: Assistant }>()
 const emit = defineEmits<{ next: [] }>()
 const backend = useBackend()
+const provider = ref<ProviderSetting>()
+function showProvider(answer: ProviderSetting) {
+  provider.value = answer
+}
 const status = ref<ClaudeStatus>()
 const loading = ref(true)
 const signingIn = ref(false)
@@ -180,7 +186,15 @@ onMounted(loadLimit)
 </script>
 
 <template>
-  <section class="card">
+  <ProviderChoice :assistant="assistant" @loaded="showProvider" @changed="showProvider" />
+  <section v-if="provider?.inUse === 'self-hosted'" class="card mt-3">
+    <div class="card-body p-5">
+      <p>Your model server runs on your own machines, so there's nothing to sign in to and nothing to pay.</p>
+      <button type="button" class="btn btn-primary" @click="emit('next')">Next: your history</button>
+    </div>
+  </section>
+  <template v-else>
+  <section class="card mt-3">
     <div class="card-body p-5">
       <h2 class="mb-3">Connect Claude</h2>
       <p v-if="status?.ready && status.subscription">Voice works through your own Claude Code, signed in with your own Claude subscription, so what it does uses your plan.</p>
@@ -214,8 +228,8 @@ onMounted(loadLimit)
           <button type="button" :class="status.canSignIn ? 'btn btn-outline-secondary ms-2' : 'btn btn-primary'" @click="check">Check again</button>
         </template>
       </template>
-      <p v-if="status?.consoleTakesKey" class="text-secondary mt-3 mb-0">Voice never sees your password. It keeps your Anthropic Console API key in this computer's password store and gives it only to Claude Code. Its sign-in is separate from the Claude app and from the Claude Code you use yourself. Claude is the only choice for now. Other AI providers come later.</p>
-      <p v-else class="text-secondary mt-3 mb-0">Voice never sees your password: you sign in on Anthropic's own page. Its sign-in is separate from the Claude app and from the Claude Code you use yourself. Claude is the only choice for now. Other AI providers come later.</p>
+      <p v-if="status?.consoleTakesKey" class="text-secondary mt-3 mb-0">Voice never sees your password. It keeps your Anthropic Console API key in this computer's password store and gives it only to Claude Code. Its sign-in is separate from the Claude app and from the Claude Code you use yourself.</p>
+      <p v-else class="text-secondary mt-3 mb-0">Voice never sees your password: you sign in on Anthropic's own page. Its sign-in is separate from the Claude app and from the Claude Code you use yourself.</p>
     </div>
   </section>
   <section class="card mt-3">
@@ -252,4 +266,5 @@ onMounted(loadLimit)
       </template>
     </div>
   </section>
+  </template>
 </template>

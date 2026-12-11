@@ -48,7 +48,7 @@ async function draft(replace: boolean) {
     adopt(await backend.draftInterview({ slug: props.slug, replace }))
     replacing.value = false
   } catch (failure) {
-    error.value = failureMessage(failure, "Claude drafted questions that didn't fit, twice, so none were saved. Try again.")
+    error.value = failureMessage(failure, "The drafted questions didn't fit, twice, so none were saved. Try again.")
   } finally {
     busy.value = false
     drafting.value = false
