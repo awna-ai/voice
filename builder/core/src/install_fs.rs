@@ -90,7 +90,7 @@ pub(super) fn check_temporary(path: &Path, record: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8], mode: u32, record: bool) -> Result<()> {
+fn atomic_write(path: &Path, bytes: &[u8], mode: u32, record: bool) -> Result<()> {
     refuse_symlink(path)?;
     let temporary = temporary_path(path, record);
     refuse_symlink(&temporary)?;

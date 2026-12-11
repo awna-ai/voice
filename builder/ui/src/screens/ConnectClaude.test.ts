@@ -2,11 +2,13 @@ import { flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { assistant, button, deferred, fakeBackend, screen } from '../test-support'
 import ConnectClaude from './ConnectClaude.vue'
+import ProviderChoice from './connect/ProviderChoice.vue'
+import type { ProviderSetting } from '../types/generated/ProviderSetting'
 import type { ClaudeStatus } from '../types/generated/ClaudeStatus'
 
 it('announces checking and shows ready with its note', async () => {
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockResolvedValue({ ready: true, subscription: false, message: 'Ready.', note: 'API key is set.', canSignIn: false, canSignInWithSubscription: false, consoleTakesKey: false }) }), { assistant })
-  expect(wrapper.get('[role="status"]').text()).toBe('Checking Claude Code…')
+  expect(wrapper.text()).toContain('Reading which AI this assistant uses…')
   await flushPromises()
   expect(wrapper.get('.alert-success').text()).toBe('Ready.')
   expect(wrapper.get('.text-secondary').text()).toBe('API key is set.')
@@ -138,6 +140,7 @@ it('keeps save enabled for unchanged amounts without decimal places', async () =
 it('explains the account, daily use and provider choice while checking and after loading', async () => {
   const check = deferred<ClaudeStatus>()
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockReturnValue(check.promise) }), { assistant })
+  await flushPromises()
   const card = wrapper.findAll('.card')[1]!
   expect(card.text()).toContain('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses.')
   expect(card.text()).toContain('It checks that now, and you set how much it may use in a day.')
@@ -427,6 +430,7 @@ it('keeps the exact first paragraph for a subscription that is not ready', async
 it('keeps the Console first paragraph while checking and changes it after a ready subscription resolves', async () => {
   const pending = deferred<ClaudeStatus>()
   const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockReturnValue(pending.promise) }), { assistant })
+  await flushPromises()
   expect(wrapper.findAll('.card')[1]!.get('h2 + p').text()).toBe('Voice works through your own Claude Code, signed in with your own Anthropic Console account, which is billed for what it uses. It checks that now, and you set how much it may use in a day.')
   pending.resolve({ ...signedOut, ready: true, subscription: true }); await flushPromises()
   expect(wrapper.findAll('.card')[1]!.findAll('h2 + p')).toHaveLength(1)
@@ -522,4 +526,63 @@ it('keeps the Claude cards when Claude Code is in use and removes the old footno
   expect(wrapper.text()).toContain('How much it may use')
   expect(wrapper.text()).not.toContain('Claude is the only choice for now.')
   expect(wrapper.text()).not.toContain('Other AI providers come later.')
+})
+
+const providerServer = { address: 'http://127.0.0.1:11434/', model: 'example-model', network: false }
+it.each(['self-hosted', 'claude-code', null] as const)('starts Claude checks only for choice %s', async chosen => {
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen, inUse: 'self-hosted', server: providerServer }) })
+  const wrapper = screen(ConnectClaude, backend, { assistant })
+  await flushPromises()
+  expect(backend.claudeCheck).toHaveBeenCalledTimes(chosen === 'self-hosted' ? 0 : 1)
+  expect(backend.spendingLimit).toHaveBeenCalledTimes(chosen === 'self-hosted' ? 0 : 1)
+  expect(wrapper.text().includes('Connect Claude')).toBe(chosen !== 'self-hosted')
+  expect(wrapper.text().includes('Your model server runs')).toBe(chosen === 'self-hosted')
+})
+it('waits for the provider read before showing either section or checking Claude', async () => {
+  const pending = deferred<ProviderSetting>()
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockReturnValue(pending.promise) })
+  const wrapper = screen(ConnectClaude, backend, { assistant })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Connect Claude')
+  expect(wrapper.text()).not.toContain('How much it may use')
+  expect(wrapper.text()).not.toContain('Your model server runs')
+  expect(backend.claudeCheck).not.toHaveBeenCalled()
+  expect(backend.spendingLimit).not.toHaveBeenCalled()
+  pending.resolve({ chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer })
+  await flushPromises()
+})
+it('starts checks once when changed moves away from the model server', async () => {
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer }) })
+  const wrapper = screen(ConnectClaude, backend, { assistant })
+  await flushPromises()
+  expect(backend.claudeCheck).not.toHaveBeenCalled()
+  const choice = wrapper.getComponent(ProviderChoice)
+  choice.vm.$emit('changed', { chosen: 'claude-code', inUse: 'claude-code', server: providerServer })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Connect Claude')
+  choice.vm.$emit('changed', { chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer })
+  choice.vm.$emit('changed', { chosen: 'claude-code', inUse: 'claude-code', server: providerServer })
+  await flushPromises()
+  expect(backend.claudeCheck).toHaveBeenCalledTimes(1)
+  expect(backend.spendingLimit).toHaveBeenCalledTimes(1)
+})
+it('shows Claude cards and checks once when the provider read fails', async () => {
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockRejectedValue(new Error('unavailable')) })
+  const wrapper = screen(ConnectClaude, backend, { assistant })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Connect Claude')
+  expect(backend.claudeCheck).toHaveBeenCalledTimes(1)
+  expect(backend.spendingLimit).toHaveBeenCalledTimes(1)
+})
+it('disables provider choices and saving during sign-in', async () => {
+  const pending = deferred<ClaudeStatus>()
+  const wrapper = screen(ConnectClaude, fakeBackend({ claudeCheck: vi.fn().mockResolvedValue(signedOut), claudeSignIn: vi.fn().mockReturnValue(pending.promise) }), { assistant })
+  await flushPromises()
+  await button(wrapper, 'Sign in with Anthropic Console').trigger('click')
+  expect(wrapper.get('fieldset').attributes('disabled')).toBeDefined()
+  for (const radio of wrapper.findAll<HTMLInputElement>('input[type="radio"]')) expect(radio.element.closest('fieldset')?.disabled).toBe(true)
+  expect(button(wrapper, 'Use this').attributes('disabled')).toBeDefined()
+  pending.resolve({ ...signedOut, ready: true })
+  await flushPromises()
+  expect(wrapper.get('fieldset').attributes('disabled')).toBeUndefined()
 })

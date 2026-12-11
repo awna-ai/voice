@@ -1,16 +1,18 @@
 //! Change only the provider in the public member file, never the merged private settings.
 use crate::{
     error::{Error, Result},
-    install_fs::{atomic_write, io},
+    install_fs::io,
     json::to_python_json,
     member::{Member, ProviderChoice},
 };
 use serde_json::Value;
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -51,12 +53,54 @@ pub fn set_provider(member_dir: &Path, choice: ProviderChoice) -> Result<()> {
     object.insert("provider".into(), Value::String(choice.as_str().into()));
     Member::from_value(value.clone(), "member.json")?;
     let text = to_python_json(&value)?;
-    atomic_write(
+    write_member(
         &path,
         text.as_bytes(),
         metadata.permissions().mode() & 0o777,
-        false,
     )
+}
+
+fn temporary_name() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!(
+        ".member.json.voice-{}-{nanos}-{counter}",
+        std::process::id()
+    )
+}
+
+fn write_member(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    let folder = path.parent().expect("member.json has a parent folder");
+    let temporary = folder.join(temporary_name());
+    let mut file = io(
+        &temporary,
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temporary),
+    )?;
+    let result = (|| {
+        io(&temporary, file.write_all(bytes))?;
+        io(
+            &temporary,
+            file.set_permissions(fs::Permissions::from_mode(mode)),
+        )?;
+        io(&temporary, file.sync_all())?;
+        io(path, fs::rename(&temporary, path))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result?;
+    let folder = io(folder, fs::File::open(folder))?;
+    let _ = folder.sync_all();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -183,6 +227,42 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn temporary_name_uses_the_member_sweep_prefix_and_is_unique() {
+        let first = super::temporary_name();
+        assert!(first.starts_with(".member.json.voice-"));
+        assert_ne!(first, super::temporary_name());
+    }
+
+    #[test]
+    fn leaves_no_member_or_claude_temporary_files() {
+        let scratch = Scratch::new();
+        fixture(&scratch);
+        set_provider(scratch.path(), ProviderChoice::ClaudeCode).unwrap();
+        for entry in fs::read_dir(scratch.path()).unwrap() {
+            let name = entry.unwrap().file_name();
+            let name = name.to_str().unwrap();
+            assert!(!name.starts_with(".member.json.voice-"));
+            assert!(!name.starts_with(".CLAUDE.md.voice-"));
+        }
+    }
+
+    #[test]
+    fn an_existing_claude_temporary_file_does_not_block_the_member_write() {
+        let scratch = Scratch::new();
+        fixture(&scratch);
+        let temporary = scratch
+            .path()
+            .join(format!(".CLAUDE.md.voice-{}", std::process::id()));
+        fs::write(&temporary, "kept").unwrap();
+        set_provider(scratch.path(), ProviderChoice::SelfHosted).unwrap();
+        assert_eq!(fs::read_to_string(temporary).unwrap(), "kept");
+        assert_eq!(
+            provider_choice(&read_member(&scratch.path().join("member.json")).unwrap()),
+            Some(ProviderChoice::SelfHosted)
+        );
     }
 
     #[test]

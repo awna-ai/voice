@@ -6,8 +6,8 @@ import type { Assistant } from '../../types/generated/Assistant'
 import type { ProviderKind } from '../../types/generated/ProviderKind'
 import type { ProviderSetting } from '../../types/generated/ProviderSetting'
 
-const props = defineProps<{ assistant: Assistant }>()
-const emit = defineEmits<{ loaded: [setting: ProviderSetting], changed: [setting: ProviderSetting] }>()
+const props = defineProps<{ assistant: Assistant, busy?: boolean }>()
+const emit = defineEmits<{ loaded: [setting: ProviderSetting], changed: [setting: ProviderSetting], unavailable: [] }>()
 const backend = useBackend()
 const setting = ref<ProviderSetting>()
 const pick = ref<ProviderKind | null>(null)
@@ -15,7 +15,7 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const savedMessage = ref('')
-const cannotSave = computed(() => loading.value || saving.value || !setting.value || !pick.value
+const cannotSave = computed(() => props.busy || loading.value || saving.value || !setting.value || !pick.value
   || pick.value === setting.value.chosen || (pick.value === 'self-hosted' && !setting.value.server))
 function name(provider: ProviderKind): string {
   return provider === 'claude-code' ? 'Claude Code' : 'your model server'
@@ -30,6 +30,7 @@ onMounted(async () => {
     show(answer)
     emit('loaded', answer)
   } catch (failure) {
+    emit('unavailable')
     error.value = failureMessage(failure, "Voice couldn't read which AI this assistant uses. Close it and open it again.")
   } finally {
     loading.value = false
@@ -60,7 +61,7 @@ async function save() {
       <h2 id="provider-heading" class="mb-3">Which AI it uses</h2>
       <p v-if="loading">Reading which AI this assistant uses…</p>
       <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
-      <fieldset :disabled="loading || saving || !setting" aria-labelledby="provider-heading">
+      <fieldset :disabled="busy || loading || saving || !setting" aria-labelledby="provider-heading">
         <label class="form-check mb-3">
           <input v-model="pick" class="form-check-input" type="radio" name="provider" value="claude-code" />
           <span class="form-check-label">Claude Code</span>

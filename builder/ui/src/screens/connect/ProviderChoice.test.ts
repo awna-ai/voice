@@ -66,6 +66,7 @@ it('shows the safe load error and keeps saving disabled', async () => {
   const backend = fakeBackend({ assistantProvider: vi.fn().mockRejectedValue(new Error('private path')) })
   const wrapper = screen(ProviderChoice, backend, { assistant })
   await flushPromises()
+  expect(wrapper.emitted('unavailable')).toEqual([[]])
   expect(wrapper.get('.alert-danger').text()).toBe("Voice couldn't read which AI this assistant uses. Close it and open it again.")
   expect(button(wrapper, 'Use this').attributes('disabled')).toBeDefined()
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import type { Assistant } from '../types/generated/Assistant'
@@ -12,8 +12,19 @@ const props = defineProps<{ assistant: Assistant }>()
 const emit = defineEmits<{ next: [] }>()
 const backend = useBackend()
 const provider = ref<ProviderSetting>()
+const providerLoaded = ref(false)
+let claudeStarted = false
 function showProvider(answer: ProviderSetting) {
   provider.value = answer
+  providerReady()
+}
+function providerReady() {
+  providerLoaded.value = true
+  if (provider.value?.chosen !== 'self-hosted' && !claudeStarted) {
+    claudeStarted = true
+    void check()
+    void loadLimit()
+  }
 }
 const status = ref<ClaudeStatus>()
 const loading = ref(true)
@@ -181,19 +192,17 @@ async function saveLimit() {
     savingLimit.value = false
   }
 }
-onMounted(check)
-onMounted(loadLimit)
 </script>
 
 <template>
-  <ProviderChoice :assistant="assistant" @loaded="showProvider" @changed="showProvider" />
-  <section v-if="provider?.inUse === 'self-hosted'" class="card mt-3">
+  <ProviderChoice :assistant="assistant" :busy="signingIn" @unavailable="providerReady" @loaded="showProvider" @changed="showProvider" />
+  <section v-if="provider?.chosen === 'self-hosted'" class="card mt-3">
     <div class="card-body p-5">
       <p>Your model server runs on your own machines, so there's nothing to sign in to and nothing to pay.</p>
       <button type="button" class="btn btn-primary" @click="emit('next')">Next: your history</button>
     </div>
   </section>
-  <template v-else>
+  <template v-else-if="providerLoaded">
   <section class="card mt-3">
     <div class="card-body p-5">
       <h2 class="mb-3">Connect Claude</h2>
