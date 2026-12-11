@@ -2,6 +2,42 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG1d: the app and the CLI show and change an assistant's provider (2026-12-11, lane: V1)
+
+- **Why:** plan PG, step PG1 (split 2026-12-10), after PG1c. PG1a added `member.json`'s `provider` field, but
+  nothing wrote it: a person couldn't see which AI an assistant used or pick their model server.
+- **What:** `voice provider show|set <member_dir> <claude-code|self-hosted>` and the app commands
+  `assistant_provider` / `set_assistant_provider` (parity rows, Tauri wiring, lockdown list). One writer,
+  `voice_core::provider_setting::set_provider`, edits the raw `member.json` only (never a `read_member` result,
+  which carries `private.json`'s values), refuses a link, a non-file, an oversize file or a non-object, checks
+  the result with `Member::from_value`, keeps key order and mode, and writes through a synced temporary named
+  `.member.json.voice-…` (draft.rs's sweep removes a leftover). Showing only finds providers (`chosen::find`),
+  never checks or signs in. Choosing the server needs one set up. The app's setter takes the state lock and
+  re-checks consent under it, as `set_spending_limit` does. The ConnectClaude screen gains a "Which AI it uses"
+  card; when the person chose the server, the Claude sign-in and spending cards give way to one card with Next,
+  and Claude Code is never checked. The sentence "Claude is the only choice for now" is gone, and two fallbacks in
+  `Refresh.vue` and `Interview.vue` no longer name Claude.
+- **Briefs:** `plans/briefs/PG1d-provider-setting.md`, `plans/briefs/PG1d-fixup-1.md`. Codex wrote both; her
+  sandbox couldn't take git's index lock, so I committed (red tests first, then the code, then fix-up 1).
+- **Security review:** no critical, high or medium finding. Three lows: the server card followed the automatic
+  fallback rather than the person's choice, and the write used install's `.CLAUDE.md.voice-<pid>` temporary
+  with no sync. All three were fixed in fix-up 1.
+- **Verifier:** Fable on `0b9325ad`, PASS-WITH-SHOULD-FIX: the screen still ran `claude_check` for a server
+  assistant. Fixed in fix-up 1 `d1cda506`, with two of her nits (the cards flashing before the load, and the
+  provider card staying live during a sign-in). Opus delta pass on `d1cda506`: PASS. Both passes are recorded.
+  Nits accepted: the raw-file `from_value` check refuses a hand-built member whose required keys live only in
+  `private.json` (fails closed); re-serialising reformats a hand-formatted file; `chosen::find` makes Claude's
+  profile folder, as every caller does; with damaged server settings, the disabled server option says "set up a
+  server first"; `voice provider set` with no private folder reuses the self-hosted wording; while a provider
+  save is in flight, the sign-in buttons stay live (a local write's window); no test forces a failed rename.
+- **Mutants:** killed. Codex's: writing back the merged member. Mine, with `mutate-check.sh`: the server card
+  on `inUse`, and starting the Claude check whatever the choice.
+- **Tests (measured):** the full `bash scripts/ci-local.sh` (see the land), and the feature step alone, 1,559
+  passed. The first touched-tier run went red in `voice-cli --test agent` (8 failures) only because the Verifier's
+  no-feature `cargo test` rebuilt the shared `target/debug/voice` mid-run. The step passed when run on its own.
+  Verifier runs: core provider 14, API provider 8 + 4, CLI provider 7, parity 8, lockdown 11, and the screens 76.
+- **Not verified:** the screen in the real app, in light and dark (owed as a walk); a FIFO `member.json`.
+
 ## PG1c: the CLI's model default and every model-step message come from the provider (2026-12-10, lane: V1)
 
 - **Why:** plan PG, step PG1 (split 2026-12-10), after PG1b. The CLI's `--model` flags defaulted to Claude Code's
