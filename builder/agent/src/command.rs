@@ -315,12 +315,14 @@ impl Provider for CommandProvider {
         if !meta.is_file() || meta.mode() & 0o111 == 0 {
             return Err(invalid(text::COMMAND_NOT_FOUND));
         }
-        if meta.uid() != unsafe { libc::getuid() } && meta.uid() != 0 {
+        if (meta.uid() != unsafe { libc::getuid() } && meta.uid() != 0) || meta.mode() & 0o002 != 0
+        {
             return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
         }
-        for path in program.ancestors() {
+        for path in program.ancestors().skip(1) {
             let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
-            if meta.mode() & 0o002 != 0 {
+            // Sticky folders prevent other accounts from swapping entries they don't own.
+            if meta.mode() & 0o002 != 0 && meta.mode() & 0o1000 == 0 {
                 return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
             }
         }
@@ -756,6 +758,15 @@ mod tests {
             assert_ne!(previous.as_ref(), Some(&cwd));
             previous = Some(cwd);
         }
+    }
+    #[test]
+    fn sticky_world_writable_program_folder_is_allowed() {
+        let folder = Folder::new();
+        let provider = folder.script(&printed(DONE, 0));
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o1777)).unwrap();
+        let result = folder.call(&provider);
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(result.unwrap().output, json!({"answer":7}));
     }
     #[test]
     fn world_writable_program_folder_is_refused_without_ledger() {
