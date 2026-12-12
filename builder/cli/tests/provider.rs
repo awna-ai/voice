@@ -310,12 +310,16 @@ fn command_third_party_needs_agree_and_saves_today() {
         format!("voice: {}\n", text::COMMAND_AGREE_NEEDED)
     );
     assert!(!f.command_file().exists());
+    let before = voice_agent::ledger::local_day(std::time::SystemTime::now());
     stdout(f.command(
         "set",
         &[&base[..], &["--agree", "--", program.as_str()]].concat(),
     ));
-    let today = voice_agent::ledger::local_day(std::time::SystemTime::now());
-    assert_eq!(f.saved().unwrap().consented_on(), Some(today.as_str()));
+    let after = voice_agent::ledger::local_day(std::time::SystemTime::now());
+    let saved = f.saved().unwrap();
+    let saved = saved.consented_on().unwrap();
+    // Today's date, read on either side of the run in case it crossed local midnight.
+    assert!(saved == before || saved == after, "{saved}");
     // A new set replaces the whole file: the consent never carries over.
     stdout(f.command(
         "set",
@@ -430,6 +434,25 @@ fn command_env_values_are_never_shown_or_saved() {
     );
     let show = f.command_env("show", &[], &[("VOICE_TEST_SECRET", secret)]);
     assert!(!String::from_utf8_lossy(&show.stdout).contains(secret));
+}
+
+#[test]
+fn command_remove_with_nothing_saved_says_so() {
+    let f = Fixture::new();
+    assert_eq!(
+        stdout(f.command("remove", &[])),
+        format!("{}\n", text::NO_COMMAND)
+    );
+}
+
+#[test]
+fn choosing_a_command_without_a_state_folder_names_the_command() {
+    let f = Fixture::new();
+    fs::remove_dir_all(f.home.join(".claude/state/ari")).unwrap();
+    assert_eq!(
+        failure(f.run("set", &["command"])),
+        format!("voice: {}\n", text::NO_STATE_FOR_COMMAND)
+    );
 }
 
 #[test]

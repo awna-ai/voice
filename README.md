@@ -114,7 +114,7 @@ Voice works through your own Claude Code unless you choose otherwise. The choice
   own-machines|third-party [--env <NAME>]... [--agree] -- /absolute/path/to/program [arguments]`, then choose it
   with `voice provider set crew/<slug> command`. Voice writes each step's task as JSON to the program's standard
   input and reads one JSON reply from its standard output. How the program signs in to what it uses is up to you:
-  Voice never asks for, stores or reads a token. `--reach third-party` is for a program that sends to any company's
+  Voice never asks for or stores a token, and passes on only the environment variables you list. `--reach third-party` is for a program that sends to any company's
   service; it needs `--agree`, and then only the data you allow to go to other companies reaches it.
   `voice provider command show` and `remove` show and remove it.
 
@@ -127,6 +127,8 @@ Voice works through your own Claude Code unless you choose otherwise. The choice
   service but is set up as `own-machines` would get the data you keep on your own machines.
 - **Voice checks the program, then runs it, as two steps.** A program swapped in between would run unchecked; only
   someone who can already write to its folders could do that.
+- **Voice checks only the program it starts.** An interpreter named in a script's first line, or a program your
+  command starts in turn, isn't checked: keep them where only you or the system can change them.
 - **Where the program lives.** Folders your group can write to are allowed above it. A program under a folder
   another account owns (a shared Mac's Homebrew, for example) is refused.
 - **Secrets go in the variables you list, never in arguments.** The listed variables reach the command as they
@@ -142,12 +144,13 @@ command. Codex signs in as it always does.
 
 ```bash
 voice provider command set crew/<slug> --model <your Codex model> --reach third-party --agree \
-  -- "$PWD/docs/examples/codex-command"
+  -- "$PWD/docs/examples/codex-command" "$(command -v codex)"
 voice provider set crew/<slug> command
 ```
 
 **Voice can't make this command tool-less.** Codex's read-only sandbox stops writes, but Codex can still read any
-file your account can.
+file your account can, and what it reads can go to OpenAI with the step, whatever you allow for that data. Voice
+checks the example file before each run, not `codex`, so keep `codex` where only you or the system can change it.
 
 ## Optional: persona models and panels
 

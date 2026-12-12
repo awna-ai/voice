@@ -116,7 +116,12 @@ fn show(member_dir: &Path) -> Result<()> {
 
 fn set(member_dir: &Path, choice: ProviderChoice) -> Result<()> {
     let (member, home) = super::member_and_home(member_dir)?;
-    let _lock = lock(&home, &member.slug, text::NO_STATE_FOR_SERVER)?;
+    let missing = if choice == ProviderChoice::Command {
+        text::NO_STATE_FOR_COMMAND
+    } else {
+        text::NO_STATE_FOR_SERVER
+    };
+    let _lock = lock(&home, &member.slug, missing)?;
     // Choosing a server or a command needs one set up; its words follow the saved line.
     let details = match choice {
         ProviderChoice::ClaudeCode => None,
@@ -181,8 +186,11 @@ fn command_settings(command: CommandSettings) -> Result<()> {
         }
         CommandSettings::Remove { .. } => {
             let _lock = lock(&home, &member.slug, text::NO_STATE_FOR_COMMAND)?;
-            OwnCommand::remove(&home, &member.slug)?;
-            println!("{}", text::COMMAND_REMOVED);
+            if OwnCommand::remove(&home, &member.slug)? {
+                println!("{}", text::COMMAND_REMOVED);
+            } else {
+                println!("{}", text::NO_COMMAND);
+            }
             if chosen {
                 println!("{}", text::COMMAND_REMOVED_STILL_CHOSEN);
             }

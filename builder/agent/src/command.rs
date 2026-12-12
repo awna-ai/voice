@@ -1547,7 +1547,7 @@ mod tests {
         fs::write(
             &fake,
             format!(
-                "#!/bin/sh\n/usr/bin/printf '%s\\n' \"$@\" > \"{dir}/argv\"\n/bin/cat > \"{dir}/stdin\"\nout=''\nprev=''\nfor a in \"$@\"; do if [ \"$prev\" = -o ]; then out=$a; fi; prev=$a; done\n{answer}\n"
+                "#!/bin/sh\n/usr/bin/printf '%s\\n' \"$@\" > \"{dir}/argv\"\n/bin/cat > \"{dir}/stdin\"\n/bin/cat \"{dir}/stdin\"\n/bin/cat \"{dir}/stdin\" >&2\nout=''\nprev=''\nfor a in \"$@\"; do if [ \"$prev\" = -o ]; then out=$a; fi; prev=$a; done\n{answer}\n"
             ),
         )
         .unwrap();
@@ -1665,6 +1665,31 @@ mod tests {
     }
 
     #[test]
+    fn codex_example_needs_an_absolute_codex_path() {
+        let folder = Folder::new();
+        let good = codex_example(&folder, "/usr/bin/printf '{}' > \"$out\"");
+        // The fake codex is first on PATH, so a bare name would find it if the example looked.
+        let _lock = ENV_LOCK.lock().unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut first = folder.0.clone().into_os_string();
+        first.push(":");
+        first.push(&path);
+        unsafe { std::env::set_var("PATH", &first) };
+        let results: Vec<_> = [
+            vec![good.command.argv[0].clone()],
+            vec![good.command.argv[0].clone(), "codex".into()],
+        ]
+        .into_iter()
+        .map(|argv| sealed_call(&folder, &third_party(argv)))
+        .collect();
+        unsafe { std::env::set_var("PATH", &path) };
+        for result in results {
+            assert_eq!(result.unwrap_err().to_string(), text::COMMAND_FAILED);
+        }
+        assert!(!folder.0.join("argv").exists(), "codex must not run");
+    }
+
+    #[test]
     fn codex_example_reads_a_fenced_answer() {
         let folder = Folder::new();
         let provider = codex_example(
@@ -1681,6 +1706,7 @@ mod tests {
     fn codex_example_fails_plainly_when_codex_does() {
         for answer in [
             "exit 1",
+            "/usr/bin/printf '%s' '{\"answer\":\"yes\"}' > \"$out\"; exit 1",
             "/usr/bin/printf 'not json' > \"$out\"",
             "/usr/bin/printf '[1]' > \"$out\"",
             "exit 0",

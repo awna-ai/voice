@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Run one Voice step through Codex: an example of "your own command".
 
 Voice writes a task as JSON to this program's standard input and reads one JSON reply from its
@@ -8,15 +8,18 @@ Codex's answer.
 Set it up for an assistant, then choose it:
 
     voice provider command set crew/<slug> --model <your Codex model> --reach third-party --agree \
-        -- "$PWD/docs/examples/codex-command"
+        -- "$PWD/docs/examples/codex-command" "$(command -v codex)"
     voice provider set crew/<slug> command
 
 Voice can't make this command tool-less. Codex's read-only sandbox stops writes, but Codex can
-still read any file your account can. It reaches OpenAI's service, so set it up with
---reach third-party.
+still read any file your account can, and what it reads can go to OpenAI with the step, whatever
+you allow for that data. It reaches OpenAI's service, so set it up with --reach third-party.
 
-One optional argument: the absolute path of the codex program (default: codex, found on the
-PATH Voice passes). Codex signs in as it always does; this program never reads a token.
+Voice checks only this file before it runs it, not /usr/bin/python3 or codex: keep codex
+somewhere only you or the system can change.
+
+One argument: the absolute path of the codex program. Codex signs in as it always does; this
+program never reads a token.
 """
 import json
 import subprocess
@@ -24,7 +27,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-# The strongest restrictions Codex offers to a run that only answers.
+# The options Flight's flight-codex command runs Codex with, for a run that only answers.
+# Check them against `codex exec --help` for your version.
 CODEX_ARGS = [
     "exec",
     "--sandbox", "read-only",
@@ -43,6 +47,18 @@ CODEX_ARGS = [
     "--disable", "plugins",
     "--disable", "memories",
     "--disable", "shell_snapshot",
+    "--disable", "skill_mcp_dependency_install",
+    "--disable", "browser_use",
+    "--disable", "browser_use_external",
+    "--disable", "browser_use_full_cdp_access",
+    "--disable", "computer_use",
+    "--disable", "in_app_browser",
+    "--disable", "image_generation",
+    "--disable", "multi_agent",
+    "--disable", "remote_plugin",
+    "--disable", "plugin_sharing",
+    "--disable", "tool_suggest",
+    "--disable", "skill_search",
     "--color", "never",
 ]
 
@@ -64,7 +80,8 @@ def read_task():
     texts = ("step", "model", "system", "prompt")
     if (
         not isinstance(task, dict)
-        or task.get("version") != 1
+        or type(task.get("version")) is not int
+        or task["version"] != 1
         or not all(isinstance(task.get(key), str) for key in texts)
         or not isinstance(task.get("schema"), dict)
     ):
@@ -94,9 +111,9 @@ def parse_answer(text):
 
 
 def main():
-    if len(sys.argv) > 2:
-        reply("failed", "Give at most one argument: the path of the codex program.")
-    codex = sys.argv[1] if len(sys.argv) == 2 else "codex"
+    if len(sys.argv) != 2 or not sys.argv[1].startswith("/"):
+        reply("failed", "Give one argument: the absolute path of the codex program.")
+    codex = sys.argv[1]
     task = read_task()
     # Voice points TMPDIR at its own private working folder for this run.
     with tempfile.TemporaryDirectory() as folder:
