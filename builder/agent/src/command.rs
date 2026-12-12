@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     fs::{self, DirBuilder},
     io::Read,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -28,14 +28,24 @@ pub const FILE: &str = "command.json";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const RESULT_MAX: u64 = 16 * 1024 * 1024;
 pub const MAX_SUMMARY: usize = 16384;
-const BASE_ENV: [&str; 6] = ["HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR"];
+const BASE_ENV: [&str; 5] = ["HOME", "PATH", "USER", "LOGNAME", "LANG"];
 
 /// Saved arguments and variable names, never environment values.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OwnCommand {
     argv: Vec<String>,
     env: Vec<String>,
     model: String,
+}
+impl std::fmt::Debug for OwnCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnCommand")
+            .field("program", &self.argv[0])
+            .field("argument_count", &(self.argv.len() - 1))
+            .field("env", &self.env)
+            .field("model", &self.model)
+            .finish()
+    }
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,7 +100,7 @@ impl OwnCommand {
             if !seen.insert(name) {
                 return Err(invalid(text::COMMAND_ENV_DUPLICATE));
             }
-            if BASE_ENV.contains(&name.as_str()) {
+            if BASE_ENV.contains(&name.as_str()) || name == "TMPDIR" {
                 return Err(invalid(text::COMMAND_ENV_BASE));
             }
         }
@@ -299,10 +309,20 @@ impl Provider for CommandProvider {
         {
             return Err(invalid(text::COMMAND_STOPPED));
         }
-        if !fs::metadata(&self.command.argv[0])
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        {
+        let program = fs::canonicalize(&self.command.argv[0])
+            .map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
+        let meta = fs::metadata(&program).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
+        if !meta.is_file() || meta.mode() & 0o111 == 0 {
             return Err(invalid(text::COMMAND_NOT_FOUND));
+        }
+        if meta.uid() != unsafe { libc::getuid() } && meta.uid() != 0 {
+            return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
+        }
+        for path in program.ancestors() {
+            let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
+            if meta.mode() & 0o002 != 0 {
+                return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
+            }
         }
         let model = &self.command.model;
         let task = serde_json::to_vec(&Task {
@@ -335,10 +355,11 @@ impl Provider for CommandProvider {
                     .and_then(|value| value.into_string().ok())
                     .map(|value| (name, value))
             });
-        let launch = awna_run::Launch::new(&self.command.argv[0])
+        let launch = awna_run::Launch::new(&program)
             .args(&self.command.argv[1..])
             .cwd(&folder.0)
-            .envs(env);
+            .envs(env)
+            .env("TMPDIR", folder.0.as_os_str());
         let ran = crate::claude::run(
             &launch,
             Some(&task),
@@ -685,26 +706,85 @@ mod tests {
         assert!(!env.contains("VOICE_TEST_ABSENT_PG2A="));
     }
     #[test]
+    fn tmpdir_is_the_working_folder() {
+        let folder = Folder::new();
+        let provider = folder.script(&format!(
+            "(cd \"$TMPDIR\" && pwd -P) > \"$1.tmpdir\"\npwd -P > \"$1.cwd\"\n{}",
+            printed(DONE, 0)
+        ));
+        folder.call(&provider).unwrap();
+        assert_eq!(
+            fs::read_to_string(folder.0.join("task.tmpdir")).unwrap(),
+            fs::read_to_string(folder.0.join("task.cwd")).unwrap()
+        );
+    }
+    #[test]
     fn working_folder_is_private_fresh_and_removed_on_success_and_failure() {
         let folder = Folder::new();
         let mut previous = None;
         for code in [0, 3] {
-            let provider = folder.script(&format!(
-                "echo \"$PWD\" > \"$1.cwd\"\n/usr/bin/stat -f '%Lp' . > \"$1.mode\"\n{}",
-                printed(DONE, code)
-            ));
-            assert_eq!(folder.call(&provider).is_ok(), code == 0);
-            let cwd = fs::read_to_string(folder.0.join("task.cwd")).unwrap();
-            assert_eq!(
-                fs::read_to_string(folder.0.join("task.mode"))
-                    .unwrap()
-                    .trim(),
-                "700"
-            );
+            let provider = folder
+                .script(&format!(
+                    "echo \"$PWD\" > \"$1.cwd\"\nwhile [ ! -e \"$1.release\" ]; do /bin/sleep 0.01; done\n{}",
+                    printed(DONE, code)
+                ))
+                .with_timeout(Duration::from_secs(5));
+            let (result, cwd, mode) = std::thread::scope(|scope| {
+                let call = scope.spawn(|| folder.call(&provider));
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let cwd = loop {
+                    if let Ok(cwd) = fs::read_to_string(folder.0.join("task.cwd"))
+                        && !cwd.trim().is_empty()
+                    {
+                        break cwd;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "the command must record its folder"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                let mode = fs::metadata(cwd.trim()).map(|meta| meta.permissions().mode() & 0o777);
+                fs::write(folder.0.join("task.release"), "").unwrap();
+                (call.join().unwrap(), cwd, mode.unwrap())
+            });
+            fs::remove_file(folder.0.join("task.release")).unwrap();
+            fs::remove_file(folder.0.join("task.cwd")).unwrap();
+            assert_eq!(result.is_ok(), code == 0);
+            assert_eq!(mode, 0o700);
             assert!(!Path::new(cwd.trim()).exists());
             assert_ne!(previous.as_ref(), Some(&cwd));
             previous = Some(cwd);
         }
+    }
+    #[test]
+    fn world_writable_program_folder_is_refused_without_ledger() {
+        let folder = Folder::new();
+        let provider = folder.script(&printed(DONE, 0));
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o777)).unwrap();
+        let result = folder.call(&provider);
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err(), "a world-writable folder must be refused");
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Voice won't run your command from a place other people on this computer can change; move it somewhere only you can write to."
+        );
+        assert!(!folder.0.join("task").exists());
+        assert!(folder.lines().is_empty());
+    }
+    #[test]
+    fn world_writable_program_file_is_refused_without_ledger() {
+        let folder = Folder::new();
+        let provider = folder.script(&printed(DONE, 0));
+        fs::set_permissions(&provider.command.argv[0], fs::Permissions::from_mode(0o777)).unwrap();
+        let result = folder.call(&provider);
+        assert!(result.is_err(), "a world-writable program must be refused");
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Voice won't run your command from a place other people on this computer can change; move it somewhere only you can write to."
+        );
+        assert!(!folder.0.join("task").exists());
+        assert!(folder.lines().is_empty());
     }
     #[test]
     fn missing_or_nonexecutable_has_no_ledger() {
@@ -808,6 +888,23 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+    #[test]
+    fn debug_omits_argument_text() {
+        let argument = "invented-argument-key-pg2a";
+        let command = OwnCommand::new(
+            vec!["/invented/command".into(), argument.into()],
+            vec!["INVENTED_VARIABLE".into()],
+            "invented:small",
+            "own-machines",
+        )
+        .unwrap();
+        let debug = format!("{command:?}");
+        assert!(!debug.contains(argument));
+        assert!(debug.contains("/invented/command"));
+        assert!(debug.contains("argument_count: 1"));
+        assert!(debug.contains("INVENTED_VARIABLE"));
+        assert!(debug.contains("invented:small"));
     }
     #[test]
     fn settings_rules_have_distinct_messages() {

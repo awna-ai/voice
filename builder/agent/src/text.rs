@@ -340,6 +340,43 @@ pub fn server(server: &crate::self_hosted::Server) -> String {
     }
 }
 
+pub const COMMAND_NOT_FOUND: &str = "Voice couldn't find an executable file for your command; check its path and permission to run.";
+pub const COMMAND_PROGRAM_UNSAFE: &str = "Voice won't run your command from a place other people on this computer can change; move it somewhere only you can write to.";
+pub const COMMAND_DOES_NOT_RUN: &str =
+    "Voice couldn't start your command; check that it runs on this computer and try again.";
+pub const COMMAND_STOPPED: &str =
+    "Voice stopped your command as you asked; try again when you are ready.";
+pub const COMMAND_TIMEOUT: &str =
+    "Your command ran out of time; try a smaller step and run it again.";
+pub const COMMAND_TOO_LONG: &str =
+    "Your command's reply was too long; have it return a smaller answer and try again.";
+pub const COMMAND_REFUSED: &str =
+    "Your command refused this step; check what it can answer and try again.";
+pub const COMMAND_FAILED: &str =
+    "Your command couldn't finish this step; check that it works and try again.";
+pub const COMMAND_BAD_REPLY: &str =
+    "Voice couldn't read your command's reply; have it return the required JSON and try again.";
+pub const COMMAND_THIRD_PARTY_LATER: &str = "Voice can't send to a third party through your command yet. Set it to run on your own machines.";
+pub const COMMAND_ARGV_COUNT: &str =
+    "Give your command between 1 and 64 arguments, including its path.";
+pub const COMMAND_PROGRAM_PATH: &str = "Give your command an absolute file path of at most 4096 bytes, without control characters, empty parts, dot parts or a trailing slash.";
+pub const COMMAND_ARGUMENT: &str =
+    "Keep each command argument within 4096 bytes and remove any null character.";
+pub const COMMAND_ARGV_SIZE: &str =
+    "Keep your command's path and arguments within 65536 bytes together.";
+pub const COMMAND_ENV_COUNT: &str = "List at most 32 environment variable names for your command.";
+pub const COMMAND_ENV_NAME: &str = "Use environment names of 1 to 128 uppercase letters, digits or underscores, starting with a letter or underscore.";
+pub const COMMAND_ENV_DUPLICATE: &str = "List each environment variable name only once.";
+pub const COMMAND_ENV_BASE: &str = "Leave HOME, PATH, USER, LOGNAME, LANG and TMPDIR out of your list because Voice passes HOME, PATH, USER, LOGNAME and LANG when set, and sets TMPDIR itself.";
+pub const COMMAND_MODEL: &str = "Give your command a model name starting with a letter or digit, using only letters, digits or . _ - : / @, up to 128 bytes.";
+pub const COMMAND_REACH: &str = "Set your command's reach to own-machines.";
+pub fn command_damaged(path: &Path) -> String {
+    format!(
+        "The command settings saved at {} can't be read; set them again or remove that settings file.",
+        path.display()
+    )
+}
+
 pub const WINDOW_RANGE: &str =
     "The calendar window goes from 0 to 31 days back and from 1 to 92 days ahead.";
 pub const AUDIT_LAST: &str = "Show between 1 and 1,000 entries.";
@@ -585,40 +622,4 @@ mod sentence_tests {
         assert_eq!(super::sentence_start("écho MODEL"), "Écho MODEL");
         assert_eq!(super::sentence_start(""), "");
     }
-}
-
-pub const COMMAND_NOT_FOUND: &str = "Voice couldn't find an executable file for your command; check its path and permission to run.";
-pub const COMMAND_DOES_NOT_RUN: &str =
-    "Voice couldn't start your command; check that it runs on this computer and try again.";
-pub const COMMAND_STOPPED: &str =
-    "Voice stopped your command as you asked; try again when you are ready.";
-pub const COMMAND_TIMEOUT: &str =
-    "Your command ran out of time; try a smaller step and run it again.";
-pub const COMMAND_TOO_LONG: &str =
-    "Your command's reply was too long; have it return a smaller answer and try again.";
-pub const COMMAND_REFUSED: &str =
-    "Your command refused this step; check what it can answer and try again.";
-pub const COMMAND_FAILED: &str =
-    "Your command couldn't finish this step; check that it works and try again.";
-pub const COMMAND_BAD_REPLY: &str =
-    "Voice couldn't read your command's reply; have it return the required JSON and try again.";
-pub const COMMAND_THIRD_PARTY_LATER: &str = "Voice can't send to a third party through your command yet. Set it to run on your own machines.";
-pub const COMMAND_ARGV_COUNT: &str =
-    "Give your command between 1 and 64 arguments, including its path.";
-pub const COMMAND_PROGRAM_PATH: &str = "Give your command an absolute file path of at most 4096 bytes, without control characters, empty parts, dot parts or a trailing slash.";
-pub const COMMAND_ARGUMENT: &str =
-    "Keep each command argument within 4096 bytes and remove any null character.";
-pub const COMMAND_ARGV_SIZE: &str =
-    "Keep your command's path and arguments within 65536 bytes together.";
-pub const COMMAND_ENV_COUNT: &str = "List at most 32 environment variable names for your command.";
-pub const COMMAND_ENV_NAME: &str = "Use environment names of 1 to 128 uppercase letters, digits or underscores, starting with a letter or underscore.";
-pub const COMMAND_ENV_DUPLICATE: &str = "List each environment variable name only once.";
-pub const COMMAND_ENV_BASE: &str = "Leave HOME, PATH, USER, LOGNAME, LANG and TMPDIR out of your list because Voice already passes them when set.";
-pub const COMMAND_MODEL: &str = "Give your command a model name starting with a letter or digit, using only letters, digits or . _ - : / @, up to 128 bytes.";
-pub const COMMAND_REACH: &str = "Set your command's reach to own-machines.";
-pub fn command_damaged(path: &Path) -> String {
-    format!(
-        "The command settings saved at {} can't be read; set them again or remove that settings file.",
-        path.display()
-    )
 }
