@@ -100,3 +100,13 @@ pub(crate) fn check_brief(brief: &Brief) -> Result<()> {
     }
     Ok(())
 }
+
+/// Model names accepted by the person's server and command providers.
+pub(crate) fn valid_server_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 128
+        && model.as_bytes()[0].is_ascii_alphanumeric()
+        && model.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'/' | b'@')
+        })
+}

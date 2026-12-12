@@ -1,7 +1,23 @@
 //! A person's command, running on their own machines.
-use crate::{guard::Sealed, ledger::Session, provider::{Provider, Reach, Reply}, text};
-use std::{path::Path, sync::{Arc, atomic::AtomicBool}, time::{Duration, Instant}};
+use crate::{
+    guard::Sealed,
+    ledger::{Line, Session},
+    provider::{Provider, Reach, Reply, Usage, check_brief, valid_server_model},
+    text,
+};
+use serde_json::Value;
+use std::{
+    fs::{self, DirBuilder},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use voice_core::error::{Error, Result};
+use voice_ingest::private::{read_private_optional, remove_private, write_private};
 
 pub const AGENT_ID: &str = "command";
 pub const AGENT_NAME: &str = "Your own command";
@@ -11,33 +27,370 @@ pub const FILE: &str = "command.json";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const RESULT_MAX: u64 = 16 * 1024 * 1024;
 pub const MAX_SUMMARY: usize = 16384;
+const BASE_ENV: [&str; 6] = ["HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR"];
+
+/// Saved arguments and variable names, never environment values.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwnCommand { argv: Vec<String>, env: Vec<String>, model: String }
+pub struct OwnCommand {
+    argv: Vec<String>,
+    env: Vec<String>,
+    model: String,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    argv: Vec<String>,
+    env: Vec<String>,
+    model: String,
+    reach: String,
+}
+fn invalid(message: &str) -> Error {
+    Error::Invalid(message.into())
+}
 impl OwnCommand {
-    pub fn new(argv: Vec<String>, env: Vec<String>, model: &str, _reach: &str) -> Result<Self> {
-        Ok(Self { argv, env, model: model.into() })
+    pub fn new(argv: Vec<String>, env: Vec<String>, model: &str, reach: &str) -> Result<Self> {
+        if argv.is_empty() || argv.len() > 64 {
+            return Err(invalid(text::COMMAND_ARGV_COUNT));
+        }
+        let program = &argv[0];
+        if program.len() > 4096
+            || !program.starts_with('/')
+            || program.chars().any(char::is_control)
+            || program[1..]
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(invalid(text::COMMAND_PROGRAM_PATH));
+        }
+        if argv
+            .iter()
+            .skip(1)
+            .any(|arg| arg.len() > 4096 || arg.contains('\0'))
+        {
+            return Err(invalid(text::COMMAND_ARGUMENT));
+        }
+        if argv.iter().map(String::len).sum::<usize>() > 65536 {
+            return Err(invalid(text::COMMAND_ARGV_SIZE));
+        }
+        if env.len() > 32 {
+            return Err(invalid(text::COMMAND_ENV_COUNT));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for name in &env {
+            let mut bytes = name.bytes();
+            if name.len() > 128
+                || !bytes
+                    .next()
+                    .is_some_and(|b| b.is_ascii_uppercase() || b == b'_')
+                || !bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return Err(invalid(text::COMMAND_ENV_NAME));
+            }
+            if !seen.insert(name) {
+                return Err(invalid(text::COMMAND_ENV_DUPLICATE));
+            }
+            if BASE_ENV.contains(&name.as_str()) {
+                return Err(invalid(text::COMMAND_ENV_BASE));
+            }
+        }
+        if !valid_server_model(model) {
+            return Err(invalid(text::COMMAND_MODEL));
+        }
+        match reach {
+            "own-machines" => {}
+            "third-party" => return Err(invalid(text::COMMAND_THIRD_PARTY_LATER)),
+            _ => return Err(invalid(text::COMMAND_REACH)),
+        }
+        Ok(Self {
+            argv,
+            env,
+            model: model.into(),
+        })
     }
-    pub fn load(_home: &Path, _slug: &str) -> Result<Option<Self>> { todo!() }
-    pub fn save(&self, _home: &Path, _slug: &str) -> Result<()> { todo!() }
-    pub fn remove(_home: &Path, _slug: &str) -> Result<bool> { todo!() }
-}
-pub struct CommandProvider { command: OwnCommand, timeout: Duration, stop: Option<Arc<AtomicBool>> }
-impl CommandProvider {
-    pub fn new(command: OwnCommand) -> Self { Self { command, timeout: DEFAULT_TIMEOUT, stop: None } }
-    pub fn load(home: &Path, slug: &str) -> Result<Option<Self>> { Ok(OwnCommand::load(home, slug)?.map(Self::new)) }
-    pub fn with_timeout(self, timeout: Duration) -> Self { Self { timeout, ..self } }
-    pub fn with_stop(self, stop: Arc<AtomicBool>) -> Self { Self { stop: Some(stop), ..self } }
-}
-impl Provider for CommandProvider {
-    fn id(&self) -> &'static str { AGENT_ID }
-    fn name(&self) -> &'static str { AGENT_NAME }
-    fn short_name(&self) -> &'static str { SHORT_NAME }
-    fn reach(&self) -> Reach { REACH }
-    fn default_model(&self) -> &str { &self.command.model }
-    fn model<'b>(&'b self, _asked: &'b str) -> &'b str { &self.command.model }
-    fn call(&self, _session: &Session, _sealed: &Sealed) -> Result<Reply> { Err(Error::Invalid("Not implemented.".into())) }
+    /// Read without creating state; damaged settings name their file.
+    pub fn load(home: &Path, slug: &str) -> Result<Option<Self>> {
+        let path = home.join(".claude/state").join(slug).join(FILE);
+        let damaged = || Error::Invalid(text::command_damaged(&path));
+        let Some(bytes) = read_private_optional(home, slug, FILE).map_err(|_| damaged())? else {
+            return Ok(None);
+        };
+        let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+        Self::new(saved.argv, saved.env, &saved.model, &saved.reach)
+            .map(Some)
+            .map_err(|_| damaged())
+    }
+    /// Atomically save as 0600; the caller holds the state lock.
+    pub fn save(&self, home: &Path, slug: &str) -> Result<()> {
+        let checked = Self::new(
+            self.argv.clone(),
+            self.env.clone(),
+            &self.model,
+            "own-machines",
+        )?;
+        let bytes = serde_json::to_vec(&Saved {
+            argv: checked.argv,
+            env: checked.env,
+            model: checked.model,
+            reach: "own-machines".into(),
+        })
+        .expect("strings serialize");
+        write_private(home, slug, FILE, &bytes)?;
+        Ok(())
+    }
+    /// Remove saved settings; the caller holds the state lock.
+    pub fn remove(home: &Path, slug: &str) -> Result<bool> {
+        remove_private(home, slug, FILE)
+    }
 }
 
+/// A new private working folder, removed even when a call returns early.
+struct WorkingFolder(PathBuf);
+impl WorkingFolder {
+    fn new() -> Result<Self> {
+        for _ in 0..16 {
+            let mut bytes = [0u8; 16];
+            // arc4random_buf fills the entire buffer with cryptographically secure random bytes.
+            unsafe {
+                libc::arc4random_buf(bytes.as_mut_ptr().cast(), bytes.len());
+            }
+            let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            let path = std::env::temp_dir().join(format!("voice-command-{name}"));
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err(invalid(text::COMMAND_FAILED)),
+            }
+        }
+        Err(invalid(text::COMMAND_FAILED))
+    }
+}
+impl Drop for WorkingFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Task<'a> {
+    version: u8,
+    step: &'a str,
+    model: &'a str,
+    system: &'a str,
+    prompt: &'a str,
+    schema: &'a Value,
+    limits: Limits,
+}
+#[derive(serde::Serialize)]
+struct Limits {
+    minutes: u64,
+    result_max_bytes: u64,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Done,
+    Refused,
+    Failed,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandResult {
+    version: u64,
+    status: Status,
+    summary: String,
+    // Preserve a present null so refused/failed cannot smuggle an output field.
+    #[serde(default, deserialize_with = "present_output")]
+    output: Option<Value>,
+    usage: Option<CommandUsage>,
+}
+fn present_output<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandUsage {
+    input_tokens: u64,
+    output_tokens: u64,
+}
+
+type Judged = std::result::Result<Reply, (&'static str, &'static str)>;
+fn judge(bytes: &[u8]) -> Judged {
+    let bad = || ("error", text::COMMAND_BAD_REPLY);
+    let result: CommandResult = serde_json::from_slice(bytes).map_err(|_| bad())?;
+    if result.version != 1 || result.summary.len() > MAX_SUMMARY {
+        return Err(bad());
+    }
+    match result.status {
+        Status::Done => {
+            let output = result.output.filter(Value::is_object).ok_or_else(bad)?;
+            let usage = result.usage.map_or(Usage::default(), |usage| Usage {
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                ..Usage::default()
+            });
+            Ok(Reply {
+                output,
+                usage,
+                cost_usd: 0.0,
+            })
+        }
+        Status::Refused | Status::Failed if result.output.is_some() => Err(bad()),
+        Status::Refused => Err(("refused", text::COMMAND_REFUSED)),
+        Status::Failed => Err(("error", text::COMMAND_FAILED)),
+    }
+}
+
+pub struct CommandProvider {
+    command: OwnCommand,
+    timeout: Duration,
+    stop: Option<Arc<AtomicBool>>,
+}
+impl CommandProvider {
+    pub fn new(command: OwnCommand) -> Self {
+        Self {
+            command,
+            timeout: DEFAULT_TIMEOUT,
+            stop: None,
+        }
+    }
+    pub fn load(home: &Path, slug: &str) -> Result<Option<Self>> {
+        Ok(OwnCommand::load(home, slug)?.map(Self::new))
+    }
+    pub fn with_timeout(self, timeout: Duration) -> Self {
+        Self { timeout, ..self }
+    }
+    pub fn with_stop(self, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            stop: Some(stop),
+            ..self
+        }
+    }
+}
+impl Provider for CommandProvider {
+    fn id(&self) -> &'static str {
+        AGENT_ID
+    }
+    fn name(&self) -> &'static str {
+        AGENT_NAME
+    }
+    fn short_name(&self) -> &'static str {
+        SHORT_NAME
+    }
+    fn reach(&self) -> Reach {
+        REACH
+    }
+    fn default_model(&self) -> &str {
+        &self.command.model
+    }
+    fn model<'b>(&'b self, _asked: &'b str) -> &'b str {
+        &self.command.model
+    }
+    fn call(&self, session: &Session, sealed: &Sealed) -> Result<Reply> {
+        sealed.check(AGENT_ID, REACH)?;
+        let brief = sealed.brief();
+        check_brief(brief)?;
+        if self
+            .stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::SeqCst))
+        {
+            return Err(invalid(text::COMMAND_STOPPED));
+        }
+        if !fs::metadata(&self.command.argv[0])
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        {
+            return Err(invalid(text::COMMAND_NOT_FOUND));
+        }
+        let model = &self.command.model;
+        let task = serde_json::to_vec(&Task {
+            version: 1,
+            step: brief.step,
+            model,
+            system: brief.system,
+            prompt: brief.prompt,
+            schema: brief.schema,
+            limits: Limits {
+                minutes: self
+                    .timeout
+                    .as_secs()
+                    .saturating_add(u64::from(self.timeout.subsec_nanos() != 0))
+                    .div_ceil(60)
+                    .max(1),
+                result_max_bytes: RESULT_MAX,
+            },
+        })
+        .expect("a task serializes");
+        let folder = WorkingFolder::new()?;
+        let started = session.start(AGENT_ID, brief.step, model)?;
+        let begun = Instant::now();
+        let env = BASE_ENV
+            .iter()
+            .copied()
+            .chain(self.command.env.iter().map(String::as_str))
+            .filter_map(|name| {
+                std::env::var_os(name)
+                    .and_then(|value| value.into_string().ok())
+                    .map(|value| (name, value))
+            });
+        let launch = awna_run::Launch::new(&self.command.argv[0])
+            .args(&self.command.argv[1..])
+            .cwd(&folder.0)
+            .envs(env);
+        let ran = crate::claude::run(
+            &launch,
+            Some(&task),
+            self.timeout,
+            RESULT_MAX + 1,
+            self.stop.as_deref(),
+        );
+        let judged = match ran {
+            awna_run::Ran::NotStarted(_) => {
+                session.discard(started)?;
+                return Err(invalid(text::COMMAND_DOES_NOT_RUN));
+            }
+            awna_run::Ran::TimedOut => Err(("timeout", text::COMMAND_TIMEOUT)),
+            awna_run::Ran::Stopped => Err(("stopped", text::COMMAND_STOPPED)),
+            awna_run::Ran::Unfinished => Err(("error", text::COMMAND_FAILED)),
+            awna_run::Ran::Finished {
+                status,
+                stdout,
+                stdout_truncated,
+                ..
+            } => {
+                if stdout.len() as u64 > RESULT_MAX || stdout_truncated {
+                    Err(("error", text::COMMAND_TOO_LONG))
+                } else {
+                    match status.code() {
+                        Some(2) => Err(("refused", text::COMMAND_REFUSED)),
+                        Some(0) => judge(&stdout),
+                        _ => Err(("error", text::COMMAND_FAILED)),
+                    }
+                }
+            }
+        };
+        let (outcome, usage) = match &judged {
+            Ok(reply) => ("ok", reply.usage),
+            Err((outcome, _)) => (*outcome, Usage::default()),
+        };
+        session.finish(
+            started,
+            &Line {
+                agent: AGENT_ID,
+                step: brief.step,
+                model,
+                outcome,
+                plan: None,
+                seconds: begun.elapsed().as_secs_f64(),
+                usage,
+                cost_usd: 0.0,
+                cost_from: "command",
+            },
+        )?;
+        judged.map_err(|(_, message)| invalid(message))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

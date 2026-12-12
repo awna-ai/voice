@@ -498,7 +498,7 @@ fn launch_of(command: &Command) -> awna_run::Launch {
 /// One child under awna-run with Voice's settings: `input` on stdin, then closed; at most `cap` bytes of
 /// stdout kept; stderr dropped, since it can echo what the child was sent; the whole group killed at once on
 /// every way out.
-fn run(
+pub(crate) fn run(
     launch: &awna_run::Launch,
     input: Option<&[u8]>,
     timeout: Duration,

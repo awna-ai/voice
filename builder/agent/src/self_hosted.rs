@@ -162,13 +162,7 @@ impl Server {
                 text::SERVER_NOT_THIS_COMPUTER
             }));
         }
-        if model.is_empty()
-            || model.len() > 128
-            || !model.as_bytes()[0].is_ascii_alphanumeric()
-            || !model.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'/' | b'@')
-            })
-        {
+        if !crate::provider::valid_server_model(model) {
             return Err(invalid(text::BAD_SERVER_MODEL));
         }
         let port = port.map(|p| format!(":{p}")).unwrap_or_default();
