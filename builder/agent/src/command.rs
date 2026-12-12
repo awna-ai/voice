@@ -711,14 +711,32 @@ mod tests {
     fn tmpdir_is_the_working_folder() {
         let folder = Folder::new();
         let provider = folder.script(&format!(
-            "(cd \"$TMPDIR\" && pwd -P) > \"$1.tmpdir\"\npwd -P > \"$1.cwd\"\n{}",
+            "printf '%s' \"$TMPDIR\" > \"$1.tmpdir\"\nprintf '%s' \"$PWD\" > \"$1.cwd\"\nwhile [ ! -e \"$1.release\" ]; do /bin/sleep 0.01; done\n{}",
             printed(DONE, 0)
-        ));
-        folder.call(&provider).unwrap();
-        assert_eq!(
-            fs::read_to_string(folder.0.join("task.tmpdir")).unwrap(),
-            fs::read_to_string(folder.0.join("task.cwd")).unwrap()
-        );
+        )).with_timeout(Duration::from_secs(5));
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| folder.call(&provider));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let cwd = loop {
+                if let Ok(cwd) = fs::read_to_string(folder.0.join("task.cwd"))
+                    && !cwd.is_empty()
+                {
+                    break cwd;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the command must record its folder"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let tmpdir = fs::read_to_string(folder.0.join("task.tmpdir")).unwrap();
+            assert!(!tmpdir.is_empty());
+            let tmpdir = fs::canonicalize(tmpdir).unwrap();
+            let cwd = fs::canonicalize(cwd).unwrap();
+            fs::write(folder.0.join("task.release"), "").unwrap();
+            call.join().unwrap().unwrap();
+            assert_eq!(tmpdir, cwd);
+        });
     }
     #[test]
     fn working_folder_is_private_fresh_and_removed_on_success_and_failure() {
