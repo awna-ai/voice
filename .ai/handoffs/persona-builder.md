@@ -2,6 +2,69 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG2a: your own command as a provider, on your own machines (2026-12-11, lane: V1)
+
+- **Why:** plan PG, step PG2 (split 2026-12-11 into PG2a to PG2d, because the whole item does not fit one run).
+  PG2a is the adapter only: nothing chooses it yet (PG2b), and there is no CLI or app surface (PG2c, PG2d).
+- **Settled at the split:** the task and the result reuse Flight's `task.json` and `result.json` field names where
+  they fit (`version`, `limits.minutes`, `limits.result_max_bytes`; `status` done, refused or failed, `summary`;
+  exit 0 needs `done`, exit 2 is refused, every other exit is failed), plus Voice's own `step`, `model`, `system`,
+  `prompt`, `schema` and `output`, `usage`. Unknown fields are refused at every level.
+- **What:** `builder/agent/src/command.rs`. `OwnCommand` holds the settings (an absolute program path and up to 63
+  arguments, never a shell line; up to 32 variable names; a model; the reach, `own-machines` only for now), saved
+  0600 as `command.json` in the assistant's state folder. `CommandProvider` runs it through awna-run with a cleared
+  environment plus `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG`, `TMPDIR` and the listed names that are set (values
+  read at call time, never stored, logged or shown), in a fresh 0700 working folder that is removed on every way
+  out, with the task on stdin, stdout capped at 16 MiB, stderr dropped and the group killed at the time limit. One
+  ledger line per call at cost 0. `claude.rs`'s `run` became `pub(crate)` for reuse, and the server's model rule
+  moved into `provider::valid_server_model`, shared by both.
+- **Briefs:** `plans/briefs/PG2a-command-provider.md`, `PG2a-fixup-1.md` to `PG2a-fixup-6.md`. Codex wrote all
+  seven; her sandbox refused git's index lock, so I committed (red tests first, then the code, then each fix-up).
+- **Fix-ups:** 1 (`ea2240af`): the working folder's name comes from `/dev/urandom`, because libc declares
+  `arc4random_buf` for macOS and the BSDs but never for Linux glibc, and Voice gates on Linux (found in my
+  review). 2 (`12de3984`): `TMPDIR` is the working folder; a program not owned by the person or root, or under a
+  folder others can write to, is refused before any ledger line; `OwnCommand`'s `Debug` shows no argument text;
+  the folder test no longer uses BSD `stat`; the words moved above `text.rs`'s tests module. 3 (`101e6880`): a
+  sticky world-writable folder above the program (Linux `/tmp`) is allowed, since another account can't swap an
+  entry it doesn't own there. 4 (`fcf88e35`, test only): the TMPDIR test fails when `TMPDIR` is missing. 5 (`31a5da3a`): the program
+  runs by the path the person gave again (running its resolved path changed its argv[0]: measured by the
+  Verifier, a venv's `python` lost its packages), and every folder above both the given and the resolved path
+  must be owned by the person or root and not writable by others unless sticky (`safe_program_folder`). 6
+  (`3c99f6de`): `resolve_program` walks the given path one part at a time, follows each link itself (at most 40)
+  and checks every folder it steps into, so the folder of a middle link in a chain is checked too (a stock
+  Homebrew `python3` is a two-link chain).
+- **Security review** (Agent sub-task, Opus, on `ea2240af`, diff `origin/main...HEAD`, 8 files, about 1,200 added
+  lines): no critical or high finding. Two mediums, accepted as the plan's design and owed to PG2c's docs: the
+  reach is the person's own declaration, which nothing can check, so a command that sends to a cloud would get
+  local-only sources; and the command runs with the person's own rights and `HOME`, so an agent CLI with tools
+  could act on what the brief says (Voice can't make it tool-less, PG2's own words). Lows fixed in fix-up 2:
+  `TMPDIR`, the swappable program, argv in `Debug`, the BSD `stat`. Lows accepted: listed values go through
+  awna-run's plain `env`, whose `Debug` would print them (`secret_env` takes only `&'static str` names, a kit
+  change; nothing prints a `Launch` today); a removal that fails is silent (the folder is 0700, so only the
+  person can read what is left).
+- **Verifier:** Fable on `ea2240af`, PASS-WITH-SHOULD-FIX (the BSD-only `stat` in a test, fixed in fix-up 2; nits
+  accepted: no non-UTF-8 value test, `"usage": null` reads as absent while `"output": null` is refused, a stop
+  between the early check and the run writes a `stopped` line, the ledger's token counts and the accepting
+  boundaries are not asserted, a failed removal is silent). Opus repeat on `fcf88e35`, PASS-WITH-SHOULD-FIX: the resolved-path argv[0] and the folders' owner, both
+  fixed in fix-up 5, with two of her nits (a root-owned program test, a test folder made 0700 whatever the
+  umask). Accepted, owed to PG2c's docs: the checks and the run are separate steps (closing it needs `fexecve`),
+  and group-writable folders are allowed (Homebrew's often are). Opus delta on `31a5da3a`, PASS-WITH-SHOULD-FIX: a middle link's folder went unchecked, fixed in
+  fix-up 6; nit noted for PG2c's docs: a Homebrew owned by another account on a shared Mac is refused. Opus delta on `3c99f6de`: PASS (nits
+  accepted: no test of `..` at `/`; a non-executable program in an unsafe folder now reports "unsafe" first).
+  Every pass is recorded.
+- **Mutants (mine, `mutate-check.sh`), 14 of 15 killed:** listed names passed, exit 2 refused, no output on
+  refused or failed, the stdout bound, the seal re-check, the 0700 folder, the folder rule, the file's
+  others-write rule, the `TMPDIR` line (it survived until fix-up 4), the folders' owner rule, launching the given
+  argv[0], checking the given path's folders (since replaced by the walk), and the walk's folder check.
+  Survived, equivalent: raising the 40-link limit (a loop still ends as not found, only later).
+- **Tests (measured):** `command::tests` 46 passed (Codex's sandbox could not run the socket tests, so I ran the
+  crate outside it): `cargo test --locked -p voice-agent` 321 passed, 0 failed (on `3c99f6de`); with `--features
+  claude-subscription` and `VOICE_REQUIRE_PARITY=1 VOICE_REQUIRE_SANDBOX=1`, 315 passed on `ea2240af`; `cargo fmt
+  --check` and the workspace's `cargo clippy --all-targets --locked -- -D warnings` clean. The full
+  `ci-local.sh` runs at the land.
+- **Not verified:** a Linux build or test run (by reading only: the Linux cross-check stopped on a missing
+  `x86_64-linux-gnu-gcc` for `ring`, before and after); a real agent CLI as the command (PG2c's worked example).
+
 ## PG1d: the app and the CLI show and change an assistant's provider (2026-12-11, lane: V1)
 
 - **Why:** plan PG, step PG1 (split 2026-12-10), after PG1c. PG1a added `member.json`'s `provider` field, but
