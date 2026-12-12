@@ -7,10 +7,11 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     fs::{self, DirBuilder},
     io::Read,
     os::unix::fs::{DirBuilderExt, MetadataExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -268,6 +269,58 @@ fn safe_program_folder(uid: u32, mode: u32) -> bool {
     (uid == unsafe { libc::getuid() } || uid == 0) && (mode & 0o002 == 0 || mode & 0o1000 != 0)
 }
 
+fn resolve_program(configured: &Path) -> Result<PathBuf> {
+    let check_folder = |path: &Path| -> Result<()> {
+        let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
+        if !safe_program_folder(meta.uid(), meta.mode()) {
+            return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
+        }
+        Ok(())
+    };
+    let mut prefix = PathBuf::from("/");
+    check_folder(&prefix)?;
+    let mut parts: VecDeque<_> = configured
+        .components()
+        .map(|part| part.as_os_str().to_os_string())
+        .collect();
+    let mut links = 0;
+    while let Some(part) = parts.pop_front() {
+        match Path::new(&part).components().next() {
+            Some(Component::RootDir) => {
+                prefix = PathBuf::from("/");
+                check_folder(&prefix)?;
+                continue;
+            }
+            Some(Component::ParentDir) => {
+                prefix.pop();
+                continue;
+            }
+            Some(Component::Normal(_)) => {}
+            _ => continue,
+        }
+        let path = prefix.join(part);
+        let meta = fs::symlink_metadata(&path).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
+        if meta.is_symlink() {
+            links += 1;
+            if links > 40 {
+                return Err(invalid(text::COMMAND_NOT_FOUND));
+            }
+            let target = fs::read_link(&path).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
+            for part in target.components().rev() {
+                parts.push_front(part.as_os_str().to_os_string());
+            }
+        } else {
+            if meta.is_dir() {
+                check_folder(&path)?;
+            } else if !parts.is_empty() {
+                return Err(invalid(text::COMMAND_NOT_FOUND));
+            }
+            prefix = path;
+        }
+    }
+    Ok(prefix)
+}
+
 pub struct CommandProvider {
     command: OwnCommand,
     timeout: Duration,
@@ -324,22 +377,9 @@ impl Provider for CommandProvider {
         {
             return Err(invalid(text::COMMAND_STOPPED));
         }
-        let program = fs::canonicalize(&self.command.argv[0])
-            .map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
+        let program = resolve_program(Path::new(&self.command.argv[0]))?;
         let meta = fs::metadata(&program).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
         check_program(&meta)?;
-        for path in program.ancestors().skip(1) {
-            let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
-            if !safe_program_folder(meta.uid(), meta.mode()) {
-                return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
-            }
-        }
-        for path in Path::new(&self.command.argv[0]).ancestors().skip(1) {
-            let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
-            if !safe_program_folder(meta.uid(), meta.mode()) {
-                return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
-            }
-        }
         let model = &self.command.model;
         let task = serde_json::to_vec(&Task {
             version: 1,
@@ -572,6 +612,78 @@ mod tests {
         assert_eq!(
             result.unwrap_err().to_string(),
             text::COMMAND_PROGRAM_UNSAFE
+        );
+        assert!(!folder.0.join("task").exists());
+        assert!(folder.lines().is_empty());
+    }
+    #[test]
+    fn middle_link_folder_is_checked() {
+        let folder = Folder::new();
+        let links = Folder::new();
+        let mut provider = folder.script(&printed(DONE, 0));
+        let middle = links.0.join("middle");
+        let link = folder.0.join("link");
+        std::os::unix::fs::symlink(&provider.command.argv[0], &middle).unwrap();
+        std::os::unix::fs::symlink(&middle, &link).unwrap();
+        provider.command.argv[0] = link.to_str().unwrap().into();
+        fs::set_permissions(&links.0, fs::Permissions::from_mode(0o777)).unwrap();
+        let result = folder.call(&provider);
+        fs::set_permissions(&links.0, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            text::COMMAND_PROGRAM_UNSAFE
+        );
+        assert!(!folder.0.join("task").exists());
+        assert!(folder.lines().is_empty());
+    }
+    #[test]
+    fn link_into_an_unsafe_folder_is_refused() {
+        let folder = Folder::new();
+        let links = Folder::new();
+        let mut provider = folder.script(&printed(DONE, 0));
+        let link = links.0.join("link");
+        std::os::unix::fs::symlink(&provider.command.argv[0], &link).unwrap();
+        provider.command.argv[0] = link.to_str().unwrap().into();
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o777)).unwrap();
+        let result = folder.call(&provider);
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            text::COMMAND_PROGRAM_UNSAFE
+        );
+        assert!(!folder.0.join("task").exists());
+        assert!(folder.lines().is_empty());
+    }
+    #[test]
+    fn relative_and_dotdot_links_resolve() {
+        let folder = Folder::new();
+        let mut provider = folder.script(&format!(
+            "/usr/bin/printf '%s' \"$0\" > \"$1.program\"\n{}",
+            printed(DONE, 0)
+        ));
+        let links = folder.0.join("links");
+        DirBuilder::new().mode(0o700).create(&links).unwrap();
+        let link = links.join("link");
+        std::os::unix::fs::symlink(".././fake-command", &link).unwrap();
+        provider.command.argv[0] = link.to_str().unwrap().into();
+        assert_eq!(folder.call(&provider).unwrap().output, json!({"answer":7}));
+        assert_eq!(
+            fs::read_to_string(folder.0.join("task.program")).unwrap(),
+            link.to_str().unwrap()
+        );
+    }
+    #[test]
+    fn link_loop_is_not_found() {
+        let folder = Folder::new();
+        let mut provider = folder.script(&printed(DONE, 0));
+        let link = folder.0.join("link");
+        let other = folder.0.join("other");
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        std::os::unix::fs::symlink(&link, &other).unwrap();
+        provider.command.argv[0] = link.to_str().unwrap().into();
+        assert_eq!(
+            folder.call(&provider).unwrap_err().to_string(),
+            text::COMMAND_NOT_FOUND
         );
         assert!(!folder.0.join("task").exists());
         assert!(folder.lines().is_empty());
