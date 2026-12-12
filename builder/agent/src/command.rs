@@ -8,6 +8,7 @@ use crate::{
 use serde_json::Value;
 use std::{
     fs::{self, DirBuilder},
+    io::Read,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
@@ -149,10 +150,10 @@ impl WorkingFolder {
     fn new() -> Result<Self> {
         for _ in 0..16 {
             let mut bytes = [0u8; 16];
-            // arc4random_buf fills the entire buffer with cryptographically secure random bytes.
-            unsafe {
-                libc::arc4random_buf(bytes.as_mut_ptr().cast(), bytes.len());
-            }
+            // /dev/urandom provides secure random bytes on both macOS and Linux.
+            fs::File::open("/dev/urandom")
+                .and_then(|mut file| file.read_exact(&mut bytes))
+                .map_err(|_| invalid(text::COMMAND_FAILED))?;
             let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
             let path = std::env::temp_dir().join(format!("voice-command-{name}"));
             match DirBuilder::new().mode(0o700).create(&path) {
