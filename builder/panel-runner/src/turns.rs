@@ -85,7 +85,7 @@ impl ClaudeTurns {
             ceilings.push(seat_ceilings);
             let problem = |problem| match problem {
                 Problem::Settings(_) => {
-                    crate::text::assistant_problem(seat, crate::text::BAD_SERVER)
+                    crate::text::assistant_problem(seat, settings_problem(&member))
                 }
                 Problem::NoServer => {
                     crate::text::assistant_problem(seat, voice_agent::text::CHOSEN_NO_SERVER)
@@ -150,13 +150,24 @@ fn panel_ceilings(ceilings: &[Ceilings]) -> Ceilings {
         .reduce(|all, seat| all.narrowest(&seat))
         .unwrap_or_else(Ceilings::defaults)
 }
+/// Which saved settings a damaged-settings problem is about: the chosen command's, else the server's.
+fn settings_problem(member: &voice_core::member::Member) -> &'static str {
+    if voice_core::member::provider_choice(member)
+        == Some(voice_core::member::ProviderChoice::Command)
+    {
+        crate::text::BAD_COMMAND
+    } else {
+        crate::text::BAD_SERVER
+    }
+}
 fn message(error: Error) -> String {
     match error {
         Error::Invalid(message) => message,
         _ => voice_agent::text::FAILED.into(),
     }
 }
-fn turn_error(error: Error, uses_claude: bool) -> String {
+/// `routed` is the id of the provider the turn went to ("" when none was routed).
+fn turn_error(error: Error, routed: &str) -> String {
     use voice_agent::text as agent_text;
     match error {
         Error::Invalid(value)
@@ -171,6 +182,7 @@ fn turn_error(error: Error, uses_claude: bool) -> String {
             ]
             .contains(&value.as_str())
                 || agent_text::SERVER_MESSAGES.contains(&value.as_str())
+                || agent_text::COMMAND_MESSAGES.contains(&value.as_str())
                 || value.starts_with(agent_text::SERVER_CUT_OFF_START)
                 || value.starts_with("Nothing was sent.")
                 || value.starts_with("Today's spending limit for this assistant is reached:")
@@ -178,8 +190,9 @@ fn turn_error(error: Error, uses_claude: bool) -> String {
         {
             value
         }
-        _ if !uses_claude => agent_text::SERVER_TURN_FAILED.into(),
-        _ => agent_text::FAILED.into(),
+        _ if routed == claude::AGENT_ID => agent_text::FAILED.into(),
+        _ if routed == voice_agent::command::AGENT_ID => agent_text::COMMAND_FAILED.into(),
+        _ => agent_text::SERVER_TURN_FAILED.into(),
     }
 }
 impl Turns for ClaudeTurns {
@@ -243,9 +256,7 @@ fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str, model: &str
         Err(error) => Turn {
             error: Some(turn_error(
                 error,
-                guard
-                    .route(SOURCES)
-                    .is_ok_and(|p| p.id() == claude::AGENT_ID),
+                guard.route(SOURCES).map_or("", |provider| provider.id()),
             )),
             ..Turn::default()
         },
@@ -329,9 +340,15 @@ mod tests {
             }
         }
         let unknown = || Error::Invalid("private unexpected detail".into());
-        assert_eq!(turn_error(unknown(), command::AGENT_ID), text::COMMAND_FAILED);
+        assert_eq!(
+            turn_error(unknown(), command::AGENT_ID),
+            text::COMMAND_FAILED
+        );
         assert_eq!(turn_error(unknown(), claude::AGENT_ID), text::FAILED);
-        assert_eq!(turn_error(unknown(), "self-hosted"), text::SERVER_TURN_FAILED);
+        assert_eq!(
+            turn_error(unknown(), "self-hosted"),
+            text::SERVER_TURN_FAILED
+        );
     }
 
     #[test]

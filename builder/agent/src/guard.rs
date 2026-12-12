@@ -144,7 +144,13 @@ impl<'a> Guard<'a> {
             .iter()
             .any(|provider| provider.reach() == Reach::OwnMachines)
         {
-            message = format!("{message} {}", text::SELF_HOSTED_HINT);
+            // A chosen command is the only provider, so a model server can't help.
+            let hint = if first.id() == crate::command::AGENT_ID {
+                text::COMMAND_HINT
+            } else {
+                text::SELF_HOSTED_HINT
+            };
+            message = format!("{message} {hint}");
         }
         Err(Error::Invalid(message))
     }

@@ -330,7 +330,15 @@ fn command_own_machines_refuses_agree() {
     let program = f.program();
     let output = f.command(
         "set",
-        &["--model", "m1", "--reach", "own-machines", "--agree", "--", &program],
+        &[
+            "--model",
+            "m1",
+            "--reach",
+            "own-machines",
+            "--agree",
+            "--",
+            &program,
+        ],
     );
     assert_eq!(
         failure(output),
@@ -351,7 +359,14 @@ fn command_set_checks_the_program_and_keeps_the_old_file() {
     let missing = f.bin.join("missing");
     let output = f.command(
         "set",
-        &["--model", "m1", "--reach", "own-machines", "--", missing.to_str().unwrap()],
+        &[
+            "--model",
+            "m1",
+            "--reach",
+            "own-machines",
+            "--",
+            missing.to_str().unwrap(),
+        ],
     );
     assert_eq!(
         failure(output),
@@ -408,9 +423,11 @@ fn command_env_values_are_never_shown_or_saved() {
     assert!(output.status.success(), "{shown}");
     assert!(shown.contains("VOICE_TEST_SECRET"));
     assert!(!shown.contains(secret));
-    assert!(!String::from_utf8(fs::read(f.command_file()).unwrap())
-        .unwrap()
-        .contains(secret));
+    assert!(
+        !String::from_utf8(fs::read(f.command_file()).unwrap())
+            .unwrap()
+            .contains(secret)
+    );
     let show = f.command_env("show", &[], &[("VOICE_TEST_SECRET", secret)]);
     assert!(!String::from_utf8_lossy(&show.stdout).contains(secret));
 }
@@ -434,7 +451,14 @@ fn command_set_without_a_state_folder_says_so() {
 fn command_remove_says_when_the_command_is_still_chosen() {
     let f = Fixture::new();
     let program = f.program();
-    let set = ["--model", "m1", "--reach", "own-machines", "--", program.as_str()];
+    let set = [
+        "--model",
+        "m1",
+        "--reach",
+        "own-machines",
+        "--",
+        program.as_str(),
+    ];
     stdout(f.command("set", &set));
     assert_eq!(
         stdout(f.command("remove", &[])),

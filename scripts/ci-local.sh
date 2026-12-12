@@ -181,6 +181,8 @@ map_path() {
       if [ -n "$name" ]; then pick "$name"; else path_fallback 'maps to no part'; fi ;;
     # voice-grow and the Python growth-loop suite consume the spec examples.
     docs/spec/*) pick voice-grow; python_picked+='growth_loop_spec ' ;;
+    # voice-agent's command tests run the worked example commands.
+    docs/examples/*) pick voice-agent ;;
     # Rust parity tests and the installer read the shared crew Python tools/fixtures.
     scripts/crew_*.py|tests/crew_*.py)
       pick voice-core; python_picked=" $python_suites "; shell_picked+='crew_install ' ;;

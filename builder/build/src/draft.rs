@@ -208,6 +208,7 @@ fn generated_by(built: &Built) -> String {
         .map(|(id, _)| match id.as_str() {
             "claude-code" => "Claude Code",
             "self-hosted" => "a model server on the person's own machines",
+            "command" => "the person's own command",
             _ => id.as_str(),
         })
         .collect::<Vec<_>>()
@@ -245,6 +246,7 @@ pub fn entries(book: &Book, built: &Built, model: &str, today: &str) -> String {
                 "self-hosted" => {
                     format!("a model server on the person's own machines (model {model})")
                 }
+                "command" => format!("the person's own command (model {model})"),
                 _ => format!("{id} (model {model})"),
             })
             .collect::<Vec<_>>()

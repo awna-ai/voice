@@ -169,6 +169,21 @@ impl OwnCommand {
     pub fn consented_on(&self) -> Option<&str> {
         self.consented_on.as_deref()
     }
+    pub fn argv(&self) -> &[String] {
+        &self.argv
+    }
+    pub fn env(&self) -> &[String] {
+        &self.env
+    }
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    /// The program checks a call runs before its ledger line, so a setting can be refused early.
+    pub fn check(&self) -> Result<()> {
+        let program = resolve_program(Path::new(&self.argv[0]))?;
+        let meta = fs::metadata(&program).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
+        check_program(&meta)
+    }
     /// Read without creating state; damaged settings name their file.
     pub fn load(home: &Path, slug: &str) -> Result<Option<Self>> {
         let path = home.join(".claude/state").join(slug).join(FILE);
@@ -443,9 +458,7 @@ impl Provider for CommandProvider {
         {
             return Err(invalid(text::COMMAND_STOPPED));
         }
-        let program = resolve_program(Path::new(&self.command.argv[0]))?;
-        let meta = fs::metadata(&program).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
-        check_program(&meta)?;
+        self.command.check()?;
         let model = &self.command.model;
         let task = serde_json::to_vec(&Task {
             version: 1,
@@ -1492,8 +1505,14 @@ mod tests {
     // PG2c: the CLI's check, the words, the guard's hint and the worked Codex example.
     fn third_party(argv: Vec<String>) -> CommandProvider {
         CommandProvider::new(
-            OwnCommand::new(argv, vec![], "test-model", "third-party", Some("2026-12-01"))
-                .unwrap(),
+            OwnCommand::new(
+                argv,
+                vec![],
+                "test-model",
+                "third-party",
+                Some("2026-12-01"),
+            )
+            .unwrap(),
         )
     }
     fn sealed_call(folder: &Folder, provider: &CommandProvider) -> Result<Reply> {
@@ -1618,15 +1637,24 @@ mod tests {
     #[test]
     fn codex_example_runs_codex_read_only_and_returns_its_answer() {
         let folder = Folder::new();
-        let provider = codex_example(&folder, "/usr/bin/printf '%s' '{\"answer\":\"yes\"}' > \"$out\"");
+        let provider = codex_example(
+            &folder,
+            "/usr/bin/printf '%s' '{\"answer\":\"yes\"}' > \"$out\"",
+        );
         let reply = sealed_call(&folder, &provider).unwrap();
         assert_eq!(reply.output, json!({"answer": "yes"}));
         let argv = fs::read_to_string(folder.0.join("argv")).unwrap();
         let argv: Vec<&str> = argv.lines().collect();
         assert_eq!(argv[0], "exec");
-        assert!(argv.windows(2).any(|pair| pair == ["--sandbox", "read-only"]));
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == ["--sandbox", "read-only"])
+        );
         assert!(argv.contains(&"--ephemeral"));
-        assert!(argv.windows(2).any(|pair| pair == ["--model", "test-model"]));
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == ["--model", "test-model"])
+        );
         assert_eq!(argv.last(), Some(&"-"));
         let stdin = fs::read_to_string(folder.0.join("stdin")).unwrap();
         assert!(stdin.starts_with("Invented system words.\n\nInvented prompt words.\n\n"));

@@ -103,6 +103,52 @@ python3 -I scripts/slack_mine.py --config ~/private/slack.json <export dir> <wor
 python3 -I scripts/slack_select.py --config ~/private/slack.json <work dir>
 ```
 
+## Optional: choose which AI does the work
+
+Voice works through your own Claude Code unless you choose otherwise. The choice is per assistant.
+
+- `voice provider show crew/<slug>` says which AI an assistant uses.
+- **A model server on your own machines:** set it up with `voice self-hosted set crew/<slug> --url <address>
+  --model <model>`, then choose it with `voice provider set crew/<slug> self-hosted`.
+- **Your own command:** set it up with `voice provider command set crew/<slug> --model <model> --reach
+  own-machines|third-party [--env <NAME>]... [--agree] -- /absolute/path/to/program [arguments]`, then choose it
+  with `voice provider set crew/<slug> command`. Voice writes each step's task as JSON to the program's standard
+  input and reads one JSON reply from its standard output. How the program signs in to what it uses is up to you:
+  Voice never asks for, stores or reads a token. `--reach third-party` is for a program that sends to any company's
+  service; it needs `--agree`, and then only the data you allow to go to other companies reaches it.
+  `voice provider command show` and `remove` show and remove it.
+
+### What Voice can't promise about your command
+
+- **It can't make your command tool-less.** The command runs as you, with your files and your `HOME`. If it starts
+  an AI agent that can use tools, what a step's records say could lead that agent to read or change your files.
+  Use a command that only answers, or one that keeps its agent to a read-only sandbox.
+- **The reach is your word.** Voice can't check where the command sends things. A command that reaches a company's
+  service but is set up as `own-machines` would get the data you keep on your own machines.
+- **Voice checks the program, then runs it, as two steps.** A program swapped in between would run unchecked; only
+  someone who can already write to its folders could do that.
+- **Where the program lives.** Folders your group can write to are allowed above it. A program under a folder
+  another account owns (a shared Mac's Homebrew, for example) is refused.
+- **Secrets go in the variables you list, never in arguments.** The listed variables reach the command as they
+  are; arguments show in this computer's list of running programs.
+- **Its working folder.** If Voice can't remove a run's working folder, it stays in your temporary folder, readable
+  only by you.
+
+### Example: Codex
+
+Voice has no built-in Codex adapter, because Codex can't be held to a list of tools. Instead,
+[`docs/examples/codex-command`](docs/examples/codex-command) runs Codex in its read-only sandbox as your own
+command. Codex signs in as it always does.
+
+```bash
+voice provider command set crew/<slug> --model <your Codex model> --reach third-party --agree \
+  -- "$PWD/docs/examples/codex-command"
+voice provider set crew/<slug> command
+```
+
+**Voice can't make this command tool-less.** Codex's read-only sandbox stops writes, but Codex can still read any
+file your account can.
+
 ## Optional: persona models and panels
 
 `crew_personas.py` turns a team's recorded arguments into **cards**, one per decision: a neutral

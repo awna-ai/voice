@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Run one Voice step through Codex: an example of "your own command".
+
+Voice writes a task as JSON to this program's standard input and reads one JSON reply from its
+standard output. This program hands the step to Codex in its read-only sandbox and returns
+Codex's answer.
+
+Set it up for an assistant, then choose it:
+
+    voice provider command set crew/<slug> --model <your Codex model> --reach third-party --agree \
+        -- "$PWD/docs/examples/codex-command"
+    voice provider set crew/<slug> command
+
+Voice can't make this command tool-less. Codex's read-only sandbox stops writes, but Codex can
+still read any file your account can. It reaches OpenAI's service, so set it up with
+--reach third-party.
+
+One optional argument: the absolute path of the codex program (default: codex, found on the
+PATH Voice passes). Codex signs in as it always does; this program never reads a token.
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# The strongest restrictions Codex offers to a run that only answers.
+CODEX_ARGS = [
+    "exec",
+    "--sandbox", "read-only",
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "-c", 'approval_policy="never"',
+    "-c", "project_doc_max_bytes=0",
+    "-c", "skills.include_instructions=false",
+    "-c", "skills.bundled.enabled=false",
+    "-c", 'web_search="disabled"',
+    "--enable", "skip_host_skill_discovery",
+    "--disable", "hooks",
+    "--disable", "apps",
+    "--disable", "plugins",
+    "--disable", "memories",
+    "--disable", "shell_snapshot",
+    "--color", "never",
+]
+
+
+def reply(status, summary, output=None):
+    """Print Voice's reply and exit: 0 when done, 1 when failed."""
+    answer = {"version": 1, "status": status, "summary": summary}
+    if output is not None:
+        answer["output"] = output
+    print(json.dumps(answer))
+    sys.exit(0 if status == "done" else 1)
+
+
+def read_task():
+    try:
+        task = json.load(sys.stdin)
+    except ValueError:
+        task = None
+    texts = ("step", "model", "system", "prompt")
+    if (
+        not isinstance(task, dict)
+        or task.get("version") != 1
+        or not all(isinstance(task.get(key), str) for key in texts)
+        or not isinstance(task.get("schema"), dict)
+    ):
+        reply("failed", "Voice's task couldn't be read.")
+    return task
+
+
+def prompt_for(task):
+    return "\n\n".join([
+        task["system"],
+        task["prompt"],
+        "Reply with one JSON object, and nothing else, that matches this JSON schema:\n"
+        + json.dumps(task["schema"]),
+    ])
+
+
+def parse_answer(text):
+    """Codex's last message as a JSON object, allowing one ```json fence around it."""
+    text = text.strip()
+    if text.startswith("```json") and text.endswith("```"):
+        text = text[len("```json"):-len("```")].strip()
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def main():
+    if len(sys.argv) > 2:
+        reply("failed", "Give at most one argument: the path of the codex program.")
+    codex = sys.argv[1] if len(sys.argv) == 2 else "codex"
+    task = read_task()
+    # Voice points TMPDIR at its own private working folder for this run.
+    with tempfile.TemporaryDirectory() as folder:
+        answer_file = Path(folder) / "answer.txt"
+        argv = [codex, *CODEX_ARGS, "-C", folder, "-o", str(answer_file),
+                "--model", task["model"], "-"]
+        try:
+            run = subprocess.run(argv, input=prompt_for(task).encode(),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            reply("failed", "Codex couldn't be started.")
+        if run.returncode != 0:
+            reply("failed", "The Codex run failed.")
+        try:
+            answer = parse_answer(answer_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            answer = None
+    if answer is None:
+        reply("failed", "Codex's answer wasn't a JSON object.")
+    reply("done", "Codex answered.", answer)
+
+
+if __name__ == "__main__":
+    main()

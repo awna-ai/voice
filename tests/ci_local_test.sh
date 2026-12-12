@@ -282,7 +282,7 @@ for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bo
   esac
   reset
 done
-for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json; do
+for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json docs/examples/codex-command; do
   case_name=$path
   change "$path"
   touched
@@ -334,6 +334,7 @@ for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_te
         regressions=$((regressions + 1))
       fi ;;
     docs/spec/*|builder/grow/tests/golden/*) expect_step 'python3 tests/growth_loop_spec_test.py' ;;
+    docs/examples/*) expect_crate voice-agent ;;
   esac
   reset
 done

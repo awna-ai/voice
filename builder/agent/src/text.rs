@@ -377,7 +377,47 @@ pub const COMMAND_ENV_NAME: &str = "Use environment names of 1 to 128 uppercase 
 pub const COMMAND_ENV_DUPLICATE: &str = "List each environment variable name only once.";
 pub const COMMAND_ENV_BASE: &str = "Leave HOME, PATH, USER, LOGNAME, LANG and TMPDIR out of your list because Voice passes HOME, PATH, USER, LOGNAME and LANG when set, and sets TMPDIR itself.";
 pub const COMMAND_MODEL: &str = "Give your command a model name starting with a letter or digit, using only letters, digits or . _ - : / @, up to 128 bytes.";
-pub const COMMAND_REACH: &str = "Set your command's reach to own-machines.";
+pub const COMMAND_REACH: &str = "Set your command's reach to own-machines or third-party.";
+pub const NO_COMMAND: &str = "No command is set up for this assistant.";
+pub const NO_STATE_FOR_COMMAND: &str = "This assistant has no private folder yet, so there's nowhere to keep its command. Run `voice consent agree` first.";
+pub const SET_UP_COMMAND_FIRST: &str = "No command is set up for this assistant yet. Set one up with `voice provider command set`, then choose it.";
+pub const COMMAND_AGREE_NEEDED: &str = "A command that sends your records to another company needs your agreement. Add --agree to say you chose that; Voice saves today's date with it.";
+pub const COMMAND_CHOOSE_IT: &str =
+    "This assistant doesn't use it yet. Choose it with `voice provider set`.";
+pub const COMMAND_REMOVED: &str = "Removed. No command is set up for this assistant.";
+pub const COMMAND_REMOVED_STILL_CHOSEN: &str = "This assistant is still set to use your own command, so its steps won't run until you set one up again or choose another AI with `voice provider set`.";
+pub const COMMAND_NOT_TOOL_LESS: &str = "Voice can't make your command tool-less. It runs as you, with your files, so if it starts an AI agent that can use tools, what a step's records say could lead that agent to read or change your files. Use a command that only answers, or one that keeps its agent to a read-only sandbox.";
+pub const COMMAND_HINT: &str =
+    "To run it, choose an AI that keeps that data on your own machines with `voice provider set`.";
+/// Every fixed sentence a command call can fail with, for callers that pass only known sentences on.
+pub const COMMAND_MESSAGES: [&str; 9] = [
+    COMMAND_NOT_FOUND,
+    COMMAND_PROGRAM_UNSAFE,
+    COMMAND_DOES_NOT_RUN,
+    COMMAND_STOPPED,
+    COMMAND_TIMEOUT,
+    COMMAND_TOO_LONG,
+    COMMAND_REFUSED,
+    COMMAND_FAILED,
+    COMMAND_BAD_REPLY,
+];
+/// A saved command in plain words: its argv, its reach, the variable names it gets, and the warning.
+pub fn command(command: &crate::command::OwnCommand) -> String {
+    let argv = serde_json::to_string(command.argv()).expect("strings serialize");
+    let mut lines = vec![format!("Your command: {argv}, model {}.", command.model())];
+    lines.push(match (command.reach(), command.consented_on()) {
+        (crate::provider::Reach::ThirdParty, Some(date)) => format!("You said it sends records to another company, and you agreed on {date}, so only steps with data you allow to go to other companies go to it."),
+        _ => "You said it stays on your own machines, so steps with data you keep on your own machines can go to it. Voice can't check where it sends things: if it reaches any company's service, set it again with --reach third-party.".into(),
+    });
+    if !command.env().is_empty() {
+        lines.push(format!(
+            "Voice passes it these environment variables when they're set: {}. Keep secrets there, never in its arguments, which other programs on this computer can see while it runs.",
+            command.env().join(", ")
+        ));
+    }
+    lines.push(COMMAND_NOT_TOOL_LESS.into());
+    lines.join("\n")
+}
 pub fn command_damaged(path: &Path) -> String {
     format!(
         "The command settings saved at {} can't be read; set them again or remove that settings file.",
