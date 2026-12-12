@@ -1488,4 +1488,182 @@ mod tests {
         assert!(!folder.0.join("task").exists());
         assert!(folder.lines().is_empty());
     }
+
+    // PG2c: the CLI's check, the words, the guard's hint and the worked Codex example.
+    fn third_party(argv: Vec<String>) -> CommandProvider {
+        CommandProvider::new(
+            OwnCommand::new(argv, vec![], "test-model", "third-party", Some("2026-12-01"))
+                .unwrap(),
+        )
+    }
+    fn sealed_call(folder: &Folder, provider: &CommandProvider) -> Result<Reply> {
+        let session = Session::open(&folder.0, "wren", Cap::default()).unwrap();
+        let schema = json!({"type":"object","properties":{"answer":{"type":"string"}}});
+        let brief = Brief {
+            sources: &[Source::Mail],
+            step: "label",
+            system: "Invented system words.",
+            prompt: "Invented prompt words.",
+            model: "ignored",
+            schema: &schema,
+        };
+        let sealed = Sealed::for_test(
+            &brief,
+            provider.id(),
+            provider.name(),
+            vec![(Source::Mail, Ceiling::AnyConsented)],
+        );
+        provider.call(&session, &sealed)
+    }
+    fn codex_example(folder: &Folder, answer: &str) -> CommandProvider {
+        let example = folder.0.join("codex-command");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/codex-command"),
+            &example,
+        )
+        .unwrap();
+        fs::set_permissions(&example, fs::Permissions::from_mode(0o755)).unwrap();
+        let fake = folder.0.join("codex");
+        let dir = folder.0.display();
+        fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\n/usr/bin/printf '%s\\n' \"$@\" > \"{dir}/argv\"\n/bin/cat > \"{dir}/stdin\"\nout=''\nprev=''\nfor a in \"$@\"; do if [ \"$prev\" = -o ]; then out=$a; fi; prev=$a; done\n{answer}\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        third_party(vec![
+            example.to_str().unwrap().into(),
+            fake.to_str().unwrap().into(),
+        ])
+    }
+
+    #[test]
+    fn check_refuses_what_a_call_refuses() {
+        let folder = Folder::new();
+        let good = folder.script(&printed(DONE, 0));
+        good.command.check().unwrap();
+        let missing = OwnCommand::new(
+            vec![folder.0.join("missing").to_str().unwrap().into()],
+            vec![],
+            "model",
+            "own-machines",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            missing.check().unwrap_err().to_string(),
+            text::COMMAND_NOT_FOUND
+        );
+        let program = folder.0.join("fake-command");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o757)).unwrap();
+        assert_eq!(
+            good.command.check().unwrap_err().to_string(),
+            text::COMMAND_PROGRAM_UNSAFE
+        );
+        assert!(folder.lines().is_empty());
+    }
+
+    #[test]
+    fn command_words_name_the_argv_reach_and_variables_never_values() {
+        let own = OwnCommand::new(
+            vec!["/invented/answer".into(), "b c".into()],
+            vec![],
+            "local-model",
+            "own-machines",
+            None,
+        )
+        .unwrap();
+        assert_eq!(own.argv(), ["/invented/answer", "b c"]);
+        assert_eq!(own.model(), "local-model");
+        assert_eq!(
+            text::command(&own),
+            format!(
+                "Your command: [\"/invented/answer\",\"b c\"], model local-model.\nYou said it stays on your own machines, so steps with data you keep on your own machines can go to it. Voice can't check where it sends things: if it reaches any company's service, set it again with --reach third-party.\n{}",
+                text::COMMAND_NOT_TOOL_LESS
+            )
+        );
+        let far = OwnCommand::new(
+            vec!["/invented/answer".into()],
+            vec!["ANSWER_KEY".into(), "ANSWER_URL".into()],
+            "m1",
+            "third-party",
+            Some("2026-12-01"),
+        )
+        .unwrap();
+        assert_eq!(far.env(), ["ANSWER_KEY", "ANSWER_URL"]);
+        assert_eq!(
+            text::command(&far),
+            format!(
+                "Your command: [\"/invented/answer\"], model m1.\nYou said it sends records to another company, and you agreed on 2026-12-01, so only steps with data you allow to go to other companies go to it.\nVoice passes it these environment variables when they're set: ANSWER_KEY, ANSWER_URL. Keep secrets there, never in its arguments, which other programs on this computer can see while it runs.\n{}",
+                text::COMMAND_NOT_TOOL_LESS
+            )
+        );
+    }
+
+    #[test]
+    fn a_chosen_third_party_command_hints_at_choosing_another_ai() {
+        let provider = third_party(vec!["/invented/answer".into()]);
+        let error = Guard::new(vec![&provider as &dyn Provider], Ceilings::defaults())
+            .route(&[Source::Mail])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.starts_with("Nothing was sent."), "{error}");
+        assert!(error.ends_with(text::COMMAND_HINT), "{error}");
+        assert!(!error.contains(text::SELF_HOSTED_HINT));
+    }
+
+    #[test]
+    fn codex_example_runs_codex_read_only_and_returns_its_answer() {
+        let folder = Folder::new();
+        let provider = codex_example(&folder, "/usr/bin/printf '%s' '{\"answer\":\"yes\"}' > \"$out\"");
+        let reply = sealed_call(&folder, &provider).unwrap();
+        assert_eq!(reply.output, json!({"answer": "yes"}));
+        let argv = fs::read_to_string(folder.0.join("argv")).unwrap();
+        let argv: Vec<&str> = argv.lines().collect();
+        assert_eq!(argv[0], "exec");
+        assert!(argv.windows(2).any(|pair| pair == ["--sandbox", "read-only"]));
+        assert!(argv.contains(&"--ephemeral"));
+        assert!(argv.windows(2).any(|pair| pair == ["--model", "test-model"]));
+        assert_eq!(argv.last(), Some(&"-"));
+        let stdin = fs::read_to_string(folder.0.join("stdin")).unwrap();
+        assert!(stdin.starts_with("Invented system words.\n\nInvented prompt words.\n\n"));
+        assert!(stdin.contains(
+            "Reply with one JSON object, and nothing else, that matches this JSON schema:"
+        ));
+        assert!(stdin.contains("\"answer\""));
+    }
+
+    #[test]
+    fn codex_example_reads_a_fenced_answer() {
+        let folder = Folder::new();
+        let provider = codex_example(
+            &folder,
+            "/usr/bin/printf '```json\\n{\"answer\":\"yes\"}\\n```\\n' > \"$out\"",
+        );
+        assert_eq!(
+            sealed_call(&folder, &provider).unwrap().output,
+            json!({"answer": "yes"})
+        );
+    }
+
+    #[test]
+    fn codex_example_fails_plainly_when_codex_does() {
+        for answer in [
+            "exit 1",
+            "/usr/bin/printf 'not json' > \"$out\"",
+            "/usr/bin/printf '[1]' > \"$out\"",
+            "exit 0",
+        ] {
+            let folder = Folder::new();
+            let provider = codex_example(&folder, answer);
+            assert_eq!(
+                sealed_call(&folder, &provider).unwrap_err().to_string(),
+                text::COMMAND_FAILED,
+                "{answer}"
+            );
+        }
+    }
 }

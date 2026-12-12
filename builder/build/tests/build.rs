@@ -1568,9 +1568,10 @@ fn backtest_method_names_each_answering_provider_in_order() {
         original
     );
     built.by.push(("self-hosted".into(), "qwen3:8b".into()));
+    built.by.push(("command".into(), "m1".into()));
     built.by.push(("future".into(), "local".into()));
     let entry = draft::entries(&the_book(), &built, "ignored", "2026-10-31");
-    assert!(entry.contains("predicted each one blind through the person's own Claude Code (model sonnet) and a model server on the person's own machines (model qwen3:8b) and future (model local), from decisions.md"), "{entry}");
+    assert!(entry.contains("predicted each one blind through the person's own Claude Code (model sonnet) and a model server on the person's own machines (model qwen3:8b) and the person's own command (model m1) and future (model local), from decisions.md"), "{entry}");
 }
 
 const PARTIAL_RETRY_END: &str = "Answer again, following every rule above. You may give only the entries for the ids named above: every entry of your last answer that you leave out is kept as it was.\n";

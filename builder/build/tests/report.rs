@@ -528,6 +528,7 @@ fn generated_by_names_the_server_and_mixed_providers_in_order_without_repeats() 
             vec![("self-hosted", "one")],
             "a model server on the person's own machines",
         ),
+        (vec![("command", "one")], "the person's own command"),
         (
             vec![
                 ("self-hosted", "one"),

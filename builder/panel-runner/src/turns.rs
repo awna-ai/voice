@@ -289,7 +289,10 @@ mod tests {
     fn sign_in_guidance_is_shown_verbatim() {
         use voice_agent::text;
         for message in [text::KEY_INVALID, text::SIGNED_OUT] {
-            assert_eq!(turn_error(Error::Invalid(message.into()), true), message);
+            assert_eq!(
+                turn_error(Error::Invalid(message.into()), claude::AGENT_ID),
+                message
+            );
         }
     }
 
@@ -297,21 +300,49 @@ mod tests {
     fn server_turn_errors_are_shown_verbatim() {
         use voice_agent::text;
         for message in [text::SERVER_FAILED.to_owned(), text::server_cut_off(3)] {
-            assert_eq!(turn_error(Error::Invalid(message.clone()), true), message);
+            assert_eq!(
+                turn_error(Error::Invalid(message.clone()), claude::AGENT_ID),
+                message
+            );
         }
     }
 
     #[test]
     fn generic_server_failure_is_passed_through_for_either_seat_choice() {
-        for uses_claude in [false, true] {
+        for routed in ["self-hosted", claude::AGENT_ID] {
             assert_eq!(
                 turn_error(
                     Error::Invalid(voice_agent::text::SERVER_TURN_FAILED.into()),
-                    uses_claude
+                    routed
                 ),
                 voice_agent::text::SERVER_TURN_FAILED
             );
         }
+    }
+
+    #[test]
+    fn command_turn_errors_pass_through_and_unknown_ones_name_the_command() {
+        use voice_agent::{command, text};
+        for message in text::COMMAND_MESSAGES {
+            for routed in [command::AGENT_ID, claude::AGENT_ID, "self-hosted"] {
+                assert_eq!(turn_error(Error::Invalid(message.into()), routed), message);
+            }
+        }
+        let unknown = || Error::Invalid("private unexpected detail".into());
+        assert_eq!(turn_error(unknown(), command::AGENT_ID), text::COMMAND_FAILED);
+        assert_eq!(turn_error(unknown(), claude::AGENT_ID), text::FAILED);
+        assert_eq!(turn_error(unknown(), "self-hosted"), text::SERVER_TURN_FAILED);
+    }
+
+    #[test]
+    fn damaged_settings_name_the_command_when_it_is_chosen() {
+        let mut member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        assert_eq!(settings_problem(&member), crate::text::BAD_SERVER);
+        member.extra.insert("provider".into(), "self-hosted".into());
+        assert_eq!(settings_problem(&member), crate::text::BAD_SERVER);
+        member.extra.insert("provider".into(), "command".into());
+        assert_eq!(settings_problem(&member), crate::text::BAD_COMMAND);
     }
 
     struct FailingServer(bool);

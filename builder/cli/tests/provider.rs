@@ -215,3 +215,284 @@ fn set_takes_the_existing_state_lock_before_writing() {
     );
     assert_eq!(fs::read(f.dir.join("member.json")).unwrap(), before);
 }
+
+// PG2c: `voice provider command show|set|remove` and choosing a command.
+impl Fixture {
+    fn command(&self, verb: &str, args: &[&str]) -> Output {
+        self.command_env(verb, args, &[])
+    }
+    fn command_env(&self, verb: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_voice"))
+            .env("HOME", &self.home)
+            .env("CLAUDE_CONFIG_DIR", self.home.join(".claude"))
+            .env("PATH", &self.bin)
+            .envs(env.iter().copied())
+            .args(["provider", "command", verb])
+            .arg(&self.dir)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+    fn program(&self) -> String {
+        let path = self.bin.join("answer");
+        fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+    fn saved(&self) -> Option<voice_agent::command::OwnCommand> {
+        voice_agent::command::OwnCommand::load(&self.home, "ari").unwrap()
+    }
+    fn command_file(&self) -> PathBuf {
+        self.home.join(".claude/state/ari/command.json")
+    }
+}
+fn failure(output: Output) -> String {
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn command_set_saves_the_argv_and_prints_its_words() {
+    let f = Fixture::new();
+    let program = f.program();
+    let out = stdout(f.command(
+        "set",
+        &[
+            "--model",
+            "local-model",
+            "--reach",
+            "own-machines",
+            "--env",
+            "ANSWER_KEY",
+            "--",
+            &program,
+            "a",
+            "b c",
+        ],
+    ));
+    let saved = f.saved().expect("saved");
+    assert_eq!(saved.argv(), [program.as_str(), "a", "b c"]);
+    assert_eq!(saved.env(), ["ANSWER_KEY"]);
+    assert_eq!(saved.model(), "local-model");
+    assert_eq!(saved.consented_on(), None);
+    assert_eq!(
+        fs::metadata(f.command_file()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        out,
+        format!("{}\n{}\n", text::command(&saved), text::COMMAND_CHOOSE_IT)
+    );
+    assert_eq!(
+        stdout(f.command("show", &[])),
+        format!("{}\n", text::command(&saved))
+    );
+}
+
+#[test]
+fn command_show_without_one_says_so() {
+    let f = Fixture::new();
+    assert_eq!(
+        stdout(f.command("show", &[])),
+        format!("{}\n", text::NO_COMMAND)
+    );
+}
+
+#[test]
+fn command_third_party_needs_agree_and_saves_today() {
+    let f = Fixture::new();
+    let program = f.program();
+    let base = ["--model", "m1", "--reach", "third-party"];
+    let refused = f.command("set", &[&base[..], &["--", program.as_str()]].concat());
+    assert_eq!(
+        failure(refused),
+        format!("voice: {}\n", text::COMMAND_AGREE_NEEDED)
+    );
+    assert!(!f.command_file().exists());
+    stdout(f.command(
+        "set",
+        &[&base[..], &["--agree", "--", program.as_str()]].concat(),
+    ));
+    let today = voice_agent::ledger::local_day(std::time::SystemTime::now());
+    assert_eq!(f.saved().unwrap().consented_on(), Some(today.as_str()));
+    // A new set replaces the whole file: the consent never carries over.
+    stdout(f.command(
+        "set",
+        &["--model", "m1", "--reach", "own-machines", "--", &program],
+    ));
+    assert_eq!(f.saved().unwrap().consented_on(), None);
+}
+
+#[test]
+fn command_own_machines_refuses_agree() {
+    let f = Fixture::new();
+    let program = f.program();
+    let output = f.command(
+        "set",
+        &["--model", "m1", "--reach", "own-machines", "--agree", "--", &program],
+    );
+    assert_eq!(
+        failure(output),
+        format!("voice: {}\n", text::COMMAND_CONSENT_OWN_MACHINES)
+    );
+    assert!(!f.command_file().exists());
+}
+
+#[test]
+fn command_set_checks_the_program_and_keeps_the_old_file() {
+    let f = Fixture::new();
+    let program = f.program();
+    stdout(f.command(
+        "set",
+        &["--model", "m1", "--reach", "own-machines", "--", &program],
+    ));
+    let before = fs::read(f.command_file()).unwrap();
+    let missing = f.bin.join("missing");
+    let output = f.command(
+        "set",
+        &["--model", "m1", "--reach", "own-machines", "--", missing.to_str().unwrap()],
+    );
+    assert_eq!(
+        failure(output),
+        format!("voice: {}\n", text::COMMAND_NOT_FOUND)
+    );
+    let open = f.home.join("open");
+    fs::create_dir(&open).unwrap();
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+    let unsafe_program = open.join("answer");
+    fs::copy(&program, &unsafe_program).unwrap();
+    fs::set_permissions(&unsafe_program, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = f.command(
+        "set",
+        &[
+            "--model",
+            "m1",
+            "--reach",
+            "own-machines",
+            "--",
+            unsafe_program.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        failure(output),
+        format!("voice: {}\n", text::COMMAND_PROGRAM_UNSAFE)
+    );
+    assert_eq!(fs::read(f.command_file()).unwrap(), before);
+}
+
+#[test]
+fn command_env_values_are_never_shown_or_saved() {
+    let f = Fixture::new();
+    let program = f.program();
+    let secret = "sentinel-value-7f3a";
+    let output = f.command_env(
+        "set",
+        &[
+            "--model",
+            "m1",
+            "--reach",
+            "own-machines",
+            "--env",
+            "VOICE_TEST_SECRET",
+            "--",
+            &program,
+        ],
+        &[("VOICE_TEST_SECRET", secret)],
+    );
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{shown}");
+    assert!(shown.contains("VOICE_TEST_SECRET"));
+    assert!(!shown.contains(secret));
+    assert!(!String::from_utf8(fs::read(f.command_file()).unwrap())
+        .unwrap()
+        .contains(secret));
+    let show = f.command_env("show", &[], &[("VOICE_TEST_SECRET", secret)]);
+    assert!(!String::from_utf8_lossy(&show.stdout).contains(secret));
+}
+
+#[test]
+fn command_set_without_a_state_folder_says_so() {
+    let f = Fixture::new();
+    let program = f.program();
+    fs::remove_dir_all(f.home.join(".claude/state/ari")).unwrap();
+    let output = f.command(
+        "set",
+        &["--model", "m1", "--reach", "own-machines", "--", &program],
+    );
+    assert_eq!(
+        failure(output),
+        format!("voice: {}\n", text::NO_STATE_FOR_COMMAND)
+    );
+}
+
+#[test]
+fn command_remove_says_when_the_command_is_still_chosen() {
+    let f = Fixture::new();
+    let program = f.program();
+    let set = ["--model", "m1", "--reach", "own-machines", "--", program.as_str()];
+    stdout(f.command("set", &set));
+    assert_eq!(
+        stdout(f.command("remove", &[])),
+        format!("{}\n", text::COMMAND_REMOVED)
+    );
+    assert!(!f.command_file().exists());
+    stdout(f.command("set", &set));
+    f.choice("command");
+    assert_eq!(
+        stdout(f.command("remove", &[])),
+        format!(
+            "{}\n{}\n",
+            text::COMMAND_REMOVED,
+            text::COMMAND_REMOVED_STILL_CHOSEN
+        )
+    );
+}
+
+#[test]
+fn choosing_a_command_needs_one_set_up() {
+    let f = Fixture::new();
+    let before = fs::read(f.dir.join("member.json")).unwrap();
+    assert_eq!(
+        failure(f.run("set", &["command"])),
+        format!("voice: {}\n", text::SET_UP_COMMAND_FIRST)
+    );
+    assert_eq!(fs::read(f.dir.join("member.json")).unwrap(), before);
+    let program = f.program();
+    stdout(f.command(
+        "set",
+        &["--model", "m1", "--reach", "own-machines", "--", &program],
+    ));
+    let saved = f.saved().unwrap();
+    assert_eq!(
+        stdout(f.run("set", &["command"])),
+        format!(
+            "Saved. This assistant now uses your own command.\n{}\n",
+            text::command(&saved)
+        )
+    );
+    let member = voice_core::member::read_member(&f.dir.join("member.json")).unwrap();
+    assert_eq!(
+        voice_core::member::provider_choice(&member),
+        Some(voice_core::member::ProviderChoice::Command)
+    );
+    assert_eq!(
+        stdout(f.run("show", &[])),
+        format!(
+            "This assistant uses your own command, as you chose.\n{}\n",
+            text::command(&saved)
+        )
+    );
+    // Once chosen, setting it again doesn't ask to choose it.
+    assert_eq!(
+        stdout(f.command(
+            "set",
+            &["--model", "m1", "--reach", "own-machines", "--", &program],
+        )),
+        format!("{}\n", text::command(&saved))
+    );
+}
