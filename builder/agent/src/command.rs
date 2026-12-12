@@ -253,6 +253,21 @@ fn judge(bytes: &[u8]) -> Judged {
     }
 }
 
+fn check_program(meta: &fs::Metadata) -> Result<()> {
+    if !meta.is_file() || meta.mode() & 0o111 == 0 {
+        return Err(invalid(text::COMMAND_NOT_FOUND));
+    }
+    if (meta.uid() != unsafe { libc::getuid() } && meta.uid() != 0) || meta.mode() & 0o002 != 0 {
+        return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
+    }
+    Ok(())
+}
+
+fn safe_program_folder(uid: u32, mode: u32) -> bool {
+    // Sticky folders prevent other accounts from swapping entries they don't own.
+    (uid == unsafe { libc::getuid() } || uid == 0) && (mode & 0o002 == 0 || mode & 0o1000 != 0)
+}
+
 pub struct CommandProvider {
     command: OwnCommand,
     timeout: Duration,
@@ -312,17 +327,16 @@ impl Provider for CommandProvider {
         let program = fs::canonicalize(&self.command.argv[0])
             .map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
         let meta = fs::metadata(&program).map_err(|_| invalid(text::COMMAND_NOT_FOUND))?;
-        if !meta.is_file() || meta.mode() & 0o111 == 0 {
-            return Err(invalid(text::COMMAND_NOT_FOUND));
-        }
-        if (meta.uid() != unsafe { libc::getuid() } && meta.uid() != 0) || meta.mode() & 0o002 != 0
-        {
-            return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
-        }
+        check_program(&meta)?;
         for path in program.ancestors().skip(1) {
             let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
-            // Sticky folders prevent other accounts from swapping entries they don't own.
-            if meta.mode() & 0o002 != 0 && meta.mode() & 0o1000 == 0 {
+            if !safe_program_folder(meta.uid(), meta.mode()) {
+                return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
+            }
+        }
+        for path in Path::new(&self.command.argv[0]).ancestors().skip(1) {
+            let meta = fs::metadata(path).map_err(|_| invalid(text::COMMAND_PROGRAM_UNSAFE))?;
+            if !safe_program_folder(meta.uid(), meta.mode()) {
                 return Err(invalid(text::COMMAND_PROGRAM_UNSAFE));
             }
         }
@@ -357,7 +371,7 @@ impl Provider for CommandProvider {
                     .and_then(|value| value.into_string().ok())
                     .map(|value| (name, value))
             });
-        let launch = awna_run::Launch::new(&program)
+        let launch = awna_run::Launch::new(&self.command.argv[0])
             .args(&self.command.argv[1..])
             .cwd(&folder.0)
             .envs(env)
@@ -447,7 +461,7 @@ mod tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            fs::create_dir(&path).unwrap();
+            DirBuilder::new().mode(0o700).create(&path).unwrap();
             Self(path)
         }
         fn script(&self, body: &str) -> CommandProvider {
@@ -514,6 +528,68 @@ mod tests {
         )
     }
 
+    #[test]
+    fn program_folder_owner_and_modes_are_checked() {
+        let uid = unsafe { libc::getuid() };
+        let other = if uid == 1 { 2 } else { 1 };
+        for owner in [0, uid] {
+            for mode in [0o700, 0o775, 0o1777] {
+                assert!(safe_program_folder(owner, mode));
+            }
+            assert!(!safe_program_folder(owner, 0o777));
+        }
+        for mode in [0o700, 0o775, 0o1777] {
+            assert!(!safe_program_folder(other, mode), "mode {mode:o}");
+        }
+    }
+    #[test]
+    fn configured_program_link_is_preserved() {
+        let folder = Folder::new();
+        let mut provider = folder.script(&format!(
+            "/usr/bin/printf '%s' \"$0\" > \"$1.program\"\n{}",
+            printed(DONE, 0)
+        ));
+        let link = folder.0.join("link");
+        std::os::unix::fs::symlink(&provider.command.argv[0], &link).unwrap();
+        provider.command.argv[0] = link.to_str().unwrap().into();
+        assert_eq!(folder.call(&provider).unwrap().output, json!({"answer":7}));
+        assert_eq!(
+            fs::read_to_string(folder.0.join("task.program")).unwrap(),
+            link.to_str().unwrap()
+        );
+    }
+    #[test]
+    fn unsafe_configured_program_link_folder_is_refused_without_ledger() {
+        let folder = Folder::new();
+        let links = Folder::new();
+        let mut provider = folder.script(&printed(DONE, 0));
+        let link = links.0.join("link");
+        std::os::unix::fs::symlink(&provider.command.argv[0], &link).unwrap();
+        provider.command.argv[0] = link.to_str().unwrap().into();
+        fs::set_permissions(&links.0, fs::Permissions::from_mode(0o777)).unwrap();
+        let result = folder.call(&provider);
+        fs::set_permissions(&links.0, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            text::COMMAND_PROGRAM_UNSAFE
+        );
+        assert!(!folder.0.join("task").exists());
+        assert!(folder.lines().is_empty());
+    }
+    #[test]
+    fn root_owned_program_runs_and_returns_reply() {
+        let folder = Folder::new();
+        let mut provider = folder.script(&printed(DONE, 0));
+        assert_eq!(fs::metadata("/bin/sh").unwrap().uid(), 0);
+        provider.command.argv.insert(0, "/bin/sh".into());
+        assert_eq!(folder.call(&provider).unwrap().output, json!({"answer":7}));
+        assert!(folder.0.join("task").is_file());
+    }
+    #[test]
+    fn test_folder_is_private() {
+        let folder = Folder::new();
+        assert_eq!(fs::metadata(&folder.0).unwrap().mode() & 0o777, 0o700);
+    }
     #[test]
     fn done_has_exact_task_reply_and_one_free_ledger_line() {
         let folder = Folder::new();
