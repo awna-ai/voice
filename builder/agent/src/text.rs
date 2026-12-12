@@ -3,6 +3,8 @@ use std::path::Path;
 
 pub const SPEND_OWN_SERVER: &str =
     "Your model server runs on your own machines, so this step cost nothing in fees.";
+pub const SPEND_OWN_COMMAND: &str =
+    "Your own command ran this step, so Voice counted no fees for it.";
 
 /// Upper-cases the first character, leaving the rest of the words as they are.
 pub fn sentence_start(words: &str) -> String {

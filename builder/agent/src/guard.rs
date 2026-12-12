@@ -47,6 +47,21 @@ pub struct Sealed<'a> {
     ceilings: Vec<(Source, Ceiling)>,
 }
 impl<'a> Sealed<'a> {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        brief: &'a Brief<'a>,
+        provider: &'static str,
+        provider_name: &'static str,
+        ceilings: Vec<(Source, Ceiling)>,
+    ) -> Self {
+        Self {
+            brief,
+            provider,
+            provider_name,
+            ceilings,
+        }
+    }
+
     pub fn brief(&self) -> &Brief<'a> {
         self.brief
     }

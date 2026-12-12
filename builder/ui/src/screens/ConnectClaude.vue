@@ -20,7 +20,7 @@ function showProvider(answer: ProviderSetting) {
 }
 function providerReady() {
   providerLoaded.value = true
-  if (provider.value?.chosen !== 'self-hosted' && !claudeStarted) {
+  if (provider.value?.chosen !== 'self-hosted' && provider.value?.chosen !== 'command' && !claudeStarted) {
     claudeStarted = true
     void check()
     void loadLimit()
@@ -196,9 +196,10 @@ async function saveLimit() {
 
 <template>
   <ProviderChoice :assistant="assistant" :busy="signingIn" @unavailable="providerReady" @loaded="showProvider" @changed="showProvider" />
-  <section v-if="provider?.chosen === 'self-hosted'" class="card mt-3">
+  <section v-if="provider?.chosen === 'self-hosted' || provider?.chosen === 'command'" class="card mt-3">
     <div class="card-body p-5">
-      <p>Your model server runs on your own machines, so there's nothing to sign in to and nothing to pay.</p>
+      <p v-if="provider?.chosen === 'command'">Your own command does this assistant's model steps, so there's nothing to sign in to here.</p>
+      <p v-else>Your model server runs on your own machines, so there's nothing to sign in to and nothing to pay.</p>
       <button type="button" class="btn btn-primary" @click="emit('next')">Next: your history</button>
     </div>
   </section>

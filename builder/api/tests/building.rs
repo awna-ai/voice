@@ -1545,6 +1545,35 @@ fn chosen_server_spend_never_checks_subscription_claude() {
 }
 
 #[test]
+fn chosen_command_spend_never_checks_subscription_claude() {
+    let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = Home::new(true);
+    model_server::set_provider(&h.member(), Some("command"));
+    h.stub(|s| {
+        s.replace("api_key", "claude.ai").replace(
+            "def main():\n",
+            "def main():\n    open(os.path.join(HERE, 'checked'), 'w').close()\n",
+        )
+    });
+    let today = local_day(SystemTime::now());
+    h.write(
+        "runs.jsonl",
+        format!(
+            "{}\n",
+            json!({"day":today,"cost_usd":1,"input_tokens":100,"output_tokens":200})
+        )
+        .as_bytes(),
+    );
+    let spend = spend_today_in(&h.path, Some(h.bin.as_os_str()), &[], slug()).unwrap();
+    assert_eq!(spend.usage, None);
+    assert_eq!(spend.spent_usd, 1.0);
+    assert!(
+        !h.bin.join("checked").exists(),
+        "command-only spend must never run Claude Code"
+    );
+}
+
+#[test]
 fn mixed_interview_failure_names_the_routed_model_server() {
     let _case = CASES.lock().unwrap_or_else(|p| p.into_inner());
     let h = Home::new(true);

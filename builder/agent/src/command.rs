@@ -553,7 +553,7 @@ mod tests {
             atomic::{AtomicU64, Ordering},
         },
     };
-    use voice_core::ceilings::{Ceilings, Source};
+    use voice_core::ceilings::{Ceiling, Ceilings, Source};
     use voice_ingest::private::{read_private_optional, write_private};
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -633,6 +633,47 @@ mod tests {
             "/usr/bin/printf '%s' '{}'\nexit {code}",
             body.replace('\'', "'\\''")
         )
+    }
+
+    #[test]
+    fn third_party_rechecks_each_ceiling_before_running_the_command() {
+        for ceiling in [Ceiling::LocalOnly, Ceiling::Anthropic] {
+            let folder = Folder::new();
+            let mut provider = folder.script(&printed(DONE, 0));
+            provider.command.reach = Reach::ThirdParty;
+            provider.command.consented_on = Some("2026-12-01".into());
+            let session = Session::open(&folder.0, "wren", Cap::default()).unwrap();
+            let schema = json!({"type":"object"});
+            let brief = Brief {
+                sources: &[Source::Mail, Source::CrewFolder],
+                step: "label",
+                system: "Label records.",
+                prompt: "Invented records.",
+                model: "ignored",
+                schema: &schema,
+            };
+            let sealed = Sealed::for_test(
+                &brief,
+                provider.id(),
+                provider.name(),
+                vec![
+                    (Source::Mail, Ceiling::AnyConsented),
+                    (Source::CrewFolder, ceiling),
+                ],
+            );
+            let result = provider.call(&session, &sealed);
+            assert!(!folder.0.join("task").exists(), "the command must not run");
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                text::kept_home(
+                    Source::CrewFolder,
+                    ceiling,
+                    provider.name(),
+                    Reach::ThirdParty
+                )
+            );
+            assert!(folder.lines().is_empty());
+        }
     }
 
     #[test]

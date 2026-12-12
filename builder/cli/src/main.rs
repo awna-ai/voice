@@ -2005,18 +2005,17 @@ fn model_or_default(model: Option<String>, chosen: &voice_agent::chosen::Chosen)
 fn closing_spend(
     session: &voice_agent::ledger::Session,
     subscription: bool,
-    uses_claude: bool,
+    choice: ProviderChoice,
 ) -> Result<String> {
     use voice_agent::text;
-    if !uses_claude {
-        Ok(text::SPEND_OWN_SERVER.into())
-    } else if subscription {
-        Ok(text::usage(session.used_today()?))
-    } else {
-        Ok(text::spend(
+    match choice {
+        ProviderChoice::SelfHosted => Ok(text::SPEND_OWN_SERVER.into()),
+        ProviderChoice::Command => Ok(text::SPEND_OWN_COMMAND.into()),
+        ProviderChoice::ClaudeCode if subscription => Ok(text::usage(session.used_today()?)),
+        ProviderChoice::ClaudeCode => Ok(text::spend(
             session.spent_today()?,
             session.cap().daily_usd(),
-        ))
+        )),
     }
 }
 
@@ -2035,13 +2034,18 @@ fn signed_in_with_subscription(home: &Path, member: &Member) -> bool {
 }
 
 fn spend(member_dir: PathBuf, daily_cap_usd: Option<f64>) -> Result<()> {
-    use voice_agent::ledger::Session;
+    use voice_agent::{ledger::Session, text};
     let home = home()?;
     let member = checked_member(&member_dir, &home)?;
     let subscription = signed_in_with_subscription(&home, &member);
     let cap = cap_for(&home, &member.slug, daily_cap_usd, None, subscription)?;
     let session = Session::open(&home, &member.slug, cap)?;
-    println!("{}", closing_spend(&session, subscription, true)?);
+    let report = if subscription {
+        text::usage(session.used_today()?)
+    } else {
+        text::spend(session.spent_today()?, session.cap().daily_usd())
+    };
+    println!("{report}");
     Ok(())
 }
 struct BuildArgs {
@@ -2096,7 +2100,7 @@ fn build(member_dir: PathBuf, args: BuildArgs) -> Result<()> {
     }
     println!(
         "{}",
-        closing_spend(&session, subscription, chosen.uses_claude())?
+        closing_spend(&session, subscription, chosen.choice())?
     );
     Ok(())
 }
@@ -2295,7 +2299,7 @@ fn interview_draft(member_dir: PathBuf, args: DraftArgs) -> Result<()> {
     );
     println!(
         "{}",
-        closing_spend(&session, subscription, chosen.uses_claude())?
+        closing_spend(&session, subscription, chosen.choice())?
     );
     Ok(())
 }
@@ -2390,7 +2394,7 @@ fn refresh_draft(
     draft(&guard, &session, &home, &store, &member, &filters, &model)?;
     println!(
         "{}",
-        closing_spend(&session, subscription, chosen.uses_claude())?
+        closing_spend(&session, subscription, chosen.choice())?
     );
     Ok(())
 }
@@ -2569,7 +2573,7 @@ fn refresh_apply(
     }
     println!(
         "{}",
-        closing_spend(&session, subscription, chosen.uses_claude())?
+        closing_spend(&session, subscription, chosen.choice())?
     );
     Ok(())
 }
@@ -3509,6 +3513,59 @@ mod provider_model_tests {
     use super::*;
 
     #[test]
+    fn chosen_command_never_checks_subscription_claude() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use voice_agent::claude;
+
+        const CHILD_HOME: &str = "VOICE_TEST_COMMAND_SUBSCRIPTION_HOME";
+        if let Some(home) = std::env::var_os(CHILD_HOME) {
+            let home = PathBuf::from(home);
+            let mut member: Member =
+                serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+            member
+                .extra
+                .insert("provider".into(), serde_json::json!("command"));
+            let status = claude::find(std::env::var_os("PATH").as_deref(), &home)
+                .unwrap()
+                .status(&home)
+                .unwrap();
+            assert_eq!(status.subscription, claude::SUBSCRIPTION_OFFERED);
+            fs::remove_file(home.join("bin/checked")).unwrap();
+            assert!(!signed_in_with_subscription(&home, &member));
+            assert!(
+                !home.join("bin/checked").exists(),
+                "command-only spend must never run Claude Code"
+            );
+            return;
+        }
+
+        let home =
+            std::env::temp_dir().join(format!("voice-command-subscription-{}", std::process::id()));
+        let bin = home.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("claude");
+        fs::write(&program, "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = --version ]; then printf '2.1.292 (Claude Code)\\n'; exit 0; fi; done\n: > \"${0%/*}/checked\"\nprintf '%s\\n' '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "provider_model_tests::chosen_command_never_checks_subscription_claude",
+                "--nocapture",
+            ])
+            .env(CHILD_HOME, &home)
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    #[test]
     fn model_resolution_keeps_an_explicit_model_and_defaults_to_the_server() {
         let home =
             std::env::temp_dir().join(format!("voice-model-resolution-{}", std::process::id()));
@@ -3534,6 +3591,35 @@ mod provider_model_tests {
     }
 
     #[test]
+    fn claude_spend_keeps_subscription_usage_and_console_fees() {
+        let home = std::env::temp_dir().join(format!("voice-claude-spend-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        {
+            let session = voice_agent::ledger::Session::open(
+                &home,
+                "wren",
+                voice_agent::ledger::Cap::default(),
+            )
+            .unwrap();
+            for subscription in [false, true] {
+                let expected = if subscription {
+                    voice_agent::text::usage(session.used_today().unwrap())
+                } else {
+                    voice_agent::text::spend(
+                        session.spent_today().unwrap(),
+                        session.cap().daily_usd(),
+                    )
+                };
+                assert_eq!(
+                    closing_spend(&session, subscription, ProviderChoice::ClaudeCode).unwrap(),
+                    expected
+                );
+            }
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn own_server_spend_explains_that_there_are_no_fees() {
         let home =
             std::env::temp_dir().join(format!("voice-provider-spend-{}", std::process::id()));
@@ -3546,8 +3632,27 @@ mod provider_model_tests {
             )
             .unwrap();
             assert_eq!(
-                closing_spend(&session, false, false).unwrap(),
+                closing_spend(&session, false, ProviderChoice::SelfHosted).unwrap(),
                 "Your model server runs on your own machines, so this step cost nothing in fees."
+            );
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn own_command_spend_explains_that_voice_counted_no_fees() {
+        let home = std::env::temp_dir().join(format!("voice-command-spend-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        {
+            let session = voice_agent::ledger::Session::open(
+                &home,
+                "wren",
+                voice_agent::ledger::Cap::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                closing_spend(&session, false, ProviderChoice::Command).unwrap(),
+                "Your own command ran this step, so Voice counted no fees for it."
             );
         }
         std::fs::remove_dir_all(home).unwrap();
