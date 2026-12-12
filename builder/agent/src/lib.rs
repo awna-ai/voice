@@ -5,6 +5,7 @@
 pub mod agents;
 pub mod chosen;
 pub mod claude;
+pub mod command;
 pub mod console_key;
 pub mod egress;
 pub mod grants;
