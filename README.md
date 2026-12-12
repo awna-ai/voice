@@ -114,7 +114,8 @@ Voice works through your own Claude Code unless you choose otherwise. The choice
   own-machines|third-party [--env <NAME>]... [--agree] -- /absolute/path/to/program [arguments]`, then choose it
   with `voice provider set crew/<slug> command`. Voice writes each step's task as JSON to the program's standard
   input and reads one JSON reply from its standard output. How the program signs in to what it uses is up to you:
-  Voice never asks for or stores a token, and passes on only the environment variables you list. `--reach third-party` is for a program that sends to any company's
+  Voice never asks for or stores a token. It passes on `HOME`, `PATH`, `USER`, `LOGNAME` and `LANG`, sets
+  `TMPDIR`, and passes no other environment variable unless you list it. `--reach third-party` is for a program that sends to any company's
   service; it needs `--agree`, and then only the data you allow to go to other companies reaches it.
   `voice provider command show` and `remove` show and remove it.
 

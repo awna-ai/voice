@@ -2,6 +2,69 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG2c: the CLI sets up your command, and the docs say what it can't promise (2026-12-12, lane: V1)
+
+- **Why:** plan PG, step PG2 (split into PG2a to PG2d), after PG2b; PG4 (PG-Q2) folded in. PG2b let an assistant
+  choose a command, but nothing set one up and `voice provider set` couldn't choose it.
+- **What:** `voice provider command show|set|remove <member_dir>` and `voice provider set <member_dir> command`
+  (`builder/cli/src/provider.rs`). `set` takes `--model`, a required `--reach own-machines|third-party`, repeated
+  `--env <NAME>`, `--agree`, and the program and its arguments after `--` (clap `last = true`, so they never mix
+  with Voice's options). A third-party command needs `--agree`, which saves today's local date; own-machines
+  refuses it. The program is checked (`OwnCommand::check`, the same three lines `call` now runs) before the state
+  lock and the save; a new `set` replaces the whole file, so consent never carries over. The words
+  (`text::command`) print the argv as a JSON array, the model, the reach, the variable names (never values) and
+  `COMMAND_NOT_TOOL_LESS`. Choosing `command` needs one saved; `remove` says when the command is still chosen.
+  PG2b's nits: the guard appends `COMMAND_HINT` instead of the model-server hint when the first provider is a
+  command; the build names "the person's own command"; the panel runner names a command's damaged settings
+  (`BAD_COMMAND`), passes the nine fixed command sentences through, and falls back to `COMMAND_FAILED` for a
+  command seat. `COMMAND_REACH` no longer says own-machines only.
+- **The worked Codex example:** `docs/examples/codex-command` (Python 3, `/usr/bin/python3`), labelled as a
+  command Voice can't make tool-less. It takes the absolute path of `codex` as its one argument, runs it with
+  Flight's `flight-codex` options (read-only sandbox, ephemeral, no user config, rules, skills, web search or the
+  other features Flight disables) in a temporary folder under Voice's private `TMPDIR`, and returns Codex's answer
+  as Voice's reply JSON. Flags not checked against a live `codex exec --help` (see below).
+- **Docs:** README § *Optional: choose which AI does the work*, with *What Voice can't promise about your
+  command* (the six points owed by PG2a's reviews, plus: Voice checks only the program it starts, and what Codex
+  reads can go to OpenAI) and *Example: Codex*. `.ai/SECURITY.md`: reviewed 2026-12-12, the intro, a new threat
+  and a Controls row with its known limits and proofs.
+- **Who wrote it:** Claude directly, at the same bar. The brief (`plans/briefs/PG2c-command-cli-docs.md`) was
+  written for Codex, but Codex never started on Mimi: `sample` showed her process, and another session's, parked
+  at `_dyld_start` with no files or sockets open, and a bare `codex --version` hung the same way.
+- **Fix-up 1** (`1494681c`): the reviews' findings. The example needs an absolute `codex` path and runs
+  `/usr/bin/python3` (the security review's medium: it found `codex` on `PATH`, outside Voice's program checks);
+  all of Flight's `--disable` options; the docs' two lows (files Codex reads can go to OpenAI; Voice passes on the
+  listed variables) and the "strongest restrictions" comment; the SECURITY.md proof citations; tests for a noisy
+  fake codex, an answer with a failed exit and a bare `codex` name on `PATH`; choosing a command without a state
+  folder names the command; removing nothing prints the no-command line; the consent-date test reads the date on
+  both sides of the run.
+- **Security review** (Agent sub-task, Opus, on `c43493b2`, `git diff origin/main...HEAD`, 16 files,
+  +1176/−61): no critical or high. Medium and two lows fixed in fix-up 1 (above). Info, accepted: `show` prints the
+  full argv (the docs say keep secrets out of arguments); `command_damaged` names the state path (not new);
+  Codex's real flag set and what it writes under `~/.codex` are unverified.
+- **Verifier:** Fable on `c43493b2`, PASS-WITH-SHOULD-FIX (recorded): all nine claims held, driven on the built
+  binary; 22 mutants, 20 killed. Should-fixes, all in fix-up 1: the "strongest" comment and the missing Flight
+  flags, a wrong SECURITY.md citation, the two surviving mutants (the exit check, the dropped stdout). Nits taken:
+  the state-folder words, `remove` with nothing saved, the midnight-safe date test. Nits accepted: `true`/`1.0`
+  as a version (fixed anyway: the example checks for an int), the choice read before the lock (it only picks a
+  closing line), the unreachable `_` arm in `text::command`, the example's tests living in `command.rs`.
+  Opus delta on `1494681c`: PASS-WITH-SHOULD-FIX (recorded): the medium and both lows are closed, the flags equal
+  Flight's list token for token, 7 mutants all caught. Her should-fix (the README said only listed variables are
+  passed, leaving out the base ones) and her citation nit are fixed in the records commit (docs only). Nits
+  accepted: PATH is restored by a statement, not a drop guard (no call in it can panic today); no test pins the
+  example's first line; choosing claude-code or a server without a state folder still names the server (older).
+- **Mutants (mine, `mutate-check.sh`), 8 of 8 killed in the end:** the `--agree` refusal, the check at `set`, the
+  guard's command hint, the example's sandbox flag, the panel's command fallback, the example's exit check and
+  dropped stdout, and the absolute-path refusal (it survived until the test put a fake `codex` first on `PATH`;
+  in between, the mutant ran the real `codex`, which hung, and I stopped only that process).
+- **Tests (measured):** `cargo test --locked -p voice-agent -p voice-cli -p voice-build -p voice-panel-runner`
+  on `1494681c`: 973 passed, 0 failed; `cargo fmt --check` and the workspace's `cargo clippy --all-targets
+  --locked -- -D warnings` clean. Red first: the tests (`9324c83a`) failed to compile against the missing API
+  (a compile red, not an assertion red). The full `ci-local.sh` runs at the land.
+- **Not verified:** the example against a real Codex (Codex wouldn't start on Mimi), so the flags rest on Flight's
+  working runner and not on this version's `--help`; a Linux run; the app (PG2d).
+- **Owed to PG2d:** the app's radios for a command, its reach and the tool-less warning on the "Which AI it uses"
+  card.
+
 ## PG2b: choosing your command, and consent for a third party (2026-12-12, lane: V1)
 
 - **Why:** plan PG, step PG2 (split 2026-12-11 into PG2a to PG2d), after PG2a. PG2a landed the command adapter, but
