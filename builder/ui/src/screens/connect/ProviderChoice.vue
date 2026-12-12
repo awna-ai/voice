@@ -18,7 +18,7 @@ const savedMessage = ref('')
 const cannotSave = computed(() => props.busy || loading.value || saving.value || !setting.value || !pick.value
   || pick.value === setting.value.chosen || (pick.value === 'self-hosted' && !setting.value.server))
 function name(provider: ProviderKind): string {
-  return provider === 'claude-code' ? 'Claude Code' : 'your model server'
+  return provider === 'claude-code' ? 'Claude Code' : provider === 'command' ? 'your own command' : 'your model server'
 }
 function show(answer: ProviderSetting) {
   setting.value = answer

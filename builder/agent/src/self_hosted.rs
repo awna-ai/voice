@@ -434,7 +434,7 @@ impl Provider for SelfHosted {
         &self.server.model
     }
     fn call(&self, session: &Session, sealed: &Sealed) -> Result<Reply> {
-        sealed.check(AGENT_ID, REACH)?;
+        sealed.check(AGENT_ID, REACH, false)?;
         let brief = sealed.brief();
         check_brief(brief)?;
         if self

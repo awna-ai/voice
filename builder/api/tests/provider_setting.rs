@@ -109,6 +109,7 @@ fn show_reads_each_choice_and_the_server_summary_without_a_call() {
         h.choose(match provider {
             ProviderKind::ClaudeCode => "claude-code",
             ProviderKind::SelfHosted => "self-hosted",
+            ProviderKind::Command => "command",
         });
         assert_eq!(
             h.show(),

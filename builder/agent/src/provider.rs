@@ -59,6 +59,11 @@ pub trait Provider: Send + Sync {
     fn default_model(&self) -> &str;
     /// Where it sends a brief.
     fn reach(&self) -> Reach;
+    /// Whether the person agreed, on a recorded date, to send records to this provider.
+    /// Only a third-party provider's answer matters.
+    fn consented(&self) -> bool {
+        false
+    }
     /// The model this provider runs for a brief that asks for `asked`. Claude Code runs the one
     /// asked for; a model server runs the one it was set up with.
     fn model<'b>(&'b self, asked: &'b str) -> &'b str {

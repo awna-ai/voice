@@ -272,8 +272,10 @@ pub fn spend_today_in(
     request: SlugRequest,
 ) -> Result<Spend> {
     let member = readable(home, &request.slug)?;
-    let subscription = provider_choice(&member) != Some(ProviderChoice::SelfHosted)
-        && claude::SUBSCRIPTION_OFFERED
+    let subscription = matches!(
+        provider_choice(&member),
+        None | Some(ProviderChoice::ClaudeCode)
+    ) && claude::SUBSCRIPTION_OFFERED
         && claude::find_in(home, path, fallbacks)
             .and_then(|claude| claude.status(home))
             .is_ok_and(|status| status.subscription);

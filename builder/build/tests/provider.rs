@@ -93,7 +93,7 @@ impl Provider for Fake {
         Reach::OwnMachines
     }
     fn call(&self, _session: &Session, sealed: &Sealed) -> Result<Reply> {
-        sealed.check(self.id(), self.reach())?;
+        sealed.check(self.id(), self.reach(), self.consented())?;
         let brief = sealed.brief();
         self.briefs.lock().unwrap().push(Recorded {
             step: brief.step.to_owned(),
@@ -320,7 +320,7 @@ impl Provider for Named {
         self.model
     }
     fn call(&self, _session: &Session, sealed: &Sealed) -> Result<Reply> {
-        sealed.check(self.id(), self.reach())?;
+        sealed.check(self.id(), self.reach(), self.consented())?;
         Ok(self
             .fake
             .replies
@@ -432,7 +432,7 @@ impl Provider for Routed {
         self.reach
     }
     fn call(&self, _session: &Session, sealed: &Sealed) -> Result<Reply> {
-        sealed.check(self.id(), self.reach())?;
+        sealed.check(self.id(), self.reach(), self.consented())?;
         Ok(self
             .fake
             .replies

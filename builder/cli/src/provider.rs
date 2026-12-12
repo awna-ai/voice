@@ -46,13 +46,7 @@ pub fn run(command: ProviderCommand) -> Result<()> {
             let path = std::env::var_os("PATH");
             let in_use = chosen::choose(&home, path.as_deref(), &claude::fallbacks(&home), &member)
                 .ok()
-                .map(|found| {
-                    if found.uses_claude() {
-                        ProviderChoice::ClaudeCode
-                    } else {
-                        ProviderChoice::SelfHosted
-                    }
-                });
+                .map(|found| found.choice());
             println!("{}", text::provider_shown(provider_choice(&member), in_use));
             if let Ok(Some(server)) = Server::load(&home, &member.slug) {
                 println!("{}", text::server(&server));

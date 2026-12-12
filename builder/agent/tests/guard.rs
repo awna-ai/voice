@@ -75,7 +75,7 @@ impl Provider for Fake {
             schema: brief.schema.clone(),
             sources: brief.sources.to_vec(),
         });
-        sealed.check(self.check_id, self.check_reach)?;
+        sealed.check(self.check_id, self.check_reach, self.consented())?;
         Ok(Reply {
             output: json!({"labels": []}),
             usage: Usage::default(),
@@ -124,7 +124,7 @@ fn allows_checks_all_nine_ceiling_reach_pairs() {
         (AnyConsented, ThirdParty, false),
     ] {
         assert_eq!(
-            guard::allows(ceiling, reach),
+            guard::allows(ceiling, reach, false),
             expected,
             "{ceiling:?}, {reach:?}"
         );

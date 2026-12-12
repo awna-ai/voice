@@ -2022,7 +2022,10 @@ fn closing_spend(
 
 fn signed_in_with_subscription(home: &Path, member: &Member) -> bool {
     use voice_agent::claude;
-    if provider_choice(member) == Some(ProviderChoice::SelfHosted) {
+    if !matches!(
+        provider_choice(member),
+        None | Some(ProviderChoice::ClaudeCode)
+    ) {
         return false;
     }
     claude::SUBSCRIPTION_OFFERED

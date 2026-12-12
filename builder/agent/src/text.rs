@@ -13,6 +13,8 @@ pub fn sentence_start(words: &str) -> String {
     }
 }
 
+pub const CHOSEN_NO_COMMAND: &str =
+    "This assistant is set to use your own command, and none is set up for it yet.";
 pub const CHOSEN_NO_SERVER: &str = "This assistant is set to use a model server, but none is set up for it. Set one up with `voice self-hosted set`, then try again.";
 
 #[cfg(not(target_os = "macos"))]
@@ -266,6 +268,7 @@ pub fn provider_name(choice: voice_core::member::ProviderChoice) -> &'static str
     match choice {
         voice_core::member::ProviderChoice::ClaudeCode => "Claude Code",
         voice_core::member::ProviderChoice::SelfHosted => "your model server",
+        voice_core::member::ProviderChoice::Command => "your own command",
     }
 }
 
@@ -356,7 +359,10 @@ pub const COMMAND_FAILED: &str =
     "Your command couldn't finish this step; check that it works and try again.";
 pub const COMMAND_BAD_REPLY: &str =
     "Voice couldn't read your command's reply; have it return the required JSON and try again.";
-pub const COMMAND_THIRD_PARTY_LATER: &str = "Voice can't send to a third party through your command yet. Set it to run on your own machines.";
+pub const COMMAND_THIRD_PARTY_CONSENT: &str = "A command that sends your records to another company needs the date you agreed to that, so Voice knows you chose it.";
+pub const COMMAND_CONSENT_DATE: &str =
+    "The date you agreed is a calendar date written like 2026-12-01.";
+pub const COMMAND_CONSENT_OWN_MACHINES: &str = "A command that stays on your own machines doesn't take an agreement date. Remove it, or say the command sends to another company.";
 pub const COMMAND_ARGV_COUNT: &str =
     "Give your command between 1 and 64 arguments, including its path.";
 pub const COMMAND_PROGRAM_PATH: &str = "Give your command an absolute file path of at most 4096 bytes, without control characters, empty parts, dot parts or a trailing slash.";

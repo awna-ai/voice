@@ -90,6 +90,9 @@ impl ClaudeTurns {
                 Problem::NoServer => {
                     crate::text::assistant_problem(seat, voice_agent::text::CHOSEN_NO_SERVER)
                 }
+                Problem::NoCommand => {
+                    crate::text::assistant_problem(seat, voice_agent::text::CHOSEN_NO_COMMAND)
+                }
                 Problem::Claude(error) => message(error),
             };
             let found = chosen::choose_with(home, &member, &mut || match claude
@@ -337,7 +340,7 @@ mod tests {
             }
         }
         fn call(&self, _session: &Session, sealed: &Sealed) -> voice_core::error::Result<Reply> {
-            sealed.check(self.id(), self.reach())?;
+            sealed.check(self.id(), self.reach(), self.consented())?;
             Err(Error::Invalid("private unexpected server detail".into()))
         }
     }
@@ -439,7 +442,7 @@ mod tests {
             Reach::OwnMachines
         }
         fn call(&self, _session: &Session, sealed: &Sealed) -> voice_core::error::Result<Reply> {
-            sealed.check(self.id(), self.reach())?;
+            sealed.check(self.id(), self.reach(), self.consented())?;
             self.0.lock().unwrap().push(sealed.brief().sources.to_vec());
             Ok(Reply {
                 output: serde_json::json!({"post": self.1}),

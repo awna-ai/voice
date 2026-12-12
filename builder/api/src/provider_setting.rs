@@ -9,7 +9,7 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
-use voice_agent::{claude, self_hosted::Server};
+use voice_agent::{claude, command::OwnCommand, self_hosted::Server};
 use voice_core::{
     error::Error,
     member::{ProviderChoice, provider_choice},
@@ -19,6 +19,7 @@ use voice_ingest::private;
 
 const READ: &str = "Voice couldn't read which AI this assistant uses. Close it and open it again.";
 const SAVE: &str = "Voice couldn't save the choice. Try again.";
+const SET_UP_COMMAND: &str = "Set up your own command for this assistant first.";
 const SET_UP: &str = "Set up a model server for this assistant first. For now that is done in the terminal, with voice self-hosted set.";
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -26,6 +27,7 @@ fn kind(choice: ProviderChoice) -> ProviderKind {
     match choice {
         ProviderChoice::ClaudeCode => ProviderKind::ClaudeCode,
         ProviderChoice::SelfHosted => ProviderKind::SelfHosted,
+        ProviderChoice::Command => ProviderKind::Command,
     }
 }
 
@@ -39,13 +41,7 @@ fn show_in(
     let server = Server::load(home, &request.slug).ok().flatten();
     let in_use = chosen::find(home, path, fallbacks, &member, READ)
         .ok()
-        .map(|found| {
-            if found.uses_claude() {
-                ProviderKind::ClaudeCode
-            } else {
-                ProviderKind::SelfHosted
-            }
-        });
+        .map(|found| kind(found.choice()));
     Ok(ProviderSetting {
         chosen: provider_choice(&member).map(kind),
         in_use,
@@ -90,6 +86,15 @@ fn set_after(
     }
     let choice = match request.provider {
         ProviderKind::ClaudeCode => ProviderChoice::ClaudeCode,
+        ProviderKind::Command => {
+            if OwnCommand::load(home, &request.slug)
+                .map_err(|_| failure(SAVE))?
+                .is_none()
+            {
+                return Err(failure(SET_UP_COMMAND));
+            }
+            ProviderChoice::Command
+        }
         ProviderKind::SelfHosted => {
             if Server::load(home, &request.slug)
                 .map_err(|_| failure(SAVE))?

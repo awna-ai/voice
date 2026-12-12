@@ -2,6 +2,98 @@
 use super::*;
 use std::fs;
 
+fn command_kind() -> ProviderKind {
+    serde_json::from_str(r#""command""#).unwrap()
+}
+
+fn save_command(home: &Path) {
+    private::write_private(
+        home,
+        "wren",
+        "command.json",
+        br#"{"argv":["/invented/command"],"env":[],"model":"invented:small","reach":"own-machines"}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn command_choice_is_shown_without_running_it() {
+    let home = fixture("command-show");
+    save_command(&home);
+    let file = home.join(".claude/crew/wren/member.json");
+    let mut member: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    member["provider"] = "command".into();
+    fs::write(file, serde_json::to_vec(&member).unwrap()).unwrap();
+    let setting = show_in(
+        &home,
+        None,
+        &[],
+        SlugRequest {
+            slug: "wren".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(setting.chosen, Some(command_kind()));
+    assert_eq!(setting.in_use, Some(command_kind()));
+    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn setting_command_requires_saved_settings() {
+    let home = fixture("command-missing");
+    let file = home.join(".claude/crew/wren/member.json");
+    let before = fs::read(&file).unwrap();
+    let result = set_assistant_provider_in(
+        &home,
+        ProviderRequest {
+            slug: "wren".into(),
+            provider: command_kind(),
+        },
+    );
+    assert_eq!(
+        result.unwrap_err().message,
+        "Set up your own command for this assistant first."
+    );
+    assert_eq!(fs::read(file).unwrap(), before);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn setting_saved_command_preserves_the_choice() {
+    let home = fixture("command-set");
+    save_command(&home);
+    let setting = set_assistant_provider_in(
+        &home,
+        ProviderRequest {
+            slug: "wren".into(),
+            provider: command_kind(),
+        },
+    )
+    .unwrap();
+    assert_eq!(setting.chosen, Some(command_kind()));
+    assert_eq!(setting.in_use, Some(command_kind()));
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn setting_damaged_command_fails_without_changing_choice() {
+    let home = fixture("command-damaged");
+    private::write_private(&home, "wren", "command.json", b"not json").unwrap();
+    let file = home.join(".claude/crew/wren/member.json");
+    let before = fs::read(&file).unwrap();
+    let result = set_assistant_provider_in(
+        &home,
+        ProviderRequest {
+            slug: "wren".into(),
+            provider: command_kind(),
+        },
+    );
+    assert_eq!(result.unwrap_err().message, SAVE);
+    assert_eq!(fs::read(file).unwrap(), before);
+    fs::remove_dir_all(home).unwrap();
+}
+
 fn fixture(name: &str) -> std::path::PathBuf {
     let home = std::env::temp_dir().join(format!("voice-provider-{name}-{}", std::process::id()));
     fs::create_dir(&home).unwrap();

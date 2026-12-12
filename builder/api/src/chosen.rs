@@ -57,6 +57,7 @@ pub(crate) fn problem(error: Problem, settings: &str) -> Failure {
     match error {
         Problem::Settings(_) => failure(settings),
         Problem::NoServer => failure(NO_SERVER),
+        Problem::NoCommand => failure(voice_agent::text::CHOSEN_NO_COMMAND),
         Problem::Claude(error) => failure(&claude_message(error)),
     }
 }

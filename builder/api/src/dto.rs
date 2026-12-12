@@ -646,6 +646,7 @@ pub struct SpendingLimitRequest {
 pub enum ProviderKind {
     ClaudeCode,
     SelfHosted,
+    Command,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

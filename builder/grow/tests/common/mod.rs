@@ -76,7 +76,7 @@ impl voice_agent::provider::Provider for RecordingProvider<'_> {
         session: &voice_agent::ledger::Session,
         sealed: &voice_agent::guard::Sealed,
     ) -> voice_core::error::Result<voice_agent::provider::Reply> {
-        sealed.check(self.id(), self.reach())?;
+        sealed.check(self.id(), self.reach(), self.consented())?;
         self.sources
             .lock()
             .unwrap()

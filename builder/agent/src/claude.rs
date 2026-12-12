@@ -773,7 +773,7 @@ impl Provider for Claude {
     }
     /// One tool-less call, spent against the session's cap and recorded in its ledger.
     fn call(&self, session: &Session, sealed: &Sealed) -> Result<Reply> {
-        sealed.check(AGENT_ID, REACH)?;
+        sealed.check(AGENT_ID, REACH, false)?;
         let call = sealed.brief();
         check_brief(call)?;
         if !valid_model(call.model) {

@@ -1,4 +1,4 @@
-//! A person's command, running on their own machines.
+//! A person's command, with its declared reach and dated third-party consent.
 use crate::{
     guard::Sealed,
     ledger::{Line, Session},
@@ -24,7 +24,6 @@ use voice_ingest::private::{read_private_optional, remove_private, write_private
 pub const AGENT_ID: &str = "command";
 pub const AGENT_NAME: &str = "Your own command";
 pub const SHORT_NAME: &str = "your command";
-pub const REACH: Reach = Reach::OwnMachines;
 pub const FILE: &str = "command.json";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const RESULT_MAX: u64 = 16 * 1024 * 1024;
@@ -37,6 +36,8 @@ pub struct OwnCommand {
     argv: Vec<String>,
     env: Vec<String>,
     model: String,
+    reach: Reach,
+    consented_on: Option<String>,
 }
 impl std::fmt::Debug for OwnCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -45,6 +46,8 @@ impl std::fmt::Debug for OwnCommand {
             .field("argument_count", &(self.argv.len() - 1))
             .field("env", &self.env)
             .field("model", &self.model)
+            .field("reach", &self.reach)
+            .field("consented_on", &self.consented_on)
             .finish()
     }
 }
@@ -55,12 +58,39 @@ struct Saved {
     env: Vec<String>,
     model: String,
     reach: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    consented_on: Option<String>,
 }
 fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }
+fn valid_date(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = date[..4].parse::<u32>().unwrap_or(0);
+    let month = date[5..7].parse::<u32>().unwrap_or(0);
+    let day = date[8..].parse::<u32>().unwrap_or(0);
+    let days = voice_ingest::dates::days_in_month(i64::from(year), i64::from(month));
+    year >= 2000 && (1..=12).contains(&month) && day > 0 && i64::from(day) <= days
+}
+
 impl OwnCommand {
-    pub fn new(argv: Vec<String>, env: Vec<String>, model: &str, reach: &str) -> Result<Self> {
+    pub fn new(
+        argv: Vec<String>,
+        env: Vec<String>,
+        model: &str,
+        reach: &str,
+        consented_on: Option<&str>,
+    ) -> Result<Self> {
         if argv.is_empty() || argv.len() > 64 {
             return Err(invalid(text::COMMAND_ARGV_COUNT));
         }
@@ -108,16 +138,36 @@ impl OwnCommand {
         if !valid_server_model(model) {
             return Err(invalid(text::COMMAND_MODEL));
         }
-        match reach {
-            "own-machines" => {}
-            "third-party" => return Err(invalid(text::COMMAND_THIRD_PARTY_LATER)),
+        let reach = match reach {
+            "own-machines" => {
+                if consented_on.is_some() {
+                    return Err(invalid(text::COMMAND_CONSENT_OWN_MACHINES));
+                }
+                Reach::OwnMachines
+            }
+            "third-party" => {
+                let date =
+                    consented_on.ok_or_else(|| invalid(text::COMMAND_THIRD_PARTY_CONSENT))?;
+                if !valid_date(date) {
+                    return Err(invalid(text::COMMAND_CONSENT_DATE));
+                }
+                Reach::ThirdParty
+            }
             _ => return Err(invalid(text::COMMAND_REACH)),
-        }
+        };
         Ok(Self {
             argv,
             env,
             model: model.into(),
+            reach,
+            consented_on: consented_on.map(str::to_owned),
         })
+    }
+    pub fn reach(&self) -> Reach {
+        self.reach
+    }
+    pub fn consented_on(&self) -> Option<&str> {
+        self.consented_on.as_deref()
     }
     /// Read without creating state; damaged settings name their file.
     pub fn load(home: &Path, slug: &str) -> Result<Option<Self>> {
@@ -127,23 +177,36 @@ impl OwnCommand {
             return Ok(None);
         };
         let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
-        Self::new(saved.argv, saved.env, &saved.model, &saved.reach)
-            .map(Some)
-            .map_err(|_| damaged())
+        Self::new(
+            saved.argv,
+            saved.env,
+            &saved.model,
+            &saved.reach,
+            saved.consented_on.as_deref(),
+        )
+        .map(Some)
+        .map_err(|_| damaged())
     }
     /// Atomically save as 0600; the caller holds the state lock.
     pub fn save(&self, home: &Path, slug: &str) -> Result<()> {
+        let reach = match self.reach {
+            Reach::OwnMachines => "own-machines",
+            Reach::ThirdParty => "third-party",
+            Reach::Anthropic => unreachable!("commands cannot have Anthropic reach"),
+        };
         let checked = Self::new(
             self.argv.clone(),
             self.env.clone(),
             &self.model,
-            "own-machines",
+            reach,
+            self.consented_on.as_deref(),
         )?;
         let bytes = serde_json::to_vec(&Saved {
             argv: checked.argv,
             env: checked.env,
             model: checked.model,
-            reach: "own-machines".into(),
+            reach: reach.into(),
+            consented_on: checked.consented_on,
         })
         .expect("strings serialize");
         write_private(home, slug, FILE, &bytes)?;
@@ -358,7 +421,10 @@ impl Provider for CommandProvider {
         SHORT_NAME
     }
     fn reach(&self) -> Reach {
-        REACH
+        self.command.reach()
+    }
+    fn consented(&self) -> bool {
+        self.command.consented_on().is_some()
     }
     fn default_model(&self) -> &str {
         &self.command.model
@@ -367,7 +433,7 @@ impl Provider for CommandProvider {
         &self.command.model
     }
     fn call(&self, session: &Session, sealed: &Sealed) -> Result<Reply> {
-        sealed.check(AGENT_ID, REACH)?;
+        sealed.check(AGENT_ID, self.reach(), self.consented())?;
         let brief = sealed.brief();
         check_brief(brief)?;
         if self
@@ -517,6 +583,7 @@ mod tests {
                     vec![],
                     "invented:small",
                     "own-machines",
+                    None,
                 )
                 .unwrap(),
             )
@@ -566,6 +633,96 @@ mod tests {
             "/usr/bin/printf '%s' '{}'\nexit {code}",
             body.replace('\'', "'\\''")
         )
+    }
+
+    #[test]
+    fn third_party_consent_roundtrips_and_the_provider_reports_it() {
+        let folder = Folder::new();
+        for date in ["2000-02-29", "2026-12-01", "2024-02-29"] {
+            let command = OwnCommand::new(
+                vec!["/invented/command".into()],
+                vec![],
+                "model",
+                "third-party",
+                Some(date),
+            )
+            .unwrap();
+            assert_eq!(command.reach(), Reach::ThirdParty);
+            assert_eq!(command.consented_on(), Some(date));
+            command.save(&folder.0, "wren").unwrap();
+            assert_eq!(OwnCommand::load(&folder.0, "wren").unwrap(), Some(command));
+            let provider = CommandProvider::load(&folder.0, "wren").unwrap().unwrap();
+            assert_eq!(provider.reach(), Reach::ThirdParty);
+            assert!(provider.consented());
+            let saved: Value = serde_json::from_slice(
+                &read_private_optional(&folder.0, "wren", FILE)
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(saved["reach"], "third-party");
+            assert_eq!(saved["consented_on"], date);
+        }
+        let own = folder.script(&printed(DONE, 0));
+        assert_eq!(own.command.reach(), Reach::OwnMachines);
+        assert_eq!(own.command.consented_on(), None);
+        assert!(!own.consented());
+        own.command.save(&folder.0, "wren").unwrap();
+        let saved: Value = serde_json::from_slice(
+            &read_private_optional(&folder.0, "wren", FILE)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(saved.get("consented_on").is_none());
+    }
+
+    #[test]
+    fn command_consent_refusals_name_the_problem_and_damaged_file() {
+        let folder = Folder::new();
+        let path = folder.0.join(".claude/state/wren").join(FILE);
+        let mut cases = vec![
+            ("third-party", None, text::COMMAND_THIRD_PARTY_CONSENT),
+            (
+                "own-machines",
+                Some("2026-12-01"),
+                text::COMMAND_CONSENT_OWN_MACHINES,
+            ),
+        ];
+        for date in [
+            "2026-02-30",
+            "2026-1-05",
+            "not a date",
+            "1999-12-31",
+            "2100-02-29",
+            "2026-00-01",
+            "2026-13-01",
+            "2026-12-00",
+            "2026-04-31",
+            "2026-12-01 ",
+            "２０２６-12-01",
+        ] {
+            cases.push(("third-party", Some(date), text::COMMAND_CONSENT_DATE));
+        }
+        for (reach, consented_on, message) in cases {
+            assert_eq!(
+                OwnCommand::new(
+                    vec!["/invented/command".into()],
+                    vec![],
+                    "model",
+                    reach,
+                    consented_on
+                )
+                .unwrap_err()
+                .to_string(),
+                message
+            );
+            write_private(&folder.0, "wren", FILE, &serde_json::to_vec(&json!({"argv":["/invented/command"],"env":[],"model":"model","reach":reach,"consented_on":consented_on})).unwrap()).unwrap();
+            assert_eq!(
+                OwnCommand::load(&folder.0, "wren").unwrap_err().to_string(),
+                text::command_damaged(&path)
+            );
+        }
     }
 
     #[test]
@@ -1114,6 +1271,7 @@ mod tests {
             vec!["INVENTED_VARIABLE".into()],
             "invented:small",
             "own-machines",
+            None,
         )
         .unwrap();
         let debug = format!("{command:?}");
@@ -1128,7 +1286,7 @@ mod tests {
         let valid = || vec!["/invented/command".to_string()];
         let bad = |argv: Vec<String>, env: Vec<String>, model: &str, reach: &str, message: &str| {
             assert_eq!(
-                OwnCommand::new(argv, env, model, reach)
+                OwnCommand::new(argv, env, model, reach, None)
                     .unwrap_err()
                     .to_string(),
                 message
@@ -1219,7 +1377,7 @@ mod tests {
             vec![],
             "model",
             "third-party",
-            text::COMMAND_THIRD_PARTY_LATER,
+            text::COMMAND_THIRD_PARTY_CONSENT,
         );
         bad(valid(), vec![], "model", "elsewhere", text::COMMAND_REACH);
     }
@@ -1267,7 +1425,7 @@ mod tests {
                 "other"
             }
             fn reach(&self) -> Reach {
-                REACH
+                Reach::OwnMachines
             }
             fn default_model(&self) -> &str {
                 "model"

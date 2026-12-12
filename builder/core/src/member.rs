@@ -118,6 +118,7 @@ pub fn weekly_learning_computer(member: &Member) -> Option<&str> {
 pub enum ProviderChoice {
     ClaudeCode,
     SelfHosted,
+    Command,
 }
 
 impl ProviderChoice {
@@ -125,6 +126,7 @@ impl ProviderChoice {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::SelfHosted => "self-hosted",
+            Self::Command => "command",
         }
     }
 }
@@ -138,6 +140,7 @@ pub fn provider_choice(member: &Member) -> Option<ProviderChoice> {
         Some(value) if value == ProviderChoice::SelfHosted.as_str() => {
             Some(ProviderChoice::SelfHosted)
         }
+        Some(value) if value == ProviderChoice::Command.as_str() => Some(ProviderChoice::Command),
         _ => None,
     }
 }
@@ -189,10 +192,13 @@ fn validate_config(value: &Value, source: &str) -> Result<()> {
         ));
     }
     if let Some(provider) = object.get("provider")
-        && !matches!(provider.as_str(), Some("claude-code" | "self-hosted"))
+        && !matches!(
+            provider.as_str(),
+            Some("claude-code" | "self-hosted" | "command")
+        )
     {
         return Err(invalid(
-            ": provider must be \"claude-code\" or \"self-hosted\"",
+            ": provider must be \"claude-code\", \"self-hosted\" or \"command\"",
         ));
     }
     if let Some(ceilings) = object.get("ceilings") {
@@ -373,7 +379,7 @@ mod tests {
 
     #[test]
     fn provider_accepts_each_choice_and_preserves_it() {
-        for choice in ["claude-code", "self-hosted"] {
+        for choice in ["claude-code", "self-hosted", "command"] {
             let scratch = Scratch::new();
             let path = scratch.path().join("member.json");
             let mut value = config();
@@ -403,7 +409,7 @@ mod tests {
             assert!(result.is_err(), "invalid provider was accepted");
             assert_eq!(
                 result.unwrap_err().to_string(),
-                "member config: fixture: provider must be \"claude-code\" or \"self-hosted\""
+                "member config: fixture: provider must be \"claude-code\", \"self-hosted\" or \"command\""
             );
         }
     }
