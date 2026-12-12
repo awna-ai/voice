@@ -2,6 +2,50 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG2b: choosing your command, and consent for a third party (2026-12-12, lane: V1)
+
+- **Why:** plan PG, step PG2 (split 2026-12-11 into PG2a to PG2d), after PG2a. PG2a landed the command adapter, but
+  nothing chose it, and a third-party reach was refused outright.
+- **What:** `member.json`'s `provider` may be `"command"` (`ProviderChoice::Command`). `chosen.rs` then loads the
+  saved command and nothing else: it never looks for Claude Code or loads the model server, a missing setting is
+  `Problem::NoCommand` ("This assistant is set to use your own command, and none is set up for it yet.") and a
+  damaged one is `Problem::Settings`; other choices never read `command.json`. `Chosen::choice()` names the first
+  provider, and the CLI's and the app's "in use" read it instead of guessing from `uses_claude`. `command.json` may
+  say `"reach": "third-party"` only with `consented_on`, a real calendar date (2000 or later); own-machines refuses
+  one. The consent lives in the same file as the command, so replacing the command replaces the consent (PG2c's
+  `set` must keep it that way). `Provider::consented()` (default `false`) feeds `guard::allows(ceiling, reach,
+  consented)` and `Sealed::check`: a third-party provider gets only `any-consented` sources, and only with consent.
+  The app's `ProviderKind` gains `command` (TS regenerated); choosing it needs a saved command. Claude Code's
+  subscription is consulted only when the choice is none or `claude-code` (`spend_today_in`,
+  `signed_in_with_subscription`).
+- **Briefs:** `plans/briefs/PG2b-choose-command-consent.md`, `PG2b-fixup-1.md`. Codex wrote both; she reported the
+  red first (core: the provider message; API: `unknown variant command`; agent: `consented`, `choice` and the new
+  words missing). Her sandbox could not run `ci-local.sh`, so I ran it.
+- **Fix-up 1** (`066875af`): the Verifier's should-fixes. A test that a third-party command refuses a seal below
+  `any-consented` before its program runs; tests that a command never consults Claude Code's subscription in the
+  app and the CLI; `closing_spend` takes the choice, and a command gets "Your own command ran this step, so Voice
+  counted no fees for it." instead of the model server's own-machines sentence; the connect screen skips the Claude
+  check and spending limit for a command and says so.
+- **Security review** (Agent sub-task, Opus, on `7d20ab8c`, `git diff origin/main...HEAD`, 23 files, +759/−68): no
+  critical, high or medium finding. Lows: the closing spend line called a command "your model server … on your own
+  machines" (fixed in fix-up 1); the guard's refusal hint suggests a model server when a command is the only
+  provider (owed to PG2c). Info, accepted: a future consent date is accepted; consent is self-declared and not tied
+  to the argv (by design: one file).
+- **Verifier:** Fable on `7d20ab8c`, PASS-WITH-SHOULD-FIX (recorded). The privacy property held under every probe
+  (17 crafted `command.json` files refused; a real third-party command routed only `any-consented` sources) and
+  five mutants were killed. Should-fixes (all four fixed in fix-up 1): the command's own seal re-check and the two
+  subscription checks were untested; the closing spend sentence; the connect screen started the Claude check for a
+  command. Opus delta on `066875af`: PASS (recorded); every new test failed with its fix reverted (4 Rust, 2 UI mutants). Nits accepted: `voice spend` copies `closing_spend`'s two Claude branches inline (same output); the two subscription tests can fail only with the `claude-subscription` feature, which `ci-local.sh` turns on.
+- **Owed to PG2c and PG2d (nits, recorded, not changed):** the panel runner says "model server" for a command's
+  damaged settings and replaces a command's own failure sentences with `SERVER_TURN_FAILED`
+  (`panel-runner/src/turns.rs` `problem`, `turn_error`); `Guard::route` appends `SELF_HOSTED_HINT` when a command is
+  the only provider; `build/src/draft.rs` shows the raw id ("distillation by command"); the app's radios show
+  neither option selected for a command (PG2d's card); a future consent date is accepted; no test that a
+  `self-hosted` choice never reads `command.json` (holds by reading `choose_with`).
+- **Tests (measured):** `ci-local.sh --tier touched` on `7d20ab8c`: 21 steps, all passed (270 test binaries green,
+  the UI's tests and build). Codex's own runs on `066875af`: 1,592 agent, API and CLI tests and 892 UI tests passed, fmt and clippy clean. The full `ci-local.sh` runs at the land. Mutants: the Verifiers' and Codex's (above), not mine with `mutate-check.sh`.
+- **Not verified:** a real third-party command end to end (no CLI to set one up until PG2c); a Linux run.
+
 ## PG2a: your own command as a provider, on your own machines (2026-12-11, lane: V1)
 
 - **Why:** plan PG, step PG2 (split 2026-12-11 into PG2a to PG2d, because the whole item does not fit one run).
