@@ -2,6 +2,49 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG2d: the app shows and changes your command provider (2026-12-13, lane: V1)
+
+- **Why:** plan PG, step PG2 (split into PG2a to PG2d), the last part. PG2c let the terminal set up a command,
+  but the app's "Which AI it uses" card could neither show nor choose one, and a chosen command selected no radio.
+- **What:** the API's `ProviderSetting` gains `command: Option<CommandSummary>` (`builder/api/src/dto.rs`): the
+  program path (`argv[0]` only, never the arguments or the variable names), the model, the reach (`CommandReach`,
+  `own-machines` or `third-party`) and the consent date. `show_in` reads it with `OwnCommand::load(..).ok().flatten()`,
+  the way the server is read, so a damaged file reads as none set up. Only `Reach::OwnMachines` maps to own-machines;
+  every other value reads as third-party. Nothing runs the program. The card (`ProviderChoice.vue`) gets a third
+  radio, Your own command: disabled, with "Set up your own command for this assistant first. For now that is done in
+  the terminal, with voice provider command set.", until one is saved. Once one is saved, the radio shows the program and the model, the reach in plain
+  words ("You said it runs on your own computers. Voice can't check that." or "It sends what it reads to an AI
+  company, which you agreed to on <date>."), and the CLI's `COMMAND_NOT_TOOL_LESS` word for word. A chosen command now
+  selects its radio (PG2b's nit). `Use this` can't save a command that isn't set up, and the backend's `set_after`
+  (unchanged) refuses one too. Choosing it writes the same `member.json` `provider` field PG2b reads. TS types
+  regenerated.
+- **Brief:** `plans/briefs/PG2d-app-command-provider.md`. Codex wrote the slice. Her sandbox refused git's index lock,
+  `pnpm install` and the socket tests, so I committed it (red tests `56668d84`, code `59f1b8ac`) and ran the UI
+  red myself: with the card reverted, 8 of the 19 card tests failed on the missing radio, and all 19 passed with the
+  change.
+- **Fix-up 1** (`abf85a2c`, written by Claude directly, because a Codex round trip would not fit before the run's
+  end): the Verifier's two should-fixes. The damaged-file test now covers valid JSON that the settings refuse (an
+  empty argv, a third-party reach with no consent date). A Rust test pins the card's warning to
+  `COMMAND_NOT_TOOL_LESS` (`include_str!` of the card).
+- **Security review** (Agent sub-task, Opus, on `59f1b8ac`, `git diff origin/main...HEAD`, 12 files, +339/−20): no
+  critical, high or medium finding. Low, owed to a later card, not changed here: `OwnCommand::new` refuses control
+  characters but not Unicode format characters (a right-to-left override), so a program path could look different on
+  the card from the real one. Exploiting it needs the person's own 0600 state file. Info: `argv[0]` can't panic (`new`
+  refuses an empty argv), there is no `v-html`, the reach mapping fails safe, and a damaged file shows the set-up
+  sentence rather than saying it is damaged.
+- **Verifier:** Fable on `59f1b8ac`, PASS-WITH-SHOULD-FIX (recorded). All seven claims held, and 11 of 11 mutants were
+  killed (5 Rust, 6 Vue). Her two should-fixes (the warning's drift and the valid-but-refused file) were fixed in
+  fix-up 1. Her two nits were accepted: a chosen command with a damaged file shows a checked, disabled radio beside the
+  set-up sentence, and the backend's `SET_UP_COMMAND` is shorter than the card's sentence (older).
+- **Mutants (mine, `mutate-check.sh`):** the drift pin was killed (a shortened warning in the card). An
+  `.unwrap_or(None)` mutant of the read survived because it is equivalent to `.ok().flatten()`; the Verifier's
+  `.unwrap()` mutant covers that line.
+- **Tests (measured):** `cargo test --locked -p voice-api --lib provider_setting` on `abf85a2c`: 13 passed. The Verifier
+  measured `cargo test --locked -p voice-api` (lib 453 passed), the card's 19 tests and `vue-tsc` on `59f1b8ac`.
+  `cargo fmt --check` was clean. The full `ci-local.sh` runs at the land.
+- **Not verified:** the card in the live app. **Walk owed:** the card's look in light and dark, with no command,
+  an own-machines command and a third-party command.
+
 ## PG2c: the CLI sets up your command, and the docs say what it can't promise (2026-12-12, lane: V1)
 
 - **Why:** plan PG, step PG2 (split into PG2a to PG2d), after PG2b; PG4 (PG-Q2) folded in. PG2b let an assistant
