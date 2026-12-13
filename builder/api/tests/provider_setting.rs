@@ -95,7 +95,8 @@ fn show_without_a_choice_finds_claude_without_running_it() {
         ProviderSetting {
             chosen: None,
             in_use: Some(ProviderKind::ClaudeCode),
-            server: None
+            server: None,
+            command: None,
         }
     );
     assert!(!h.0.join(".local/bin/claude-called").exists());
@@ -121,6 +122,7 @@ fn show_reads_each_choice_and_the_server_summary_without_a_call() {
                     model: "qwen3:8b".into(),
                     network: false
                 }),
+                command: None,
             }
         );
     }
@@ -201,9 +203,10 @@ fn provider_dtos_use_the_strict_camel_case_contract() {
         serde_json::to_value(ProviderSetting {
             chosen: None,
             in_use: Some(ProviderKind::ClaudeCode),
-            server: None
+            server: None,
+            command: None,
         })
         .unwrap(),
-        json!({"chosen":null,"inUse":"claude-code","server":null})
+        json!({"chosen":null,"inUse":"claude-code","server":null,"command":null})
     );
 }

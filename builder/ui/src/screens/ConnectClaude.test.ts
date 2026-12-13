@@ -507,7 +507,7 @@ it.each(['Check again', 'Sign in with a Claude subscription (testers)'])(
 
 
 it('shows the model-server next step without Claude or spending cards', async () => {
-  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'self-hosted', inUse: 'self-hosted', server: { address: 'http://127.0.0.1:11434/', model: 'example-model', network: false } }) })
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'self-hosted', inUse: 'self-hosted', server: { address: 'http://127.0.0.1:11434/', model: 'example-model', network: false }, command: null }) })
   const wrapper = screen(ConnectClaude, backend, { assistant })
   await flushPromises()
   expect(wrapper.text()).toContain('Which AI it uses')
@@ -519,7 +519,7 @@ it('shows the model-server next step without Claude or spending cards', async ()
   expect(wrapper.emitted('next')).toEqual([[]])
 })
 it('shows the command next step without checking Claude or loading a spending limit', async () => {
-  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'command', inUse: 'command', server: null }) })
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'command', inUse: 'command', server: null, command: null }) })
   const wrapper = screen(ConnectClaude, backend, { assistant })
   await flushPromises()
   expect(backend.claudeCheck).not.toHaveBeenCalled()
@@ -542,7 +542,7 @@ it('keeps the Claude cards when Claude Code is in use and removes the old footno
 
 const providerServer = { address: 'http://127.0.0.1:11434/', model: 'example-model', network: false }
 it.each(['self-hosted', 'claude-code', null] as const)('starts Claude checks only for choice %s', async chosen => {
-  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen, inUse: 'self-hosted', server: providerServer }) })
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen, inUse: 'self-hosted', server: providerServer, command: null }) })
   const wrapper = screen(ConnectClaude, backend, { assistant })
   await flushPromises()
   expect(backend.claudeCheck).toHaveBeenCalledTimes(chosen === 'self-hosted' ? 0 : 1)
@@ -560,20 +560,20 @@ it('waits for the provider read before showing either section or checking Claude
   expect(wrapper.text()).not.toContain('Your model server runs')
   expect(backend.claudeCheck).not.toHaveBeenCalled()
   expect(backend.spendingLimit).not.toHaveBeenCalled()
-  pending.resolve({ chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer })
+  pending.resolve({ chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer, command: null })
   await flushPromises()
 })
 it('starts checks once when changed moves away from the model server', async () => {
-  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer }) })
+  const backend = fakeBackend({ assistantProvider: vi.fn().mockResolvedValue({ chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer, command: null }) })
   const wrapper = screen(ConnectClaude, backend, { assistant })
   await flushPromises()
   expect(backend.claudeCheck).not.toHaveBeenCalled()
   const choice = wrapper.getComponent(ProviderChoice)
-  choice.vm.$emit('changed', { chosen: 'claude-code', inUse: 'claude-code', server: providerServer })
+  choice.vm.$emit('changed', { chosen: 'claude-code', inUse: 'claude-code', server: providerServer, command: null })
   await flushPromises()
   expect(wrapper.text()).toContain('Connect Claude')
-  choice.vm.$emit('changed', { chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer })
-  choice.vm.$emit('changed', { chosen: 'claude-code', inUse: 'claude-code', server: providerServer })
+  choice.vm.$emit('changed', { chosen: 'self-hosted', inUse: 'self-hosted', server: providerServer, command: null })
+  choice.vm.$emit('changed', { chosen: 'claude-code', inUse: 'claude-code', server: providerServer, command: null })
   await flushPromises()
   expect(backend.claudeCheck).toHaveBeenCalledTimes(1)
   expect(backend.spendingLimit).toHaveBeenCalledTimes(1)

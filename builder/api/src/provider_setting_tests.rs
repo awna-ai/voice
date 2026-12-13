@@ -11,7 +11,7 @@ fn save_command(home: &Path) {
         home,
         "wren",
         "command.json",
-        br#"{"argv":["/invented/command"],"env":[],"model":"invented:small","reach":"own-machines"}"#,
+        br#"{"argv":["/invented/command","--secret-looking-arg"],"env":["INVENTED_COMMAND_TOKEN"],"model":"invented:small","reach":"own-machines"}"#,
     )
     .unwrap();
 }
@@ -134,7 +134,8 @@ fn no_claude_and_no_server_means_nothing_in_use() {
         ProviderSetting {
             chosen: None,
             in_use: None,
-            server: None
+            server: None,
+            command: None,
         }
     );
     fs::remove_dir_all(home).unwrap();
@@ -206,5 +207,105 @@ fn missing_state_after_read_refuses_without_recreating_it() {
     assert_eq!(result.unwrap_err().message, PERMISSION);
     assert_eq!(fs::read(file).unwrap(), before);
     assert!(!state.exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn own_machines_command_summary_excludes_arguments_and_environment_names() {
+    let home = fixture("command-summary-own");
+    save_command(&home);
+    let setting = show_in(
+        &home,
+        None,
+        &[],
+        SlugRequest {
+            slug: "wren".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        setting.command,
+        Some(crate::dto::CommandSummary {
+            program: "/invented/command".into(),
+            model: "invented:small".into(),
+            reach: crate::dto::CommandReach::OwnMachines,
+            consented_on: None,
+        })
+    );
+    let json = serde_json::to_string(&setting).unwrap();
+    assert!(!json.contains("--secret-looking-arg"));
+    assert!(!json.contains("INVENTED_COMMAND_TOKEN"));
+    assert_eq!(
+        serde_json::to_value(&setting).unwrap()["command"],
+        serde_json::json!({
+            "program": "/invented/command", "model": "invented:small", "reach": "own-machines", "consentedOn": null
+        })
+    );
+    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn third_party_command_summary_shows_its_consent_date() {
+    let home = fixture("command-summary-third-party");
+    private::write_private(&home, "wren", "command.json", br#"{"argv":["/invented/command"],"env":[],"model":"invented:small","reach":"third-party","consented_on":"2026-01-02"}"#).unwrap();
+    let setting = show_in(
+        &home,
+        None,
+        &[],
+        SlugRequest {
+            slug: "wren".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        setting.command,
+        Some(crate::dto::CommandSummary {
+            program: "/invented/command".into(),
+            model: "invented:small".into(),
+            reach: crate::dto::CommandReach::ThirdParty,
+            consented_on: Some("2026-01-02".into()),
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&setting).unwrap()["command"]["reach"],
+        "third-party"
+    );
+    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn missing_command_has_no_summary_or_run() {
+    let home = fixture("command-summary-missing");
+    let setting = show_in(
+        &home,
+        None,
+        &[],
+        SlugRequest {
+            slug: "wren".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(setting.command, None);
+    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn damaged_command_has_no_summary_or_run() {
+    let home = fixture("command-summary-damaged");
+    private::write_private(&home, "wren", "command.json", b"not json").unwrap();
+    let setting = show_in(
+        &home,
+        None,
+        &[],
+        SlugRequest {
+            slug: "wren".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(setting.command, None);
+    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
     fs::remove_dir_all(home).unwrap();
 }
