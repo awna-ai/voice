@@ -26,6 +26,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   end): the Verifier's two should-fixes. The damaged-file test now covers valid JSON that the settings refuse (an
   empty argv, a third-party reach with no consent date). A Rust test pins the card's warning to
   `COMMAND_NOT_TOOL_LESS` (`include_str!` of the card).
+- **Fix-up 2** (written by Claude directly): the first land stopped at the gate's own test, with nothing pushed:
+  `tests/ci_local_test.sh` said "cross-crate read lost voice-api", because fix-up 1's pin makes voice-api read the
+  card and the touched tier did not pick voice-api for it. `scripts/ci-local.sh` gains one mapping line, the same shape
+  as `keepGoing.ts`'s, and `bash tests/ci_local_test.sh` passes.
 - **Security review** (Agent sub-task, Opus, on `59f1b8ac`, `git diff origin/main...HEAD`, 12 files, +339/−20): no
   critical, high or medium finding. Low, owed to a later card, not changed here: `OwnCommand::new` refuses control
   characters but not Unicode format characters (a right-to-left override), so a program path could look different on
