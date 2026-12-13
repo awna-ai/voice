@@ -16,7 +16,8 @@ const saving = ref(false)
 const error = ref('')
 const savedMessage = ref('')
 const cannotSave = computed(() => props.busy || loading.value || saving.value || !setting.value || !pick.value
-  || pick.value === setting.value.chosen || (pick.value === 'self-hosted' && !setting.value.server))
+  || pick.value === setting.value.chosen || (pick.value === 'self-hosted' && !setting.value.server)
+  || (pick.value === 'command' && !setting.value.command))
 function name(provider: ProviderKind): string {
   return provider === 'claude-code' ? 'Claude Code' : provider === 'command' ? 'your own command' : 'your model server'
 }
@@ -72,6 +73,16 @@ async function save() {
           <span class="form-check-label">Your model server</span>
           <span v-if="setting?.server" id="provider-server-help" class="form-check-description">{{ setting.server.model }} at {{ setting.server.address }}, {{ setting.server.network ? 'on your own network.' : 'on this computer.' }} Nothing goes to an AI company.</span>
           <span v-else id="provider-server-help" class="form-check-description">Set up a model server for this assistant first. For now that is done in the terminal, with voice self-hosted set.</span>
+        </label>
+        <label class="form-check mb-3">
+          <input v-model="pick" class="form-check-input" type="radio" name="provider" value="command" :disabled="!setting?.command" aria-describedby="provider-command-help" />
+          <span class="form-check-label">Your own command</span>
+          <span v-if="setting?.command" id="provider-command-help">
+            <span v-if="setting.command.reach === 'own-machines'" class="form-check-description">{{ setting.command.program }}, running {{ setting.command.model }}. You said it runs on your own computers. Voice can't check that.</span>
+            <span v-else class="form-check-description">{{ setting.command.program }}, running {{ setting.command.model }}. It sends what it reads to an AI company{{ setting.command.consentedOn ? `, which you agreed to on ${setting.command.consentedOn}` : '' }}.</span>
+            <span class="form-check-description"><strong>Voice can't make your command tool-less.</strong> It runs as you, with your files, so if it starts an AI agent that can use tools, what a step's records say could lead that agent to read or change your files. Use a command that only answers, or one that keeps its agent to a read-only sandbox.</span>
+          </span>
+          <span v-else id="provider-command-help" class="form-check-description">Set up your own command for this assistant first. For now that is done in the terminal, with voice provider command set.</span>
         </label>
       </fieldset>
       <p v-if="setting && !setting.chosen && setting.inUse">You haven't chosen yet, so Voice uses {{ name(setting.inUse) }} for now.</p>

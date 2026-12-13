@@ -2,14 +2,17 @@
 use crate::{
     assistants::{home, listed},
     chosen,
-    dto::{Failure, ProviderKind, ProviderRequest, ProviderSetting, ServerSummary, SlugRequest},
+    dto::{
+        CommandReach, CommandSummary, Failure, ProviderKind, ProviderRequest, ProviderSetting,
+        ServerSummary, SlugRequest,
+    },
     history::{BUSY, FIND, PERMISSION, failure, readable},
 };
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
-use voice_agent::{claude, command::OwnCommand, self_hosted::Server};
+use voice_agent::{claude, command::OwnCommand, provider::Reach, self_hosted::Server};
 use voice_core::{
     error::Error,
     member::{ProviderChoice, provider_choice},
@@ -39,6 +42,7 @@ fn show_in(
 ) -> Result<ProviderSetting> {
     let member = readable(home, &request.slug)?;
     let server = Server::load(home, &request.slug).ok().flatten();
+    let command = OwnCommand::load(home, &request.slug).ok().flatten();
     let in_use = chosen::find(home, path, fallbacks, &member, READ)
         .ok()
         .map(|found| kind(found.choice()));
@@ -49,6 +53,15 @@ fn show_in(
             address: server.url().to_owned(),
             model: server.model().to_owned(),
             network: server.network(),
+        }),
+        command: command.map(|command| CommandSummary {
+            program: command.argv()[0].to_owned(),
+            model: command.model().to_owned(),
+            reach: match command.reach() {
+                Reach::OwnMachines => CommandReach::OwnMachines,
+                _ => CommandReach::ThirdParty,
+            },
+            consented_on: command.consented_on().map(str::to_owned),
         }),
     })
 }

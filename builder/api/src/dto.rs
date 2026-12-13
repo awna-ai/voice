@@ -656,6 +656,7 @@ pub struct ProviderSetting {
     pub chosen: Option<ProviderKind>,
     pub in_use: Option<ProviderKind>,
     pub server: Option<ServerSummary>,
+    pub command: Option<CommandSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -665,6 +666,24 @@ pub struct ServerSummary {
     pub address: String,
     pub model: String,
     pub network: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum CommandReach {
+    OwnMachines,
+    ThirdParty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommandSummary {
+    pub program: String,
+    pub model: String,
+    pub reach: CommandReach,
+    pub consented_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
