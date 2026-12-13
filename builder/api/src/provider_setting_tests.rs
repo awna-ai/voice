@@ -294,18 +294,33 @@ fn missing_command_has_no_summary_or_run() {
 
 #[test]
 fn damaged_command_has_no_summary_or_run() {
-    let home = fixture("command-summary-damaged");
-    private::write_private(&home, "wren", "command.json", b"not json").unwrap();
-    let setting = show_in(
-        &home,
-        None,
-        &[],
-        SlugRequest {
-            slug: "wren".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(setting.command, None);
-    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
-    fs::remove_dir_all(home).unwrap();
+    let damaged: [&[u8]; 3] = [
+        b"not json",
+        br#"{"argv":[],"env":[],"model":"invented:small","reach":"own-machines"}"#,
+        br#"{"argv":["/invented/command"],"env":[],"model":"invented:small","reach":"third-party"}"#,
+    ];
+    for (n, bytes) in damaged.into_iter().enumerate() {
+        let home = fixture(&format!("command-summary-damaged-{n}"));
+        private::write_private(&home, "wren", "command.json", bytes).unwrap();
+        let setting = show_in(
+            &home,
+            None,
+            &[],
+            SlugRequest {
+                slug: "wren".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(setting.command, None, "case {n}");
+        assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn the_card_shows_the_cli_tool_less_warning_word_for_word() {
+    let card = include_str!("../../ui/src/screens/connect/ProviderChoice.vue")
+        .replace("<strong>", "")
+        .replace("</strong>", "");
+    assert!(card.contains(voice_agent::text::COMMAND_NOT_TOOL_LESS));
 }
