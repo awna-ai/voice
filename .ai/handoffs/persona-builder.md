@@ -138,6 +138,11 @@ One record per slice, newest first. Paraphrase only; no real person.
   unreadable existing-repo record still reads as "isn't saved anywhere yet" (as before).
 - **Not verified:** the sentence reaches stderr only, as `SAVE_FAILED` does; nothing durable tells the person until
   they open the app (V-Q43's answer, not re-asked). Not run on Mimi or Linux.
+- **Land attempt 1** (Teo, 06:08Z to 09:19Z, full `ci-local.sh`): red, nothing pushed, on a test this slice does
+  not touch: `voice-ingest` `private::tests::a_lock_dropped_beside_a_starting_child_never_reads_busy` read busy on 1
+  of its 2,000 locks at load1 about 20 (PB2.7's bounded retry). Rebased onto `b4dcf8f` (PG3a); both code commits'
+  patch-ids are unchanged (`fa03a30`, `81ce482`), so the Verifier passes and the security review still cover them.
+  Land attempt 2 started the same way (run `awna-work/2026-12-16T040546-0500-r2`, lane: V9).
 
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
