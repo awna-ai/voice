@@ -2,6 +2,68 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VL1.5: sign-in on Linux (2026-12-16, lane: V2)
+
+- **Status:** built and verified; the land is owed. Card `Y2WH23vs`. Branch `lane-v2/VL1.5` on `origin`: `a6f28dbf`
+  (the brief), `8c6bd291` (the slice), `908e8e63` (the fix-up 2 brief), `2f2de137` (fix-up 2), then this record and
+  the SECURITY.md correction. Code written by Codex; the SECURITY.md correction in the record commit is Claude's.
+- **What it does:**
+  1. For a sandboxed sign-in launch on Linux, Voice listens on its own `callback-<pid>-<n>.sock` (0600, made through
+     the folder descriptor like VL1.4's egress socket). The starter forks a callback bridge inside, after the
+     Landlock rule and the seccomp filter, which connects once and waits.
+  2. When a valid sign-in link arrives, `Launch::open_callback` takes the `redirect_uri` port, refuses one outside
+     the kernel's ephemeral range before any bind, binds the host's `127.0.0.1:<port>`, takes one Unix connection
+     whose peer uid is the person's, sends the port and removes the socket's name. Voice keeps the TCP listener,
+     accepts each browser connection itself, and passes one end of a socketpair inside per connection (16 at once).
+     The bridge accepts only `AF_UNIX` stream ends and connects each to `127.0.0.1` (then `[::1]`) on the sandbox's
+     own `lo`. Dropping the launch stops the accept thread, frees the port and closes every live connection.
+  3. Linux opens the link with `/usr/bin/xdg-open`; `ANTHROPIC_CONFIG_DIR` is `<profile>/anthropic` on Linux, so a
+     keyless Console sign-in stays in Voice's 0700 folder (the WIF reference names the folder and its files; none is
+     on the deny list, so the next launch can read it).
+  4. `voice-api`'s Unix peer check reads `SO_PEERCRED` on Linux. `libc::getpeereid` doesn't exist there, so
+     `voice-api` hadn't compiled on Linux since WR4.2a (2026-12-05); it does again.
+- **Departure from the brief:** the first design passed the host's listening socket inside. The first security
+  review measured that a listening TCP socket, after `shutdown(SHUT_RD)`, can `connect()` to any port on the host's
+  `127.0.0.1` (Linux 6.12, in a container), so fix-up 2 changed the design (the brief's *Fix-up 2*).
+- **Verified (measured, the Debian 13 build server, `ai`, umask 022, a copy of the working tree, at `2f2de137`):**
+  - `VOICE_REQUIRE_SANDBOX=1 cargo test --locked -p voice-agent -j 6`: all passed (322 tests ok). The live
+    `callback_linux` test ran, not skipped: a C probe inside the real bwrap and starter listens on its port, hands a
+    Console-shaped link to `BROWSER`, and a request from outside to `127.0.0.1:<port>` gets the probe's reply.
+  - `cargo test --locked -p voice-api --test claude_sign_in`: 25 passed; with `--features claude-subscription`: 24
+    passed (at `8c6bd291`; fix-up 2 touched neither crate's sign-in path).
+  - `cargo clippy --all-targets --locked -p voice-agent -p voice-api -- -D warnings` and `cargo fmt --check` clean.
+  - On this Mac: `cargo check --locked -p voice-agent -p voice-api --tests` and `cargo fmt --check` (by Codex).
+  - Mutations on `8c6bd291`: the bridge dialling another port, killed; a non-listening descriptor taken, killed; a
+    port under 1024 taken, survived (an unprivileged bind of 80 fails anyway), so fix-up 2's test asserts the
+    refusal is Voice's; the peer-uid check removed, survived (no second account on the host; read-confirmed by
+    the Verifier). On `2f2de137`: the bridge dialling another port, the ephemeral-range check removed and a
+    non-`AF_UNIX` descriptor taken were each killed; no stop flag on drop was killed by the test hanging.
+- **Gates:**
+  - **Security review 1** (Opus) on `origin/main...8c6bd291` (8 files, +1186 −58): 2 high (the passed listener
+    reaches the host's loopback; SECURITY.md saying it couldn't), 1 low (any unprivileged port), infos sound.
+    All fixed in fix-up 2.
+  - **Verifier** (Fable) on `8c6bd291`: PASS, two test-strength nits (the two surviving mutants above). She did
+    not catch the high: she accepted the brief's claim that a listening socket can only accept.
+  - **Security review 2** (Opus) on `8c6bd291..2f2de137` (3 files, +428 −131): no high or critical; the high is
+    fixed (measured: on a passed end, `connect` and `listen` give `EINVAL`, `sendto` `EISCONN`, before and after
+    `shutdown`). Two lows, accepted with card VL1.5.s1 `kssglAzd`: the ends Voice makes belong to the host's network
+    namespace, so a child can read the host's interfaces, addresses and MAC address and squat a host abstract socket
+    name; SECURITY.md left that out (now corrected). Info, same card: `ip_local_reserved_ports` isn't checked.
+  - **Repeat Verifier** (Opus) on `2f2de137`: PASS. Under the real bwrap and starter, a scratch probe pulled every
+    descriptor out of both bridges with `pidfd_getfd` and tried `connect`, `shutdown(SHUT_RD)` then `connect`, and
+    `connect(AF_UNSPEC)` then `connect` toward a host `127.0.0.1` listener: the `AF_UNIX` ends gave `EINVAL`, the
+    sandbox's own TCP sockets `ECONNREFUSED`, and the host listener saw nothing; with Voice mutated to pass a host
+    TCP socket, the same probe reached it. Mutants killed: the bridge's port, a TCP stream passed instead of a
+    socketpair end, the `AF_UNIX` check, the ephemeral-range check, no stop or join on drop. Her nit, added to card
+    `kssglAzd`: the live test checks the callback only, not the escape. `voice-agent` on the build server: 137 lib
+    tests passed, every integration binary ok. The record commit after her pass changes only this record and one
+    SECURITY.md sentence (the second review's lows); a land refused by the Verifier gate for it needs a delta pass.
+- **Not verified:** a real sign-in with Claude Code through the sandbox (needs a person at the browser: owed to
+  VL3.4 or the tester's walk, VL4.2); which `authMethod` Claude Code reports after a keyless Console sign-in
+  (`sign_in_status` accepts only `api_key` for Console; if the profile reports something else, Voice would call a
+  finished sign-in failed); whether Claude Code listens on IPv4 or IPv6 inside; Ubuntu (VL1.2); the full
+  `ci-local.sh` gate.
+
 ## VF71: the crew_decisions test children get a 300-second base limit (2026-12-16, lane: V9)
 
 - **Why:** VF60's land attempt 2 on Teo (load1 about 23 on 12 cores) went red in its first step: a `mine` child of
