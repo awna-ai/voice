@@ -128,7 +128,9 @@ function decisionLine(name: string, closed: WaitingClosed) {
         case 'testsHere':
           return { lineClass, line: next.saves
             ? `Approved. Within five minutes Voice tests the change on all your answers, keeps it only if nothing gets worse, and saves ${name}.`
-            : `Approved. Within five minutes Voice tests the change on all your answers and keeps it only if nothing gets worse. ${name} isn't saved anywhere yet, so a kept change stays in ${name}'s folder on this computer.` }
+            : next.savePage
+              ? `Approved. Within five minutes Voice tests the change on all your answers and keeps it only if nothing gets worse. Then open ${name}'s Save page to save it.`
+              : `Approved. Within five minutes Voice tests the change on all your answers and keeps it only if nothing gets worse. ${name} isn't saved anywhere yet, so a kept change stays in ${name}'s folder on this computer.` }
         case 'testOnReview':
         case undefined:
           break

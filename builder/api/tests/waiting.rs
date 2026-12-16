@@ -413,15 +413,14 @@ fn approved_next_tests_here_and_saves_only_repo_records() {
             builder: None,
         }),
     ] {
-        let saves = matches!(
-            record,
-            Some(SaveRecord::Existing { .. } | SaveRecord::Github { .. })
-        );
+        // Only a GitHub save goes out unattended; an existing repo is saved from the Save page.
+        let saves = matches!(record, Some(SaveRecord::Github { .. }));
+        let save_page = matches!(record, Some(SaveRecord::Existing { .. }));
         check_next(
             Some("Studio"),
             Some("Studio"),
             record,
-            ApprovedNext::TestsHere { saves },
+            ApprovedNext::TestsHere { saves, save_page },
             false,
             false,
         );
@@ -430,7 +429,10 @@ fn approved_next_tests_here_and_saves_only_repo_records() {
         Some("Studio"),
         Some("Studio"),
         None,
-        ApprovedNext::TestsHere { saves: false },
+        ApprovedNext::TestsHere {
+            saves: false,
+            save_page: false,
+        },
         true,
         false,
     );
@@ -483,8 +485,22 @@ fn approved_next_does_not_promise_a_save_for_an_invalid_existing_record() {
             remote: "origin".into(),
             branch: "main".into(),
         }),
-        ApprovedNext::TestsHere { saves: false },
+        ApprovedNext::TestsHere {
+            saves: false,
+            save_page: false,
+        },
         false,
         false,
+    );
+}
+#[test]
+fn approved_next_names_the_save_page_flag_in_camel_case() {
+    assert_eq!(
+        serde_json::to_value(ApprovedNext::TestsHere {
+            saves: false,
+            save_page: true,
+        })
+        .unwrap(),
+        serde_json::json!({"kind": "testsHere", "saves": false, "savePage": true})
     );
 }

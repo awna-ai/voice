@@ -916,7 +916,13 @@ pub struct WaitingClosed {
 #[ts(export)]
 pub enum ApprovedNext {
     /// This computer learns for the assistant each week, so Voice tests the change here.
-    TestsHere { saves: bool },
+    /// `saves`: a kept change is pushed with nobody watching (a GitHub save).
+    /// `save_page`: a kept change waits for the person to save it from the Save page (an existing repo).
+    TestsHere {
+        saves: bool,
+        #[serde(rename = "savePage")]
+        save_page: bool,
+    },
     /// Voice cannot test it here automatically, so the person tests it on Review.
     TestOnReview,
 }

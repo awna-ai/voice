@@ -166,19 +166,19 @@ fn approved_next(
     if crate::weekly::paused_in(home) || this_computer != Some(computer) {
         return Some(ApprovedNext::TestOnReview);
     }
-    let saves = voice_save::flow::MemberPaths::load(&dir.join("member.json"), home)
+    let record = voice_save::flow::MemberPaths::load(&dir.join("member.json"), home)
         .ok()
         .and_then(|paths| {
             voice_save::record::read_record(&paths.state_dir)
                 .ok()
                 .flatten()
-        })
-        .is_some_and(|record| {
-            matches!(
-                record,
-                voice_save::record::SaveRecord::Existing { .. }
-                    | voice_save::record::SaveRecord::Github { .. }
-            )
         });
-    Some(ApprovedNext::TestsHere { saves })
+    // Only a GitHub save goes out with nobody watching; an existing repo waits for the Save page.
+    Some(ApprovedNext::TestsHere {
+        saves: matches!(record, Some(voice_save::record::SaveRecord::Github { .. })),
+        save_page: matches!(
+            record,
+            Some(voice_save::record::SaveRecord::Existing { .. })
+        ),
+    })
 }
