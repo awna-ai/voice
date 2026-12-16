@@ -18,7 +18,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Commits:** `ccdc1f1` (brief), `e748e35` (code and test), `73847e3` (fix-up 1), this record.
 - **Who built it:** Claude-direct, from `plans/briefs/VF70-lock-grace-under-load.md`: Codex's tool host timed out
   before running a command ("code-mode host timed out waiting for session opening response").
-- **Verified:** `cargo test --locked -p voice-ingest --lib private::` 18/18 (four runs, load1 5 to 20);
+- **Verified:** `cargo test --locked -p voice-ingest --lib private::` 18/18 (three runs: two here, one the Verifier's at load1 about 5);
   `--test private_folder` 11/11; `cargo fmt --check`; `cargo clippy --locked -p voice-ingest --all-targets -- -D
   warnings`. Mutants with `mutate-check.sh`, each restored and killed: the grace back to 300 ms (the new test, again
   after fix-up 1), no retry (three tests), the grace 9 s (the held-lock test's 5 s bound).
