@@ -682,17 +682,17 @@ pub const HOSTED_NO_KEY: &str = "No key is saved for this assistant's hosted AI 
 pub const HOSTED_KEY_SHAPE: &str = "That key must be 1 to 1024 visible ASCII characters without spaces or line breaks; copy your hosted AI service's key again.";
 pub const HOSTED_KEY_REFUSED: &str = "Your hosted AI service didn't accept the saved key. Check the key, save it again, then try again.";
 pub const HOSTED_KEY_NOT_KEPT: &str = if cfg!(target_os = "macos") {
-    "Voice couldn't keep your hosted AI service's key in this Mac's Keychain; unlock the Keychain, then try again."
+    "Voice couldn't keep your hosted AI service's key in this computer's Keychain; unlock the Keychain, then try again."
 } else {
     "Voice couldn't keep your hosted AI service's key in this computer's keyring; check the keyring is running and unlocked, then try again."
 };
 pub const HOSTED_KEY_UNREADABLE: &str = if cfg!(target_os = "macos") {
-    "Voice couldn't read your hosted AI service's key from this Mac's Keychain; unlock the Keychain, then try again."
+    "Voice couldn't read your hosted AI service's key from this computer's Keychain; unlock the Keychain, then try again."
 } else {
     "Voice couldn't read your hosted AI service's key from this computer's keyring; check the keyring is running and unlocked, then try again."
 };
 pub const HOSTED_KEY_NOT_FORGOTTEN: &str = if cfg!(target_os = "macos") {
-    "Voice couldn't remove your hosted AI service's key from this Mac's Keychain; unlock the Keychain, then try removing it again."
+    "Voice couldn't remove your hosted AI service's key from this computer's Keychain; unlock the Keychain, then try removing it again."
 } else {
     "Voice couldn't remove your hosted AI service's key from this computer's keyring; check the keyring is running and unlocked, then try removing it again."
 };
