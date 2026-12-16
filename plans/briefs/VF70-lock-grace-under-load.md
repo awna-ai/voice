@@ -103,7 +103,7 @@ Change only the constant and its doc comment:
 
 ```rust
 /// How long a refused lock is tried again: a child another thread is starting shares the lock until
-/// it execs, and under heavy load that window has passed 200 ms (VF70).
+/// it execs, and under heavy load that window has passed 500 ms (VF70).
 const INHERITED_LOCK_GRACE: Duration = Duration::from_secs(2);
 ```
 
@@ -122,3 +122,14 @@ cargo clippy --locked -p voice-ingest --all-targets -- -D warnings
 ```
 
 All must pass. Commit nothing; leave the changes in the worktree and report the commands' results.
+
+## Fix-up 1 (the Verifier's first pass)
+
+- The slow start is 600 ms, not 1 s: real fork-to-exec time adds to it, and 600 ms is still red at
+  300 ms while leaving about 1.4 s of the 2 s grace (the test is green whenever that window stays
+  under about 1.4 s, not at any load).
+- The child waits with `libc::poll(std::ptr::null_mut(), 0, ms)`, not `std::thread::sleep`:
+  `poll(2)` and `write(2)` are both on the async-signal-safe list; `nanosleep(2)` is not on macOS's.
+- Accepted, not changed: a running panel's skills refresh (`refresh_held_in`, which expects BUSY
+  because the panel holds each seat's lock) now waits the full 2 s per seat once before round 1, where
+  it waited 300 ms. Nothing breaks; a no-grace probe for that one caller is a follow-up card.

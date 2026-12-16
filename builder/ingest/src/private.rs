@@ -1261,19 +1261,23 @@ mod tests {
         use std::io::Read;
         use std::os::unix::{io::AsRawFd, net::UnixStream, process::CommandExt};
 
-        // A child that takes a full second between fork and exec, as a loaded machine can.
-        const SLOW_START: Duration = Duration::from_secs(1);
+        // A child that takes 600 ms between fork and exec, as a loaded machine can.
+        const SLOW_START: Duration = Duration::from_millis(600);
         let home = Home::new();
         let lock = lock_state(&home.0, "wren").unwrap();
         let (mut forked, signal) = UnixStream::pair().unwrap();
         let signal_fd = signal.as_raw_fd();
         let child = std::thread::spawn(move || {
             let mut command = std::process::Command::new("true");
-            // SAFETY: the closure only calls write(2) and nanosleep(2), both async-signal-safe.
+            // SAFETY: the closure only calls write(2) and poll(2), both async-signal-safe.
             unsafe {
                 command.pre_exec(move || {
                     libc::write(signal_fd, b"f".as_ptr().cast(), 1);
-                    std::thread::sleep(SLOW_START);
+                    libc::poll(
+                        std::ptr::null_mut(),
+                        0,
+                        SLOW_START.as_millis() as libc::c_int,
+                    );
                     Ok(())
                 });
             }
