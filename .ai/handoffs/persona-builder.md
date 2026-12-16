@@ -2,6 +2,38 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF70: the state lock waits up to 2 s for a child that is starting (2026-12-16, lane: V9)
+
+- **Why:** a full `ci-local.sh` on Teo (load1 about 20) went red on
+  `private::tests::a_lock_dropped_beside_a_starting_child_never_reads_busy`, "1 of the 2,000 locks read busy": a child
+  another thread was starting held its copy of the lock's descriptor past PB2.7's 300 ms grace.
+- **Measured at pickup (Teo, a scratch probe, not committed):** the test's own shape with the grace raised, 6,000 rounds.
+  One thread starting `true` (load1 about 19): median 0.2 ms, 99th percentile 130 ms, longest 219 ms. Four such threads
+  (load1 11 to 17): median 117 ms, 99.9th 311 ms, longest 594 ms, 7 of 6,000 past 300 ms.
+- **What:** `INHERITED_LOCK_GRACE` is 2 s (more than three times the longest wait measured). New test
+  `a_lock_dropped_during_a_slow_child_start_still_locks`: `pre_exec` signals over a socketpair, then holds the child
+  600 ms between fork and exec, so the test drops the lock only once the child holds its copy; red at 300 ms on its
+  assertion (the busy text), green at 2 s. The 2,000-lock test and `a_held_lock_still_reads_busy_after_the_grace`
+  (busy, at least the grace, under 5 s) are unchanged.
+- **Commits:** `ccdc1f1` (brief), `e748e35` (code and test), `73847e3` (fix-up 1), this record.
+- **Who built it:** Claude-direct, from `plans/briefs/VF70-lock-grace-under-load.md`: Codex's tool host timed out
+  before running a command ("code-mode host timed out waiting for session opening response").
+- **Verified:** `cargo test --locked -p voice-ingest --lib private::` 18/18 (four runs, load1 5 to 20);
+  `--test private_folder` 11/11; `cargo fmt --check`; `cargo clippy --locked -p voice-ingest --all-targets -- -D
+  warnings`. Mutants with `mutate-check.sh`, each restored and killed: the grace back to 300 ms (the new test, again
+  after fix-up 1), no retry (three tests), the grace 9 s (the held-lock test's 5 s bound).
+- **Security review (Opus sub-agent, `ccdc1f1..e748e35`, 2 files +164/-2):** no critical, high or medium. Mutual
+  exclusion holds (one `flock` per try on the same descriptor; the `same_folder` check still runs after the lock).
+  Low, accepted: a call against a really-held lock waits up to 2 s instead of 0.3 s before the busy message; every
+  lock-reaching Tauri command is async, so no UI thread blocks. Info, taken in fix-up 1: the brief's stale "200 ms".
+- **Verifier, first pass (Fable): PASS-WITH-SHOULD-FIX.** Should-fix 1, accepted and filed as VF72 (`IcIutnGT`,
+  Backlog, blocked by this card): `refresh_held_in` expects busy while a panel holds each seat's lock, so a convene or
+  continue now waits up to 2 s per seat with a skills mirror before round 1 (five seats about 10 s, was about 1.5 s);
+  nothing breaks. Should-fix 2, taken: the slow start was 1 s against the 2 s grace; it is 600 ms. Nit, taken: the
+  closure waits with `poll(2)` (async-signal-safe) instead of `nanosleep`. Fix-up 1 is 20 lines in files she saw.
+- **Gate:** the full `bash scripts/ci-local.sh` through `direct-to-main.sh land` (a code change). Not run this run:
+  it takes over 2 h on Teo under the current load, past the run's end.
+
 ## VF68: Claude Code's spend no longer stops calls to the person's own machines (2026-12-16, lane: V1)
 
 - **Why:** a should-fix from PG1a's Verifier, outside PG1a's diff. `Session::start` refused every call with the
