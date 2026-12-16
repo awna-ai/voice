@@ -2,6 +2,36 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF69: a followed link whose target starts with exactly two slashes resolves like one (2026-12-16, lane: V9)
+
+- **Why:** VF37's security review (medium; the same on main before VF37). `walk_resolve` took an absolute link
+  target's anchor as written, and pathlib keeps exactly two leading slashes as their own anchor. A fence written
+  through a link in a `follow` folder whose target is `//<path>` resolved to a `//`-anchored form that no look
+  matched, and a `//System/Volumes/Data<path>` target skipped the Mac-alias refusal.
+- **What:** one line in `walk_resolve` (`scripts/crew_decisions.py`): a link target anchored `//` continues the
+  walk from `/`. Brief: `plans/briefs/VF69-two-slash-link-target.md`. Decided at pickup: no `refuse_two_slashes`
+  on resolved fences (the card's second suggestion). Every fence form comes out of `walk_resolve` from a start
+  VF36 already refuses when it is `//`, so after this change the check would be unreachable; `mac_alias` already
+  runs on each resolved fence. The Verifier and the security review both confirmed it.
+- **Who built it:** Claude, from the brief. Codex's tool host timed out on every call before she read it.
+- **Tests:** two `FenceLinks` tests: a `//` target in a follow folder still fences its real folder (and the walk's
+  result is `/`-anchored); a `//System/Volumes/Data` target is refused with the one-slash sentence (macOS only,
+  through `data_volume_folder`). Red first on their assertions (4 failures), then green. Mutation checks
+  (`mutate-check.sh`): reverting the line and inverting the condition were both killed. The Verifier killed five
+  more (`"//"` for `"/"`, `== "/"`, the fix moved to `fenced_forms` only, and the two above).
+- **Verifier (Fable, on `dab39ee`):** PASS, no must-fix or should-fix. Nits, not taken: the third subTest (a look
+  through the link) passes under every mutant because it matches lexically; kept as a regression guard.
+- **Security review (Opus, diff `dab39ee`, 3 files, +102 −1):** no critical or high.
+  - Medium, accepted here as out of this diff: a look whose own start is `//` (`documents --dir //<path>` above a
+    fence) is not normalised, so `overlaps_fenced`'s `under` misses the fence inside it. VF37 (`lane-v9/vf37`,
+    In Review) makes `overlaps_fenced` read a `//` look as `/`; if anything is left after it lands, it is a new card.
+  - Low, accepted: a `HOME` spelled `//System/Volumes/Data/…` skips the home folder's Mac-alias refusal. It needs
+    control of `HOME`; every `~/` fence under such a home is still refused by VF36.
+- **Verified:** `python3 -m unittest tests.crew_decisions_test` on Teo, 378 tests, OK (1 skipped), on fresh
+  bytecode. A first full run went red on the two new tests only because Python reused a mutant's cached `.pyc`
+  (same size, same second); `mutate-check.sh` does not guard that, filed as flightdeck card `tI03KHCk`.
+- **Not verified:** the full `bash scripts/ci-local.sh`, which runs at the land; a Linux run of the first test.
+
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
 - **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server
