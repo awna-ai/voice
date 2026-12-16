@@ -600,7 +600,7 @@ impl Claude {
                             Link::NotYet => (),
                             Link::Ready(link) => {
                                 opened = true;
-                                if open(&link).is_err() {
+                                if launch.open_callback(&link).is_err() || open(&link).is_err() {
                                     refused.store(true, Ordering::SeqCst);
                                     abort.store(true, Ordering::SeqCst);
                                     break;
@@ -877,9 +877,19 @@ impl Provider for Claude {
 }
 
 fn open_command(link: &str) -> Command {
-    let mut command = Command::new("/usr/bin/open");
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/xdg-open");
+        command.arg(link);
+        command
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/open");
+        command.args(["-u", link]);
+        command
+    };
     command
-        .args(["-u", link])
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1203,5 +1213,22 @@ mod review_fixup_tests {
             );
             assert_eq!(action.sa_flags & libc::SA_RESTART, 0);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_opener_tests {
+    use super::*;
+
+    #[test]
+    fn the_browser_opener_uses_xdg_open_from_the_root_folder() {
+        let command = open_command("https://platform.claude.com/x");
+        assert_eq!(command.get_program(), "/usr/bin/xdg-open");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["https://platform.claude.com/x"]
+        );
+        assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+        assert_eq!(command.get_envs().count(), 0);
     }
 }
