@@ -2,6 +2,45 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG3b: choosing the hosted API (2026-12-16, lane: V9)
+
+- **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). PG3a built the hosted API provider, but nothing
+  could choose it.
+- **What:** `member.json`'s `provider` may be `"hosted"` (`ProviderChoice::Hosted`; the refusal names all four).
+  `chosen.rs` then loads `hosted.json` and checks a key is saved through the new `hosted::has_key` (a bool; the key
+  is dropped at once, `load_key` stays crate-private), and nothing else: no Claude Code lookup, no model server, no
+  command. No settings is `Problem::NoHosted` ("…set to use a hosted AI service, and none is set up for it yet…"),
+  no key is `Problem::NoHostedKey` (PG3a's `HOSTED_NO_KEY`), a damaged file is `Problem::Settings`. Every other
+  choice never reads `hosted.json`. The hosted provider is third party with a dated consent, so `Guard::route`
+  gives it only `any-consented` sources; no guard change. The app's `ProviderKind` gains `hosted` (set requires
+  settings and a key, else "Set up a hosted AI service for this assistant first."), the CLI's `set` match gains the
+  arm (unreachable until PG3c adds the value), `closing_spend` says the service bills under its own terms, the panel
+  runner names the two problems and `BAD_HOSTED`, and the app's provider name and Connect screen skip Claude Code's
+  sign-in for it.
+- **Brief:** `plans/briefs/PG3b-choose-hosted.md` (`4629b07`). **Written Claude-direct** (`9393822`): Codex ran
+  twice; the first run defaulted to a read-only sandbox, the second (`-s workspace-write`) hit "gRPC code-mode host
+  timed out waiting for session opening response" twice, as on Teo's other runs today.
+- **Fix-up 1** (`dacb279`): the regenerated `builder/ui/src/types/generated/ProviderKind.ts` (the Verifier's
+  must-fix).
+- **Tests:** red first: 6 of the 7 new `chosen.rs` tests failed on their assertions with the enum arms in place and
+  no behaviour (5 on "a hosted API must never look for Claude Code", the routing one likewise). Green:
+  `cargo test --locked --no-fail-fast -p voice-core -p voice-agent -p voice-api -- --test-threads=2`, every new
+  test passing (the 7 `chosen.rs` tests, 3 in `provider_setting_tests.rs`, the member tests). The full log is
+  `~/.local/state/flightdeck-lane-v/pg3b-green-V9.log` on Teo.
+- **Not run this session (Teo at load 20-40, the run's time ran out):** `voice-cli` and `voice-panel-runner`
+  tests, `cargo clippy --all-targets`, `pnpm -C builder/ui typecheck` and `test`, the mutation checks, and
+  `ci-local.sh`. The land's full gate runs all but the mutants; the mutants are owed by the run that lands it.
+- **Security review** (Opus, on `origin/main...9393822`, 16 files +461 −21): no critical, high or medium. Three lows,
+  accepted with reasons: (1) `has_key` decrypts the key into the process on every `choose` and a locked Keychain can
+  stall `security` with no time limit; the fix (a `TokenStore::exists` through awna-keystore's
+  `CredentialStore::exists`, plus a cut-off) is a change to the save crate, noted on PG3b's spec entry for PG3c's pickup;
+  (2) the app shows no hosted row or third-party notice yet, which is PG3d's card; (3) the CLI's words point to
+  `voice provider hosted set`, which PG3c adds, and a missing state folder says the server's words.
+- **Verifier:** Fable, FAIL on one must-fix (the stale generated type), routing, consent, scope and tests sound.
+  Fixed in `dacb279`; the Opus delta pass on it: PASS. Her should-fixes, recorded for PG3c and
+  PG3d: a Keychain read error reads as damaged settings in the panel and app wording (the CLI keeps the right
+  sentence), and the new CLI, panel and Vue arms have no test of their own.
+
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
 - **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server
