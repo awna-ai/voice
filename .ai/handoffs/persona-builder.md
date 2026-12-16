@@ -2,6 +2,33 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF38: a look whose first folder starts with a dot is fenced, before any probe (2026-12-16, lane: V9)
+
+- **Why:** found by VF35's Verifier. On macOS `/.vol/<device>/<inode>` (and `/.resolve`, `/.nofollow`) opens a
+  folder by other means, so no fence spelling matched it: `documents --dir /.vol/<dev>/<ino of the fence>` read
+  the fenced file and exited 0. The new macOS test reproduced that before the fix (exit 0, one document read).
+- **What:** `walk_resolve` takes `dot_root`; `safe_resolve` passes it, so a component directly under the root
+  whose name starts with a dot is refused before `matches_fence`, `lstat` or `readlink`. That covers the path as
+  written, `..` climbs back to `/`, `//` anchors and link targets (absolute, `//`, or relative climbs). The other
+  `walk_resolve` callers keep the old behaviour; fences and follow folders under such names were already refused
+  by VF35. Every dot folder at the root is refused, wider than the three volfs names on purpose (fails closed).
+- **Tests first** (`FenceLinks`): the look on every OS (five spellings plus `//.vol`, with no probe of a dot-root
+  path), a link into a dot root (absolute, `//` and relative targets), a dot folder below the root still
+  resolves, and `documents --dir /.vol/<dev>/<ino>` on macOS exits 4. Red on their assertions first.
+- **Built Claude-direct:** Codex's tool host timed out three times with nothing written. The brief is
+  `plans/briefs/VF38-dot-root-look.md`, with the two departures noted at its top.
+- **Verified (Teo):** `crew_decisions_test.py` and `crew_documents_test.py` whole, OK; FenceLinks 95/95 (one
+  existing skip), again after the nit fix-up. Mutations: 5 of 5 killed (`dot_root` off, any depth, no dot test,
+  check after `lstat`, and `dot_root` off against the link test after the fix-up).
+- **Security review** (sub-task, Opus): no critical, high or medium finding. Two lows, neither from this change:
+  a relative `--cwd` path skips its first part in `walk_resolve` (not exploitable: `work` is a label and is
+  made absolute again), and root dot folders are refused (accepted, commented).
+- **Verifier** (Fable): PASS. 37 spellings tried against a real fence, all fenced where the OS reaches the
+  folder; five mutants killed. Her nits taken: a relative and a `//` link target pinned, and the comment. Not
+  taken: wrapping `os.open`, `os.listdir` and `os.access` in `fence_looks` (no current path uses them first), and
+  the `HOME=/` container case (fails closed).
+- **Not verified:** a fenced folder on a second mounted volume (none on Teo).
+
 ## PG2d: the app shows and changes your command provider (2026-12-13, lane: V1)
 
 - **Why:** plan PG, step PG2 (split into PG2a to PG2d), the last part. PG2c let the terminal set up a command,
