@@ -22,16 +22,21 @@ would have dropped.
 In `mine_live`, replace that one line with:
 
 ```python
-        personal = (mining_filter(m, result["compartment"], "personal")
-                    if m.compartments is not None and "compartment" in result else None)
-        reason = privacy(m, result, personal=personal)
+        reason = privacy(m, result)
+        if reason is None and m.compartments is not None and "compartment" in result:
+            reason = privacy(m, result, personal=mining_filter(m, result["compartment"], "personal"))
 ```
 
-- `privacy(..., personal=None)` already means "the member-wide filter", so a record with no compartment, or a
-  member with no compartment map, is filtered exactly as today (output byte for byte).
-- Do **not** add `filtered_as` to live records. `merge` then keeps applying the member-wide filter to them too,
-  so a live record must pass both filters: privacy only gets stricter. (A live line's compartment is written by
-  the live log, not checked against a folder the way the history miner's `own_record` is.)
+- A live record must pass **both** the member-wide filter and its compartment's own `personal` filter. A
+  compartment override *replaces* the member-wide `personal` pattern (`mining_filter`), so using the override
+  alone would keep a record the member-wide filter drops today whenever the override is narrower, and
+  `similar --corpus state/decisions-live.jsonl` reads this file with no second filter. A live line names its own
+  compartment (the live log writes it; nothing checks it against a folder the way the history miner's
+  `own_record` does), so this miner fails closed: privacy only gets stricter. (Amended by V1 on 2026-12-16;
+  V9's first version used the override alone.)
+- `privacy(m, result)` is the member-wide check, so a record with no compartment, or a member with no compartment
+  map, is filtered exactly as today (output byte for byte).
+- Do **not** add `filtered_as` to live records. `merge` then keeps applying the member-wide filter to them too.
 - A dropped record counts under `dropped["personal"]` (or `"secret"`), as now.
 
 ## Tests first (red before the change)
@@ -59,6 +64,11 @@ Add to `class Compartments` in `tests/crew_decisions_test.py`, next to
 5. Map unset: also assert, through `self.c.mine_live` or a member without `"compartments"`, that a line with a
    `compartment` field and no map is filtered by the member-wide filter only (kept here, since `quarry` is not
    in it).
+6. Both filters, not the override alone: with the `client` override set back to `\bquarry\b`, a live line in
+   compartment `"client"` whose question holds the phrase the member-wide `personal` filter matches (read
+   `ADA["filters"]["personal"]` in this test file; today it is `\bmy therapist\b`, so for example
+   `"Move my therapist visit?"`) is still dropped and counted as personal. This case must go red against the
+   override-only version (`privacy(m, result, personal=<the override>)`): check that by hand once, then restore.
 
 Run: `python3 -m unittest tests.crew_decisions_test -k mine_live` (red on step 3 before the change, green
 after), then `python3 -m unittest tests.crew_decisions_test` (all green).
