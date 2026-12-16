@@ -1743,6 +1743,50 @@ class FenceLinks(unittest.TestCase):
         self.config["fenced"] = ["~/other/g", "~/projects/shared/l/h"]
         self.assert_unfollowed("~/wiki/l")
 
+    def runtime_forms(self, m, *names):
+        # The load leaves no cached forms, so this call walks the folders as they are now.
+        self.assertIsNone(getattr(m.compartments, "_fenced_roots", None))
+        with ExitStack() as stack:
+            probes = {name: stack.enter_context(patch.object(os, name, wraps=getattr(os, name)))
+                      for name in names}
+            roots = self.c.fenced_forms(m.compartments, "/")
+        return roots, {name: [Path(call.args[0]) for call in probe.call_args_list]
+                       for name, probe in probes.items()}
+
+    def test_runtime_walk_link_made_after_load_never_looks_inside_another_fence(self):
+        (self.home / "hop/x").mkdir(parents=True)
+        (self.home / "vd/x/deeper").mkdir(parents=True)
+        self.config["fenced"] = ["~/vd", "~/hop/x/f"]
+        m = self.load()
+        shutil.rmtree(self.home / "hop")
+        (self.home / "hop").symlink_to(self.home / "vd", target_is_directory=True)
+        roots, calls = self.runtime_forms(m, "lstat")
+        fences = (self.home / "vd", self.home.resolve() / "vd")
+        self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
+        self.assertIn(Path("/"), roots)
+
+    def test_runtime_walk_refuses_a_link_no_follow_folder_allows(self):
+        (self.home / "a/f").mkdir(parents=True)
+        (self.home / "elsewhere/f").mkdir(parents=True)
+        self.config["fenced"] = ["~/a/f"]
+        m = self.load()
+        shutil.rmtree(self.home / "a")
+        (self.home / "a").symlink_to(self.home / "elsewhere", target_is_directory=True)
+        roots, calls = self.runtime_forms(m, "readlink")
+        self.assertIn(Path("/"), roots)
+        self.assertFalse(set(calls["readlink"]) & {self.home / "a", self.home.resolve() / "a"})
+
+    def test_runtime_walk_follows_a_followed_link(self):
+        (self.home / "projects").mkdir()
+        (self.home / "wiki/f").mkdir(parents=True)
+        (self.home / "projects/shared").symlink_to(self.home / "wiki", target_is_directory=True)
+        self.config["follow"] = ["~/projects"]
+        self.config["fenced"] = ["~/projects/shared/f"]
+        m = self.load()
+        roots, _ = self.runtime_forms(m)
+        self.assertIn(self.home.resolve() / "wiki/f", roots)
+        self.assertNotIn(Path("/"), roots)
+
     def test_card_refused_without_reading_fence_or_target(self):
         resolved_home = self.home.resolve()
         with ExitStack() as stack:
