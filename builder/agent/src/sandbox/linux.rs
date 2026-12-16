@@ -4,8 +4,8 @@
 //! egress bridge (VL1.4): the sandbox has no network but its own `lo`, where the starter's bridge
 //! listens on the proxy's port and copies each connection over a socket in the run folder to
 //! Voice's relay, which copies it on to the egress proxy. For sign-in (VL1.5), Voice passes a
-//! host loopback listener over its own callback socket to a second bridge inside; that bridge
-//! copies browser connections inward to Claude Code's callback, with no route out.
+//! Unix socketpair end for each browser connection over its callback channel to a second bridge
+//! inside. Voice keeps every host TCP socket; the bridge copies bytes to Claude Code's callback.
 
 use super::HELPER;
 use std::{
@@ -422,24 +422,19 @@ fn start_callback(socket: &Path) -> io::Result<()> {
         let Ok(connection) = through_folder(socket, |short| UnixStream::connect(short)) else {
             return;
         };
-        let Ok((port, listener)) = receive_listener(&connection) else {
+        let Ok(port) = receive_port(&connection) else {
             return;
         };
-        drop(connection);
-        serve_callback(&listener, port);
+        serve_callback(&connection, port);
     })
 }
 
-fn serve_callback(listener: &TcpListener, port: u16) {
+fn serve_callback(channel: &UnixStream, port: u16) {
     let live = Arc::new(AtomicUsize::new(0));
     loop {
-        let client = match listener.accept() {
-            Ok((client, _)) => client,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => {
-                thread::sleep(Duration::from_millis(10));
-                continue;
-            }
+        let client = match receive_stream(channel) {
+            Ok(client) => client,
+            Err(_) => return,
         };
         if live.fetch_add(1, Ordering::SeqCst) >= RELAYED {
             live.fetch_sub(1, Ordering::SeqCst);
@@ -581,6 +576,9 @@ pub(crate) fn callback_socket_name() -> String {
 pub(crate) struct Callback {
     socket: PathBuf,
     listener: Mutex<Option<UnixListener>>,
+    stop: Arc<AtomicBool>,
+    accept: Mutex<Option<JoinHandle<()>>>,
+    live: Arc<Live>,
 }
 
 impl Callback {
@@ -588,6 +586,9 @@ impl Callback {
         Ok(Callback {
             socket: socket.to_owned(),
             listener: Mutex::new(Some(listen_private(socket)?)),
+            stop: Arc::new(AtomicBool::new(false)),
+            accept: Mutex::new(None),
+            live: Arc::new(Live::default()),
         })
     }
 
@@ -602,12 +603,15 @@ impl Callback {
             .map_err(|_| io::Error::other("callback lock failed"))?
             .take()
             .ok_or_else(|| io::Error::other("callback already opened"))?;
-        if port < 1024 {
-            return Err(io::Error::other("a callback port must not be privileged"));
+        let (low, high) = ephemeral_ports()?;
+        if !(low..=high).contains(&port) {
+            return Err(io::Error::other(
+                "a callback port must be in the ephemeral range",
+            ));
         }
         let tcp_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let started = Instant::now();
-        let connection = loop {
+        let mut connection = loop {
             if started.elapsed() >= wait {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -644,24 +648,114 @@ impl Callback {
             }
             thread::sleep(Duration::from_millis(10));
         };
-        send_listener(&connection, port, &tcp_listener)?;
-        // Only the inside bridge keeps the host listener, so its lifetime ends with the sandbox.
-        drop(tcp_listener);
-        drop(connection);
-        drop(listener);
         let _ = fs::remove_file(&self.socket);
+        drop(listener);
+        connection.write_all(&port.to_be_bytes())?;
+        tcp_listener.set_nonblocking(true)?;
+        let (stop, live) = (self.stop.clone(), self.live.clone());
+        // Hold the handle's lock through spawning, so success always leaves a joinable thread.
+        let mut accept = self
+            .accept
+            .lock()
+            .map_err(|_| io::Error::other("callback lock failed"))?;
+        *accept = Some(thread::Builder::new().spawn(move || {
+            callback_connections(&tcp_listener, &connection, &stop, &live);
+        })?);
         Ok(())
     }
 }
 
 impl Drop for Callback {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(accept) = self.accept.get_mut().unwrap().take() {
+            let _ = accept.join();
+        }
+        self.live.close();
         let _ = fs::remove_file(&self.socket);
     }
 }
 
-fn send_listener(stream: &UnixStream, port: u16, listener: &TcpListener) -> io::Result<()> {
-    let mut bytes = port.to_be_bytes();
+fn ephemeral_ports() -> io::Result<(u16, u16)> {
+    let text = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")?;
+    parse_port_range(&text).ok_or_else(|| io::Error::other("invalid ephemeral port range"))
+}
+
+fn parse_port_range(text: &str) -> Option<(u16, u16)> {
+    let mut words = text.split_whitespace();
+    let mut port = || {
+        let word = words.next()?;
+        if !word.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        word.parse::<u16>().ok().filter(|port| *port >= 1024)
+    };
+    let (low, high) = (port()?, port()?);
+    (words.next().is_none() && low <= high).then_some((low, high))
+}
+
+// Only Unix socketpair ends cross the channel. Every host TCP descriptor stays in Voice.
+fn callback_connections(
+    listener: &TcpListener,
+    channel: &UnixStream,
+    stop: &Arc<AtomicBool>,
+    live: &Arc<Live>,
+) {
+    while !stop.load(Ordering::SeqCst) {
+        let tcp = match listener.accept() {
+            Ok((tcp, _)) => tcp,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+        };
+        if tcp.set_nonblocking(false).is_err() {
+            continue;
+        }
+        if live.count.fetch_add(1, Ordering::SeqCst) >= RELAYED {
+            live.count.fetch_sub(1, Ordering::SeqCst);
+            drop(tcp);
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        let slot = Slot {
+            live: live.clone(),
+            id: live.next.fetch_add(1, Ordering::SeqCst),
+        };
+        let Ok((outside, inside)) = UnixStream::pair() else {
+            continue;
+        };
+        if send_stream(channel, &inside).is_err() {
+            return;
+        }
+        drop(inside);
+        let (Ok(unix_twin), Ok(tcp_twin)) = (outside.try_clone(), tcp.try_clone()) else {
+            continue;
+        };
+        live.sockets
+            .lock()
+            .unwrap()
+            .insert(slot.id, (unix_twin, tcp_twin));
+        // Dropping a failed spawn's closure closes both sockets and returns the slot.
+        let _ = thread::Builder::new().spawn(move || {
+            copy_both_ways(tcp, outside);
+            drop(slot);
+        });
+    }
+}
+
+fn receive_port(mut channel: &UnixStream) -> io::Result<u16> {
+    let mut bytes = [0; 2];
+    channel.read_exact(&mut bytes)?;
+    let port = u16::from_be_bytes(bytes);
+    if port < 1024 {
+        return Err(io::Error::other("a callback port must not be privileged"));
+    }
+    Ok(port)
+}
+
+fn send_stream(channel: &UnixStream, stream: &UnixStream) -> io::Result<()> {
+    let mut bytes = [0u8];
     let mut iov = libc::iovec {
         iov_base: bytes.as_mut_ptr().cast(),
         iov_len: bytes.len(),
@@ -683,22 +777,22 @@ fn send_listener(stream: &UnixStream, port: u16, listener: &TcpListener) -> io::
         (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as usize;
         std::ptr::write(
             libc::CMSG_DATA(header).cast::<libc::c_int>(),
-            listener.as_raw_fd(),
+            stream.as_raw_fd(),
         );
-        libc::sendmsg(stream.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
+        libc::sendmsg(channel.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
     };
     if sent < 0 {
         Err(io::Error::last_os_error())
-    } else if sent != 2 {
-        Err(io::Error::other("short callback listener send"))
+    } else if sent != 1 {
+        Err(io::Error::other("short callback stream send"))
     } else {
         Ok(())
     }
 }
 
-fn receive_listener(stream: &UnixStream) -> io::Result<(u16, TcpListener)> {
+fn receive_stream(channel: &UnixStream) -> io::Result<UnixStream> {
     // One spare byte lets this single recvmsg refuse an oversized payload too.
-    let mut bytes = [0u8; 3];
+    let mut bytes = [0u8; 2];
     let mut iov = libc::iovec {
         iov_base: bytes.as_mut_ptr().cast(),
         iov_len: bytes.len(),
@@ -713,7 +807,7 @@ fn receive_listener(stream: &UnixStream) -> io::Result<(u16, TcpListener)> {
         message.msg_iovlen = 1;
         message.msg_control = control.as_mut_ptr().cast();
         message.msg_controllen = std::mem::size_of_val(&control);
-        let received = libc::recvmsg(stream.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC);
+        let received = libc::recvmsg(channel.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC);
         if received < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -740,33 +834,31 @@ fn receive_listener(stream: &UnixStream) -> io::Result<(u16, TcpListener)> {
         }
         (received, message.msg_flags, messages, rights)
     };
-    let port = u16::from_be_bytes([bytes[0], bytes[1]]);
-    if received != 2
+    if received != 1
+        || bytes[0] != 0
         || flags & libc::MSG_CTRUNC != 0
         || messages != 1
         || !rights
         || descriptors.len() != 1
-        || port < 1024
     {
         // OwnedFd closes every received descriptor on all refusals, including a truncated message.
-        return Err(io::Error::other("invalid callback listener message"));
+        return Err(io::Error::other("invalid callback stream message"));
     }
     let descriptor = descriptors.pop().unwrap();
-    // SAFETY: the descriptor is live; getsockopt and getsockname receive writable, sized buffers.
-    let listening_tcp = unsafe {
-        let mut accepting: libc::c_int = 0;
+    // SAFETY: descriptor is live; each getsockopt receives a writable, correctly sized integer.
+    let unix_stream = unsafe {
+        let mut domain: libc::c_int = 0;
         let mut kind: libc::c_int = 0;
-        let mut size = std::mem::size_of_val(&accepting) as libc::socklen_t;
-        let mut address: libc::sockaddr_storage = std::mem::zeroed();
-        let mut address_size = std::mem::size_of_val(&address) as libc::socklen_t;
+        let mut size = std::mem::size_of_val(&domain) as libc::socklen_t;
         libc::getsockopt(
             descriptor.as_raw_fd(),
             libc::SOL_SOCKET,
-            libc::SO_ACCEPTCONN,
-            (&mut accepting as *mut libc::c_int).cast(),
+            libc::SO_DOMAIN,
+            (&mut domain as *mut libc::c_int).cast(),
             &mut size,
         ) == 0
-            && accepting == 1
+            && size as usize == std::mem::size_of_val(&domain)
+            && domain == libc::AF_UNIX
             && libc::getsockopt(
                 descriptor.as_raw_fd(),
                 libc::SOL_SOCKET,
@@ -774,23 +866,15 @@ fn receive_listener(stream: &UnixStream) -> io::Result<(u16, TcpListener)> {
                 (&mut kind as *mut libc::c_int).cast(),
                 &mut size,
             ) == 0
+            && size as usize == std::mem::size_of_val(&kind)
             && kind == libc::SOCK_STREAM
-            && libc::getsockname(
-                descriptor.as_raw_fd(),
-                (&mut address as *mut libc::sockaddr_storage).cast(),
-                &mut address_size,
-            ) == 0
-            && matches!(
-                address.ss_family as libc::c_int,
-                libc::AF_INET | libc::AF_INET6
-            )
     };
-    if !listening_tcp {
+    if !unix_stream {
         return Err(io::Error::other(
-            "callback descriptor is not a listening TCP socket",
+            "callback descriptor is not a Unix stream socket",
         ));
     }
-    Ok((port, TcpListener::from(descriptor)))
+    Ok(UnixStream::from(descriptor))
 }
 
 /// Voice's end of the egress bridge (VL1.4): a socket in the run folder, mode 0600, whose every
@@ -1327,11 +1411,7 @@ mod tests {
         );
     }
 
-    // The malformed-message tests need to pass descriptors that aren't listeners too.
-    fn send_descriptor(stream: &UnixStream, port: u16, descriptors: &[libc::c_int]) {
-        send_descriptor_bytes(stream, &port.to_be_bytes(), descriptors);
-    }
-
+    // Malformed messages exercise descriptor cleanup as well as validation.
     fn send_descriptor_bytes(stream: &UnixStream, bytes: &[u8], descriptors: &[libc::c_int]) {
         let mut iov = libc::iovec {
             iov_base: bytes.as_ptr().cast_mut().cast(),
@@ -1366,59 +1446,123 @@ mod tests {
     }
 
     #[test]
-    fn a_passed_listener_accepts_on_the_hosts_port() {
+    fn callback_ports_must_be_in_a_valid_kernel_ephemeral_range() {
+        assert_eq!(parse_port_range("32768\t60999\n"), Some((32768, 60999)));
+        assert_eq!(parse_port_range("1024 65535"), Some((1024, 65535)));
+        assert_eq!(parse_port_range("40000 40000"), Some((40000, 40000)));
+        for bad in [
+            "",
+            "1",
+            "80 90",
+            "60999 32768",
+            "32768 70000",
+            "a b",
+            "32768 60999 61000",
+        ] {
+            assert_eq!(parse_port_range(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_passed_unix_stream_copies_bytes_both_ways() {
         let (send, receive) = UnixStream::pair().unwrap();
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        send_listener(&send, port, &listener).unwrap();
-        let (received_port, received) = receive_listener(&receive).unwrap();
-        assert_eq!(received_port, port);
-        // SAFETY: F_GETFD reads flags on the live descriptor only.
+        let (passed, mut twin) = UnixStream::pair().unwrap();
+        send_stream(&send, &passed).unwrap();
+        let mut received = receive_stream(&receive).unwrap();
+        drop(passed);
+        // SAFETY: F_GETFD only reads flags on the live descriptor.
         assert_ne!(
             unsafe { libc::fcntl(received.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
             0
         );
-        drop(listener);
-        let mut outside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        outside.write_all(b"callback").unwrap();
-        let (mut inside, _) = received.accept().unwrap();
-        inside
+        twin.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        received
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let mut bytes = [0; 8];
-        inside.read_exact(&mut bytes).unwrap();
-        assert_eq!(&bytes, b"callback");
+        twin.write_all(b"inward").unwrap();
+        let mut bytes = [0; 6];
+        received.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"inward");
+        received.write_all(b"return").unwrap();
+        twin.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"return");
     }
 
     #[test]
-    fn received_descriptors_must_be_one_listening_tcp_socket_and_an_unprivileged_port() {
+    fn received_streams_refuse_and_close_files_and_tcp_sockets() {
+        let folder = Folder::new();
+        let path = folder.0.join("plain");
+        let file = File::create(&path).unwrap();
+        let (send, receive) = UnixStream::pair().unwrap();
+        send_descriptor_bytes(&send, &[0], &[file.as_raw_fd()]);
+        assert!(receive_stream(&receive).is_err());
+        drop(file);
+        // A unique file lets us detect a leaked received copy without counting other tests' fds.
+        assert!(
+            !fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|entry| fs::read_link(entry.path()).ok().as_ref() == Some(&path))
+        );
+
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let connected = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        let file = File::open("/dev/null").unwrap();
-        let folder = Folder::new();
-        let unix = UnixListener::bind(folder.0.join("other.sock")).unwrap();
-        for (port, fds) in [
-            (port, vec![file.as_raw_fd()]),
-            (port, vec![connected.as_raw_fd()]),
-            (port, vec![unix.as_raw_fd()]),
-            (80, vec![listener.as_raw_fd()]),
-            (port, vec![]),
-            (port, vec![listener.as_raw_fd(), listener.as_raw_fd()]),
-            (port, vec![listener.as_raw_fd(); 64]),
-        ] {
-            let (send, receive) = UnixStream::pair().unwrap();
-            send_descriptor(&send, port, &fds);
-            assert!(receive_listener(&receive).is_err());
-        }
+        send_descriptor_bytes(&send, &[0], &[listener.as_raw_fd()]);
+        assert!(receive_stream(&receive).is_err());
+        drop(listener);
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let connected = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        send_descriptor_bytes(&send, &[0], &[connected.as_raw_fd()]);
+        assert!(receive_stream(&receive).is_err());
+        drop(connected);
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn received_streams_refuse_and_close_unix_datagrams() {
         let (send, receive) = UnixStream::pair().unwrap();
-        let bytes = port.to_be_bytes();
-        send_descriptor_bytes(&send, &[bytes[0], bytes[1], 0], &[listener.as_raw_fd()]);
-        assert!(receive_listener(&receive).is_err());
-        let (mut send, receive) = UnixStream::pair().unwrap();
-        send.write_all(&[1]).unwrap();
-        drop(send);
-        assert!(receive_listener(&receive).is_err());
+        let (passed, twin) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        send_descriptor_bytes(&send, &[0], &[passed.as_raw_fd()]);
+        assert!(receive_stream(&receive).is_err());
+        drop(passed);
+        assert_eq!(
+            twin.send(b"x").unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
+    }
+
+    #[test]
+    fn received_streams_refuse_and_close_wrong_descriptor_counts_and_payloads() {
+        for (count, bytes) in [(0, vec![0]), (2, vec![0]), (64, vec![0]), (1, vec![0, 0])] {
+            let (send, receive) = UnixStream::pair().unwrap();
+            let (passed, mut twin) = UnixStream::pair().unwrap();
+            twin.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            send_descriptor_bytes(&send, &bytes, &vec![passed.as_raw_fd(); count]);
+            assert!(
+                receive_stream(&receive).is_err(),
+                "{count} descriptors, {bytes:?}"
+            );
+            drop(passed);
+            assert_eq!(
+                twin.read(&mut [0]).unwrap(),
+                0,
+                "a received descriptor leaked"
+            );
+        }
+    }
+
+    #[test]
+    fn received_ports_refuse_privileged_and_short_messages() {
+        for bytes in [80u16.to_be_bytes().to_vec(), vec![1]] {
+            let (mut send, receive) = UnixStream::pair().unwrap();
+            send.write_all(&bytes).unwrap();
+            drop(send);
+            assert!(receive_port(&receive).is_err());
+        }
     }
 
     fn unused_port() -> u16 {
@@ -1430,7 +1574,7 @@ mod tests {
     }
 
     #[test]
-    fn callback_hands_the_host_listener_to_the_inside_once_and_removes_its_name() {
+    fn callback_forwards_two_browser_connections_and_removes_its_name() {
         let folder = Folder::new();
         let socket = folder.0.join(callback_socket_name());
         let callback = Callback::start(&socket).unwrap();
@@ -1445,47 +1589,73 @@ mod tests {
         let path = socket.clone();
         let fake = thread::spawn(move || {
             let channel = through_folder(&path, |short| UnixStream::connect(short)).unwrap();
-            let (received_port, listener) = receive_listener(&channel).unwrap();
-            assert_eq!(received_port, port);
-            let (outside, _) = listener.accept().unwrap();
-            let inside = TcpStream::connect((Ipv4Addr::LOCALHOST, inside_port)).unwrap();
-            copy_both_ways(outside, inside);
+            assert_eq!(receive_port(&channel).unwrap(), port);
+            while let Ok(outside) = receive_stream(&channel) {
+                let inside = TcpStream::connect((Ipv4Addr::LOCALHOST, inside_port)).unwrap();
+                thread::spawn(move || copy_both_ways(outside, inside));
+            }
         });
         callback.open(port, Duration::from_secs(2)).unwrap();
         assert!(!socket.exists());
         assert!(callback.open(unused_port(), Duration::ZERO).is_err());
-        let mut outside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        outside.write_all(b"invented callback").unwrap();
-        outside.shutdown(Shutdown::Write).unwrap();
-        let (mut inside, _) = stand_in.accept().unwrap();
-        inside
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let mut bytes = Vec::new();
-        inside.read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes, b"invented callback");
-        drop(inside);
-        drop(outside);
+        for payload in [b"first callback", b"other callback"] {
+            let mut outside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            outside
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            outside.write_all(payload).unwrap();
+            outside.shutdown(Shutdown::Write).unwrap();
+            let (mut inside, _) = stand_in.accept().unwrap();
+            inside
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            inside.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, payload);
+            inside.write_all(b"reply").unwrap();
+            drop(inside);
+            bytes.clear();
+            outside.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, b"reply");
+        }
+        drop(callback);
         fake.join().unwrap();
-        // Voice has no copy keeping the host port open after the inside drops it.
         assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
     }
 
     #[test]
-    fn callbacks_refuse_privileged_or_busy_ports_and_time_out_without_an_inside() {
+    fn callbacks_refuse_ports_outside_the_ephemeral_range_before_binding() {
         let folder = Folder::new();
         let socket = folder.0.join(callback_socket_name());
         let callback = Callback::start(&socket).unwrap();
-        let before = TcpListener::bind((Ipv4Addr::LOCALHOST, 80)).ok();
-        let available = before.is_some();
-        drop(before);
-        assert!(callback.open(80, Duration::ZERO).is_err());
-        if available {
-            assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, 80)).is_ok());
-        }
-        assert!(callback.open(unused_port(), Duration::ZERO).is_err());
+        assert_ne!(
+            callback.open(80, Duration::ZERO).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
         drop(callback);
-        assert!(!socket.exists());
+        let (low, high) = ephemeral_ports().unwrap();
+        // Hold an unused port outside the range until just before the attempted open.
+        let free = (1024..=u16::MAX)
+            .filter(|port| !(low..=high).contains(port))
+            .find_map(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok())
+            .expect("the test needs a free unprivileged port outside the ephemeral range");
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let callback = Callback::start(&socket).unwrap();
+        // Without range validation, a successful bind would reach the bridge wait and time out.
+        assert_eq!(
+            callback.open(port, Duration::ZERO).unwrap_err().kind(),
+            io::ErrorKind::Other
+        );
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
+        assert!(callback.open(unused_port(), Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn callbacks_refuse_busy_ports_and_release_the_port_after_timeout() {
+        let folder = Folder::new();
+        let socket = folder.0.join(callback_socket_name());
         let callback = Callback::start(&socket).unwrap();
         let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         assert!(
@@ -1496,12 +1666,45 @@ mod tests {
         drop(callback);
         let callback = Callback::start(&socket).unwrap();
         let port = unused_port();
-        let start = std::time::Instant::now();
-        assert!(callback.open(port, Duration::from_millis(200)).is_err());
+        let start = Instant::now();
+        let error = callback.open(port, Duration::from_millis(200)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(start.elapsed() >= Duration::from_millis(200));
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
         assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
         drop(callback);
         assert!(!socket.exists());
+    }
+
+    #[test]
+    fn dropping_an_opened_callback_closes_a_held_browser_connection_and_the_port() {
+        let folder = Folder::new();
+        let socket = folder.0.join(callback_socket_name());
+        let callback = Callback::start(&socket).unwrap();
+        let port = unused_port();
+        let path = socket.clone();
+        let (held_send, held_receive) = std::sync::mpsc::channel();
+        let (finish_send, finish_receive) = std::sync::mpsc::channel();
+        let fake = thread::spawn(move || {
+            let channel = through_folder(&path, |short| UnixStream::connect(short)).unwrap();
+            assert_eq!(receive_port(&channel).unwrap(), port);
+            let held = receive_stream(&channel).unwrap();
+            held_send.send(()).unwrap();
+            finish_receive.recv().unwrap();
+            drop(held);
+        });
+        callback.open(port, Duration::from_secs(2)).unwrap();
+        let mut outside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        outside
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        held_receive.recv_timeout(Duration::from_secs(2)).unwrap();
+        drop(callback);
+        assert_eq!(outside.read(&mut [0]).unwrap(), 0);
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
+        finish_send.send(()).unwrap();
+        fake.join().unwrap();
     }
 
     #[test]
