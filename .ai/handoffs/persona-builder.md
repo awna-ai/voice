@@ -4,9 +4,11 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VL1.5: sign-in on Linux (2026-12-16, lane: V2)
 
-- **Status:** built and verified; the land is owed. Card `Y2WH23vs`. Branch `lane-v2/VL1.5` on `origin`: `a6f28dbf`
-  (the brief), `8c6bd291` (the slice), `908e8e63` (the fix-up 2 brief), `2f2de137` (fix-up 2), then this record and
-  the SECURITY.md correction. Code written by Codex; the SECURITY.md correction in the record commit is Claude's.
+- **Status:** built and verified. Card `Y2WH23vs`. Built on branch `lane-v2/VL1.5` as `a6f28dbf` (the brief),
+  `8c6bd291` (the slice), `908e8e63` (the fix-up 2 brief) and `2f2de137` (fix-up 2), then rebased onto PG3a (`b4dcf8f3`)
+  as `lane-v2/VL1.5-rebased`: `2a4d8ddb`, `19db23b7`, `8ebdc8a5` and `2113ce16`, each with the same patch-id, so every
+  measurement below taken at an old sha holds at its rebased twin. Then this record and the SECURITY.md correction.
+  Code written by Codex; the SECURITY.md correction in the record commit is Claude's.
 - **What it does:**
   1. For a sandboxed sign-in launch on Linux, Voice listens on its own `callback-<pid>-<n>.sock` (0600, made through
      the folder descriptor like VL1.4's egress socket). The starter forks a callback bridge inside, after the
@@ -57,7 +59,17 @@ One record per slice, newest first. Paraphrase only; no real person.
     socketpair end, the `AF_UNIX` check, the ephemeral-range check, no stop or join on drop. Her nit, added to card
     `kssglAzd`: the live test checks the callback only, not the escape. `voice-agent` on the build server: 137 lib
     tests passed, every integration binary ok. The record commit after her pass changes only this record and one
-    SECURITY.md sentence (the second review's lows); a land refused by the Verifier gate for it needs a delta pass.
+    SECURITY.md paragraph (four sentences on the second review's lows).
+- **Rebase and delta checks (2026-12-16):** the rebase onto PG3a conflicted only in this record (both kept, VL1.5
+  above). PG3a and VL1.5 share no code file, and PG3a calls nothing VL1.5 changes (Verifier, grep both ways).
+  Delta Verifier (Opus) on `3fe57cfa`: PASS-WITH-SHOULD-FIX, the should-fix being this record's stale shas (taken here).
+  She measured on the Debian build server: `cargo check -j 2 --locked --all-targets -p voice-agent -p voice-api` exit 0,
+  and `VOICE_REQUIRE_SANDBOX=1 cargo test -j 2 --locked -p voice-agent --lib --test callback_linux --test launch
+  --test hosted` exit 0 (lib 145 passed and 1 ignored, callback_linux 1, launch 32, hosted 14). A Mac
+  `cargo check --all-targets` of both crates passed too. Security review of the record commit: no high, medium or
+  critical finding; two info notes were taken here (the sentence count, the rebased shas), and one, that a child can
+  probe which abstract socket names exist in the host's namespace by a failed `bind`, is reasoned and not run. It was
+  added to card `kssglAzd`, whose planned fix closes it too.
 - **Not verified:** a real sign-in with Claude Code through the sandbox (needs a person at the browser: owed to
   VL3.4 or the tester's walk, VL4.2); which `authMethod` Claude Code reports after a keyless Console sign-in
   (`sign_in_status` accepts only `api_key` for Console; if the profile reports something else, Voice would call a
