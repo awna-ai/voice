@@ -138,9 +138,12 @@ pub(crate) fn spend(session: &Session, subscription: bool) -> Result<Spend> {
         daily_cap_usd: session.cap().daily_usd(),
     })
 }
+/// Own-machines errors pass through because those calls run past Claude Code's spending limit.
 pub(crate) fn call_failure(error: Error, session: &Session, fallback: &str) -> Failure {
     match session.spent_today() {
-        Ok(spent) if session.cap().budget_for(spent).is_err() => {
+        Ok(spent)
+            if !session.last_call_on_own_machines() && session.cap().budget_for(spent).is_err() =>
+        {
             failure(&cap_reached(spent, session.cap().daily_usd()))
         }
         Err(_) => failure(LEDGER),
@@ -666,6 +669,74 @@ pub fn set_spending_limit(request: SpendingLimitRequest) -> Result<SpendingLimit
 mod limit_tests {
     use super::*;
     use std::fs;
+    use voice_agent::{
+        guard::Sealed,
+        provider::{Brief, Provider, Reach, Reply},
+    };
+    use voice_core::ceilings::Source;
+
+    #[test]
+    fn call_failure_shows_an_own_machines_error_past_the_daily_limit() {
+        struct Fake(Reach);
+        impl Provider for Fake {
+            fn id(&self) -> &'static str {
+                "invented"
+            }
+            fn name(&self) -> &'static str {
+                "Invented provider"
+            }
+            fn short_name(&self) -> &'static str {
+                "the invented provider"
+            }
+            fn default_model(&self) -> &str {
+                "model"
+            }
+            fn reach(&self) -> Reach {
+                self.0
+            }
+            fn call(&self, _: &Session, _: &Sealed) -> voice_core::error::Result<Reply> {
+                Err(Error::Invalid("Invented server problem.".into()))
+            }
+        }
+
+        let home = std::env::temp_dir().join(format!("pb-own-call-failure-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let session = Session::open(&home, "wren", Cap::new(20.0, 5.0).unwrap()).unwrap();
+        private::write_private(
+            &home,
+            "wren",
+            "runs.jsonl",
+            format!(
+                "{}\n",
+                json!({"day": local_day(SystemTime::now()), "cost_usd": 20.0})
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let schema = json!({"type": "object"});
+        let brief = Brief {
+            sources: &[Source::CrewFolder, Source::Typed],
+            step: "ask",
+            system: "Answer the question.",
+            prompt: "What comes first?",
+            model: "model",
+            schema: &schema,
+        };
+        for (reach, expected) in [
+            (Reach::OwnMachines, BUILD_FAILED.to_owned()),
+            (Reach::Anthropic, cap_reached(20.0, 20.0)),
+        ] {
+            let fake = Fake(reach);
+            let error = Guard::new(vec![&fake], Ceilings::defaults())
+                .call(&session, &brief)
+                .unwrap_err();
+            assert_eq!(
+                call_failure(error, &session, BUILD_FAILED).message,
+                expected
+            );
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn call_failure_shows_only_recognized_build_misfits() {

@@ -157,6 +157,7 @@ impl<'a> Guard<'a> {
     /// Route, seal, and hand the sealed brief to that provider.
     pub fn call(&self, session: &Session, brief: &Brief) -> Result<Reply> {
         let provider = self.route(brief.sources)?;
+        session.note_reach(provider.reach());
         let sealed = Sealed {
             brief,
             provider: provider.id(),

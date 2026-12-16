@@ -372,6 +372,21 @@ fn listener_stop_prevents_requests() {
     http.no_request();
 }
 #[test]
+fn listener_is_stopped_by_a_damaged_ledger() {
+    let http = HttpServer::replying(200, answer());
+    let home = Scratch::new("server-damaged-ledger");
+    seed_ledger(&home.0, &["not json".to_owned()]);
+    let session = session(&home.0);
+    let error = Guard::new(vec![&http.provider()], Ceilings::defaults())
+        .call(&session, &call("records", &schema()))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        text::ledger_damaged(&state(&home.0).join("runs.jsonl"))
+    );
+    http.no_request();
+}
+#[test]
 fn listener_runs_past_claude_codes_daily_limit() {
     let http = HttpServer::replying(200, answer());
     let home = Scratch::new("server-cap");

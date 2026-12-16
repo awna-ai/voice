@@ -179,6 +179,8 @@ pub struct Session {
     clock: Clock,
     /// One ledger read-and-rewrite at a time.
     ledger: Mutex<()>,
+    /// The reach of the last call handed to a provider.
+    last_reach: Mutex<Option<Reach>>,
 }
 
 /// One ledger line, before its time and id are stamped. Never any prompt or reply text.
@@ -244,11 +246,29 @@ impl Session {
             cap,
             clock,
             ledger: Mutex::new(()),
+            last_reach: Mutex::new(None),
         })
     }
 
     pub fn cap(&self) -> Cap {
         self.cap
+    }
+
+    /// Remember the reach of the call being handed to a provider.
+    pub(crate) fn note_reach(&self, reach: Reach) {
+        *self
+            .last_reach
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(reach);
+    }
+
+    /// Whether the last call handed to a provider was on the person's own machines.
+    pub fn last_call_on_own_machines(&self) -> bool {
+        *self
+            .last_reach
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            == Some(Reach::OwnMachines)
     }
 
     /// The estimated dollars spent today, calls still running counted at their whole budget.
