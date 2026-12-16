@@ -2,6 +2,55 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF68: Claude Code's spend no longer stops calls to the person's own machines (2026-12-16, lane: V1)
+
+- **Why:** a should-fix from PG1a's Verifier, outside PG1a's diff. `Session::start` refused every call with the
+  plan-stopped or spending-limit message from today's ledger, whichever provider was called. Since PG1a an assistant
+  can run every step on the person's model server, so someone who hit Claude Code's plan stop or daily limit and
+  switched to their server was refused until the next day, though a server call costs nothing.
+- **Settled at pickup:** a call whose provider's reach is the person's own machines (the model server, or their own
+  command set to `own-machines`) skips **both** checks, since both are Claude Code's: the plan stop is Claude Code
+  saying the plan is nearly used up, and the daily limit counts dollars "as Claude Code estimates it". Claude Code
+  and third-party providers keep both checks. A damaged ledger still stops every call.
+- **What:** `Session::start` takes the provider's `Reach`; own-machines calls go on the ledger at no budget (cost 0).
+  The three callers pass their reach (`claude.rs`, `self_hosted.rs`, `command.rs` with the command's own reach).
+  Fix-up 1: the `Guard` notes each call's reach on the `Session` (`note_reach`, `last_call_on_own_machines`), and
+  `call_failure` (`builder/api/src/building.rs`) no longer swaps an own-machines call's own error for the
+  spending-limit message.
+- **Commits:** `0eb35cef` (the slice), `ebb842f3` (fix-up 1). Briefs `plans/briefs/VF68-own-machines-skip-claude-spend.md`
+  and `plans/briefs/VF68-fixup-1.md`.
+- **Who wrote it:** Codex wrote the slice and nearly all of fix-up 1; her sandbox could not bind sockets or write the
+  git index, so Claude ran the socket tests and committed. Fix-up 1's Codex run was stopped by the session's
+  10-minute background limit after she had written the change; Claude reviewed it and added one doc line.
+- **Tests (measured):** new `listener_runs_past_claude_codes_daily_limit`, `listener_runs_past_claude_codes_plan_stop`,
+  `listener_is_stopped_by_a_damaged_ledger` (`tests/self_hosted.rs`), `own_machines_command_runs_past_claude_codes_daily_limit`,
+  `third_party_command_is_refused_past_claude_codes_daily_limit` (`command.rs`),
+  `call_failure_shows_an_own_machines_error_past_the_daily_limit` (`building.rs`); the old
+  `listener_stop_and_daily_limit_prevent_requests` became `listener_stop_prevents_requests`. On `0eb35cef`:
+  `cargo test -p voice-agent --locked` all green, `cargo clippy --all-targets --locked -- -D warnings` and
+  `cargo fmt --all --check` clean. On fix-up 1: `cargo test -p voice-agent -p voice-api --locked --no-fail-fast`,
+  44 test binaries green and 0 failed; the last binary (`voice-api` `tests/waiting.rs`) was cut off by the
+  background limit and not re-run (the resource gate was holding).
+- **Mutants (`mutate-check.sh`, on `0eb35cef`):** the exemption off (`reach != reach`) failed the three new
+  own-machines tests; the exemption for every reach (`reach == reach`) failed the third-party test plus three
+  `cap.rs` and four `plan.rs` Claude Code tests. Both killed. Not run for fix-up 1 (gate holding).
+- **Security review** (Agent sub-task, Opus, on `0eb35cef`, `git diff origin/main...HEAD`, 7 files, +196/-29):
+  no high or critical. Low: no damaged-ledger test for own machines (fixed in fix-up 1). Low, accepted: a command
+  the person wrongly labels `own-machines` that calls a paid outside API now also runs past Claude Code's limits;
+  its data exposure was already allowed by the guard and its cost was never counted, and the command docs already
+  say Voice can't check where a command sends data.
+- **Verifier:** Fable on `0eb35cef`, PASS-WITH-SHOULD-FIX: two should-fixes (`call_failure` masking; the damaged-ledger
+  test), both fixed in fix-up 1. Nits not taken: third-party and own-machines commands are not tested against a plan
+  stop (one shared branch); `Folder::seed` reads the wall clock (midnight race); `used_today` counts own-machines
+  calls in "calls to Claude" (existing).
+- **Delta Verifier** (Opus, on `ebb842f3`, by reading; the gate was holding, so no cargo): PASS, nits only. She
+  traced every `call_failure` caller to `Guard::call` on its own `Session` with one fixed route and no concurrent
+  calls, so "the last call's reach" is always the failing call's. Nit not taken: the `last_reach` doc could say it
+  assumes one route and no concurrent calls per `Session`.
+- **Not landed** (this run): past voice gates under this load took up to 3 h 04 min, longer than the run had
+  left. Branch `lane-v1/VF68` is pushed to `origin`; the card is In Review for the next session to land.
+- **Not verified:** the full `scripts/ci-local.sh` gate (the land runs it); the app on a live model server.
+
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
 - **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server
