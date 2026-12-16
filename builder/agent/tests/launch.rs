@@ -906,6 +906,11 @@ mod native {
         .into_iter()
         .map(|(k, v)| (k.into(), v))
         .collect();
+        #[cfg(target_os = "linux")]
+        env.insert(
+            "ANTHROPIC_CONFIG_DIR".into(),
+            profile.join("anthropic").into_os_string(),
+        );
         let output = Command::new("/usr/bin/id").arg("-un").output().unwrap();
         assert!(output.status.success());
         let login = String::from_utf8(output.stdout).unwrap();
@@ -1399,7 +1404,7 @@ int main(int argc, char **argv) {
         let run = Path::new("/home/someone/app/runs/1-2-3");
         assert_eq!(
             strings(&sandbox::start_arguments(
-                starter, program, run, false, None
+                starter, program, run, false, None, None
             )),
             [
                 "/opt/invented/voice-sandbox-start",
@@ -1408,7 +1413,9 @@ int main(int argc, char **argv) {
             ]
         );
         assert_eq!(
-            strings(&sandbox::start_arguments(starter, program, run, true, None)),
+            strings(&sandbox::start_arguments(
+                starter, program, run, true, None, None
+            )),
             [
                 "/opt/invented/voice-sandbox-start",
                 "--allow",
@@ -1447,6 +1454,17 @@ int main(int argc, char **argv) {
                 Path::exists,
             );
             expected.push("--".into());
+            let callbacks: Vec<_> = fs::read_dir(launch.run_folder())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("callback-")
+                })
+                .collect();
+            assert_eq!(callbacks.len(), usize::from(sign_in));
             expected.extend(sandbox::start_arguments(
                 &starter,
                 &program,
@@ -1458,6 +1476,7 @@ int main(int argc, char **argv) {
                         .egress_socket()
                         .expect("a sandboxed launch has a relay"),
                 )),
+                callbacks.first().map(PathBuf::as_path),
             ));
             expected.extend([
                 "--setting-sources".into(),

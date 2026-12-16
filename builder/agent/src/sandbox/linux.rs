@@ -3,15 +3,16 @@
 //! password-and-key masks (VL1.3b), the starter that limits what may start (VL1.3c) and the
 //! egress bridge (VL1.4): the sandbox has no network but its own `lo`, where the starter's bridge
 //! listens on the proxy's port and copies each connection over a socket in the run folder to
-//! Voice's relay, which copies it on to the egress proxy. The sign-in callback (VL1.5) is not here
-//! yet.
+//! Voice's relay, which copies it on to the egress proxy. For sign-in (VL1.5), Voice passes a
+//! host loopback listener over its own callback socket to a second bridge inside; that bridge
+//! copies browser connections inward to Claude Code's callback, with no route out.
 
 use super::HELPER;
 use std::{
     ffi::{CString, OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
@@ -22,11 +23,11 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use voice_core::deny::DenyList;
 
@@ -225,6 +226,7 @@ pub fn start_arguments(
     run: &Path,
     sign_in: bool,
     bridge: Option<(u16, &Path)>,
+    callback: Option<&Path>,
 ) -> Vec<OsString> {
     let mut arguments = vec![starter.as_os_str().to_owned()];
     if sign_in {
@@ -238,6 +240,9 @@ pub fn start_arguments(
             port.to_string().into(),
             socket.as_os_str().to_owned(),
         ]);
+    }
+    if let Some(socket) = callback {
+        arguments.extend(["--callback".into(), socket.as_os_str().to_owned()]);
     }
     arguments.extend(["--".into(), program.as_os_str().to_owned()]);
     arguments
@@ -257,11 +262,12 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
     let Some(Start {
         allowed,
         bridge,
+        callback,
         program,
     }) = parse_start(arguments)
     else {
         return std::io::Error::other(
-            "usage: voice-sandbox-start [--allow <path>]... [--bridge <port> <socket>] -- <program> [<argument>]...",
+            "usage: voice-sandbox-start [--allow <path>]... [--bridge <port> <socket>] [--callback <socket>] -- <program> [<argument>]...",
         );
     };
     // SAFETY: close_range takes three integers and touches only this process's descriptors.
@@ -297,6 +303,11 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
     {
         return error;
     }
+    if let Some(socket) = callback
+        && let Err(error) = start_callback(socket)
+    {
+        return error;
+    }
     let mut pointers: Vec<*const libc::c_char> = program.iter().map(|a| a.as_ptr()).collect();
     pointers.push(std::ptr::null());
     // SAFETY: pointers is a null-terminated array of live, null-terminated strings; execv keeps
@@ -308,12 +319,14 @@ pub fn start(arguments: &[OsString]) -> std::io::Error {
 struct Start<'a> {
     allowed: Vec<&'a OsStr>,
     bridge: Option<(u16, &'a Path)>,
+    callback: Option<&'a Path>,
     program: &'a [OsString],
 }
 
 fn parse_start(arguments: &[OsString]) -> Option<Start<'_>> {
     let mut allowed = Vec::new();
     let mut bridge = None;
+    let mut callback = None;
     let mut rest = arguments;
     loop {
         match rest {
@@ -327,12 +340,21 @@ fn parse_start(arguments: &[OsString]) -> Option<Start<'_>> {
                 bridge = Some((parse_port(port)?, Path::new(socket.as_os_str())));
                 rest = more;
             }
+            [flag, socket, more @ ..]
+                if flag == "--callback"
+                    && callback.is_none()
+                    && Path::new(socket).is_absolute() =>
+            {
+                callback = Some(Path::new(socket.as_os_str()));
+                rest = more;
+            }
             [end, program @ ..]
                 if end == "--" && program.first().is_some_and(|p| Path::new(p).is_absolute()) =>
             {
                 return Some(Start {
                     allowed,
                     bridge,
+                    callback,
                     program,
                 });
             }
@@ -356,6 +378,12 @@ fn parse_port(text: &OsStr) -> Option<u16> {
 /// launch's. The listener is close-on-exec, so the program never holds it.
 fn start_bridge(port: u16, socket: &Path) -> std::io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    fork_helper(|| serve_bridge(&listener, socket))
+}
+
+// Only the single-threaded starter calls this: each helper dies with the program and holds
+// none of its standard descriptors open.
+fn fork_helper(work: impl FnOnce()) -> io::Result<()> {
     // SAFETY: getpid only reads this process's id.
     let starter = unsafe { libc::getpid() };
     // SAFETY: the starter is single-threaded, so the child may go on running ordinary code.
@@ -381,11 +409,61 @@ fn start_bridge(port: u16, socket: &Path) -> std::io::Result<()> {
                 unsafe { libc::_exit(0) }
             }
             quiet_standard_descriptors();
-            serve_bridge(&listener, socket);
+            work();
             // SAFETY: _exit ends this child at once, running nothing of the parent's.
             unsafe { libc::_exit(0) }
         }
         _ => Ok(()),
+    }
+}
+
+fn start_callback(socket: &Path) -> io::Result<()> {
+    fork_helper(|| {
+        let Ok(connection) = through_folder(socket, |short| UnixStream::connect(short)) else {
+            return;
+        };
+        let Ok((port, listener)) = receive_listener(&connection) else {
+            return;
+        };
+        drop(connection);
+        serve_callback(&listener, port);
+    })
+}
+
+fn serve_callback(listener: &TcpListener, port: u16) {
+    let live = Arc::new(AtomicUsize::new(0));
+    loop {
+        let client = match listener.accept() {
+            Ok((client, _)) => client,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+        };
+        if live.fetch_add(1, Ordering::SeqCst) >= RELAYED {
+            live.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let count = live.clone();
+        if thread::Builder::new()
+            .spawn(move || {
+                let inside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).or_else(|error| {
+                    if error.kind() == io::ErrorKind::ConnectionRefused {
+                        TcpStream::connect((Ipv6Addr::LOCALHOST, port))
+                    } else {
+                        Err(error)
+                    }
+                });
+                if let Ok(inside) = inside {
+                    copy_both_ways(client, inside);
+                }
+                count.fetch_sub(1, Ordering::SeqCst);
+            })
+            .is_err()
+        {
+            live.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -490,6 +568,231 @@ pub(crate) fn egress_socket_name() -> String {
     )
 }
 
+/// The callback uses the same counter as egress, so no launch shares a channel name.
+pub(crate) fn callback_socket_name() -> String {
+    format!(
+        "callback-{}-{}.sock",
+        std::process::id(),
+        SOCKETS.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Voice owns this channel: it never dials a name the child can replace.
+pub(crate) struct Callback {
+    socket: PathBuf,
+    listener: Mutex<Option<UnixListener>>,
+}
+
+impl Callback {
+    pub(crate) fn start(socket: &Path) -> io::Result<Callback> {
+        Ok(Callback {
+            socket: socket.to_owned(),
+            listener: Mutex::new(Some(listen_private(socket)?)),
+        })
+    }
+
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    pub(crate) fn open(&self, port: u16, wait: Duration) -> io::Result<()> {
+        let listener = self
+            .listener
+            .lock()
+            .map_err(|_| io::Error::other("callback lock failed"))?
+            .take()
+            .ok_or_else(|| io::Error::other("callback already opened"))?;
+        if port < 1024 {
+            return Err(io::Error::other("a callback port must not be privileged"));
+        }
+        let tcp_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let started = Instant::now();
+        let connection = loop {
+            if started.elapsed() >= wait {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "no callback bridge connected",
+                ));
+            }
+            match listener.accept() {
+                Ok((connection, _)) => {
+                    // SAFETY: credentials and size are writable and sized for SO_PEERCRED;
+                    // connection owns a live Unix socket descriptor.
+                    let same_user = unsafe {
+                        let mut credentials: libc::ucred = std::mem::zeroed();
+                        let mut size = std::mem::size_of_val(&credentials) as libc::socklen_t;
+                        libc::getsockopt(
+                            connection.as_raw_fd(),
+                            libc::SOL_SOCKET,
+                            libc::SO_PEERCRED,
+                            (&mut credentials as *mut libc::ucred).cast(),
+                            &mut size,
+                        ) == 0
+                            && size as usize == std::mem::size_of_val(&credentials)
+                            && credentials.uid == libc::getuid()
+                    };
+                    if same_user {
+                        break connection;
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        send_listener(&connection, port, &tcp_listener)?;
+        // Only the inside bridge keeps the host listener, so its lifetime ends with the sandbox.
+        drop(tcp_listener);
+        drop(connection);
+        drop(listener);
+        let _ = fs::remove_file(&self.socket);
+        Ok(())
+    }
+}
+
+impl Drop for Callback {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket);
+    }
+}
+
+fn send_listener(stream: &UnixStream, port: u16, listener: &TcpListener) -> io::Result<()> {
+    let mut bytes = port.to_be_bytes();
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
+    };
+    // u64 gives the control buffer the alignment cmsghdr needs on both supported Linux machines.
+    let mut control = [0u64; 4];
+    // SAFETY: every message pointer refers to a live buffer of the stated size. CMSG_SPACE fits
+    // one descriptor in control, whose alignment is at least cmsghdr's alignment.
+    let sent = unsafe {
+        let mut message: libc::msghdr = std::mem::zeroed();
+        message.msg_iov = &mut iov;
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen =
+            libc::CMSG_SPACE(std::mem::size_of::<libc::c_int>() as u32) as usize;
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as usize;
+        std::ptr::write(
+            libc::CMSG_DATA(header).cast::<libc::c_int>(),
+            listener.as_raw_fd(),
+        );
+        libc::sendmsg(stream.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
+    };
+    if sent < 0 {
+        Err(io::Error::last_os_error())
+    } else if sent != 2 {
+        Err(io::Error::other("short callback listener send"))
+    } else {
+        Ok(())
+    }
+}
+
+fn receive_listener(stream: &UnixStream) -> io::Result<(u16, TcpListener)> {
+    // One spare byte lets this single recvmsg refuse an oversized payload too.
+    let mut bytes = [0u8; 3];
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
+    };
+    let mut control = [0u64; 32];
+    let mut descriptors = Vec::new();
+    // SAFETY: msghdr is initialized, the iovec and aligned control buffer are live and sized;
+    // recvmsg initializes the returned control headers and installs new, owned descriptors.
+    let (received, flags, messages, rights) = unsafe {
+        let mut message: libc::msghdr = std::mem::zeroed();
+        message.msg_iov = &mut iov;
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen = std::mem::size_of_val(&control);
+        let received = libc::recvmsg(stream.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC);
+        if received < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut messages = 0;
+        let mut rights = false;
+        let mut header = libc::CMSG_FIRSTHDR(&message);
+        while !header.is_null() {
+            messages += 1;
+            let is_rights =
+                (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS;
+            let size = (*header)
+                .cmsg_len
+                .saturating_sub(libc::CMSG_LEN(0) as usize);
+            if is_rights {
+                for index in 0..size / std::mem::size_of::<libc::c_int>() {
+                    let fd = std::ptr::read_unaligned(
+                        libc::CMSG_DATA(header).cast::<libc::c_int>().add(index),
+                    );
+                    descriptors.push(OwnedFd::from_raw_fd(fd));
+                }
+            }
+            rights = is_rights && size == std::mem::size_of::<libc::c_int>();
+            header = libc::CMSG_NXTHDR(&message, header);
+        }
+        (received, message.msg_flags, messages, rights)
+    };
+    let port = u16::from_be_bytes([bytes[0], bytes[1]]);
+    if received != 2
+        || flags & libc::MSG_CTRUNC != 0
+        || messages != 1
+        || !rights
+        || descriptors.len() != 1
+        || port < 1024
+    {
+        // OwnedFd closes every received descriptor on all refusals, including a truncated message.
+        return Err(io::Error::other("invalid callback listener message"));
+    }
+    let descriptor = descriptors.pop().unwrap();
+    // SAFETY: the descriptor is live; getsockopt and getsockname receive writable, sized buffers.
+    let listening_tcp = unsafe {
+        let mut accepting: libc::c_int = 0;
+        let mut kind: libc::c_int = 0;
+        let mut size = std::mem::size_of_val(&accepting) as libc::socklen_t;
+        let mut address: libc::sockaddr_storage = std::mem::zeroed();
+        let mut address_size = std::mem::size_of_val(&address) as libc::socklen_t;
+        libc::getsockopt(
+            descriptor.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ACCEPTCONN,
+            (&mut accepting as *mut libc::c_int).cast(),
+            &mut size,
+        ) == 0
+            && accepting == 1
+            && libc::getsockopt(
+                descriptor.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_TYPE,
+                (&mut kind as *mut libc::c_int).cast(),
+                &mut size,
+            ) == 0
+            && kind == libc::SOCK_STREAM
+            && libc::getsockname(
+                descriptor.as_raw_fd(),
+                (&mut address as *mut libc::sockaddr_storage).cast(),
+                &mut address_size,
+            ) == 0
+            && matches!(
+                address.ss_family as libc::c_int,
+                libc::AF_INET | libc::AF_INET6
+            )
+    };
+    if !listening_tcp {
+        return Err(io::Error::other(
+            "callback descriptor is not a listening TCP socket",
+        ));
+    }
+    Ok((port, TcpListener::from(descriptor)))
+}
+
 /// Voice's end of the egress bridge (VL1.4): a socket in the run folder, mode 0600, whose every
 /// connection is copied to the egress proxy on the host's `127.0.0.1`, where the proxy's host
 /// allow-list decides it. It copies bytes and judges nothing.
@@ -560,23 +863,31 @@ fn private_socket(folder: &File, name: &OsStr) -> io::Result<()> {
     )
 }
 
+// Bind through the held folder, so a long run path fits in a Unix socket's short address.
+fn listen_private(socket: &Path) -> io::Result<UnixListener> {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return Err(io::Error::other("a socket needs a folder and a name"));
+    };
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(folder)?;
+    let mut short = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+    short.push(name);
+    let listener = UnixListener::bind(&short)?;
+    if let Err(error) = private_socket(&folder, name).and_then(|()| listener.set_nonblocking(true))
+    {
+        let _ = fs::remove_file(&short);
+        return Err(error);
+    }
+    Ok(listener)
+}
+
 impl Relay {
     /// Binds `socket` (which must not exist) and starts relaying to `127.0.0.1:<proxy_port>`.
     pub(crate) fn start(socket: &Path, proxy_port: u16) -> io::Result<Relay> {
-        let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
-            return Err(io::Error::other("a socket needs a folder and a name"));
-        };
-        let folder = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-            .open(folder)?;
-        let mut short = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
-        short.push(name);
-        let listener = UnixListener::bind(&short)?;
+        let listener = listen_private(socket)?;
         let started = (|| {
-            private_socket(&folder, name)?;
-            // Polled, never woken by a connection: the child can replace the socket's name.
-            listener.set_nonblocking(true)?;
             let stop = Arc::new(AtomicBool::new(false));
             let live = Arc::new(Live::default());
             let (flag, shared) = (stop.clone(), live.clone());
@@ -962,6 +1273,247 @@ pub(crate) fn clear_acl(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn callback_arguments_follow_the_bridge_and_precede_the_program() {
+        for callback in [None, Some(Path::new("/r/c.sock"))] {
+            let arguments = start_arguments(
+                Path::new("/s"),
+                Path::new("/p"),
+                Path::new("/r"),
+                false,
+                Some((4321, Path::new("/r/e.sock"))),
+                callback,
+            );
+            let mut expected = vec!["/s", "--bridge", "4321", "/r/e.sock"];
+            if callback.is_some() {
+                expected.extend(["--callback", "/r/c.sock"]);
+            }
+            expected.extend(["--", "/p"]);
+            assert_eq!(
+                arguments,
+                expected.into_iter().map(OsString::from).collect::<Vec<_>>()
+            );
+            let parsed = parse_start(&arguments[1..]).unwrap();
+            assert_eq!(parsed.callback, callback);
+        }
+        for bad in [
+            &["--callback", "/s", "--callback", "/t", "--", "/p"][..],
+            &["--callback", "relative", "--", "/p"],
+            &["--callback"],
+            &["--callback", "--", "/p"],
+        ] {
+            let words: Vec<_> = bad.iter().map(OsString::from).collect();
+            assert!(parse_start(&words).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn console_profiles_are_not_password_or_key_masks() {
+        let scratch = Scratch::new("anthropic");
+        for name in [
+            "configs/default.json",
+            "credentials/default.json",
+            "active_config",
+        ] {
+            scratch.file(&format!("profile/anthropic/{name}"));
+        }
+        assert_eq!(
+            masks(
+                &[&scratch.0.join("profile")],
+                &scratch.0.join("profile/.credentials.json")
+            )
+            .unwrap(),
+            vec![]
+        );
+    }
+
+    // The malformed-message tests need to pass descriptors that aren't listeners too.
+    fn send_descriptor(stream: &UnixStream, port: u16, descriptors: &[libc::c_int]) {
+        send_descriptor_bytes(stream, &port.to_be_bytes(), descriptors);
+    }
+
+    fn send_descriptor_bytes(stream: &UnixStream, bytes: &[u8], descriptors: &[libc::c_int]) {
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_ptr().cast_mut().cast(),
+            iov_len: bytes.len(),
+        };
+        let mut control = [0u64; 64];
+        // SAFETY: zero is a valid empty msghdr; every pointer below names a live, sized buffer.
+        unsafe {
+            let mut message: libc::msghdr = std::mem::zeroed();
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            if !descriptors.is_empty() {
+                let size = std::mem::size_of_val(descriptors);
+                message.msg_control = control.as_mut_ptr().cast();
+                message.msg_controllen = libc::CMSG_SPACE(size as u32) as usize;
+                assert!(message.msg_controllen <= std::mem::size_of_val(&control));
+                let header = libc::CMSG_FIRSTHDR(&message);
+                (*header).cmsg_level = libc::SOL_SOCKET;
+                (*header).cmsg_type = libc::SCM_RIGHTS;
+                (*header).cmsg_len = libc::CMSG_LEN(size as u32) as usize;
+                std::ptr::copy_nonoverlapping(
+                    descriptors.as_ptr().cast::<u8>(),
+                    libc::CMSG_DATA(header),
+                    size,
+                );
+            }
+            assert_eq!(
+                libc::sendmsg(stream.as_raw_fd(), &message, libc::MSG_NOSIGNAL),
+                bytes.len() as isize
+            );
+        }
+    }
+
+    #[test]
+    fn a_passed_listener_accepts_on_the_hosts_port() {
+        let (send, receive) = UnixStream::pair().unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        send_listener(&send, port, &listener).unwrap();
+        let (received_port, received) = receive_listener(&receive).unwrap();
+        assert_eq!(received_port, port);
+        // SAFETY: F_GETFD reads flags on the live descriptor only.
+        assert_ne!(
+            unsafe { libc::fcntl(received.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
+            0
+        );
+        drop(listener);
+        let mut outside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        outside.write_all(b"callback").unwrap();
+        let (mut inside, _) = received.accept().unwrap();
+        inside
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut bytes = [0; 8];
+        inside.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"callback");
+    }
+
+    #[test]
+    fn received_descriptors_must_be_one_listening_tcp_socket_and_an_unprivileged_port() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connected = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let file = File::open("/dev/null").unwrap();
+        let folder = Folder::new();
+        let unix = UnixListener::bind(folder.0.join("other.sock")).unwrap();
+        for (port, fds) in [
+            (port, vec![file.as_raw_fd()]),
+            (port, vec![connected.as_raw_fd()]),
+            (port, vec![unix.as_raw_fd()]),
+            (80, vec![listener.as_raw_fd()]),
+            (port, vec![]),
+            (port, vec![listener.as_raw_fd(), listener.as_raw_fd()]),
+            (port, vec![listener.as_raw_fd(); 64]),
+        ] {
+            let (send, receive) = UnixStream::pair().unwrap();
+            send_descriptor(&send, port, &fds);
+            assert!(receive_listener(&receive).is_err());
+        }
+        let (send, receive) = UnixStream::pair().unwrap();
+        let bytes = port.to_be_bytes();
+        send_descriptor_bytes(&send, &[bytes[0], bytes[1], 0], &[listener.as_raw_fd()]);
+        assert!(receive_listener(&receive).is_err());
+        let (mut send, receive) = UnixStream::pair().unwrap();
+        send.write_all(&[1]).unwrap();
+        drop(send);
+        assert!(receive_listener(&receive).is_err());
+    }
+
+    fn unused_port() -> u16 {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    #[test]
+    fn callback_hands_the_host_listener_to_the_inside_once_and_removes_its_name() {
+        let folder = Folder::new();
+        let socket = folder.0.join(callback_socket_name());
+        let callback = Callback::start(&socket).unwrap();
+        assert_eq!(callback.socket(), socket);
+        assert_eq!(
+            fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let port = unused_port();
+        let stand_in = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let inside_port = stand_in.local_addr().unwrap().port();
+        let path = socket.clone();
+        let fake = thread::spawn(move || {
+            let channel = through_folder(&path, |short| UnixStream::connect(short)).unwrap();
+            let (received_port, listener) = receive_listener(&channel).unwrap();
+            assert_eq!(received_port, port);
+            let (outside, _) = listener.accept().unwrap();
+            let inside = TcpStream::connect((Ipv4Addr::LOCALHOST, inside_port)).unwrap();
+            copy_both_ways(outside, inside);
+        });
+        callback.open(port, Duration::from_secs(2)).unwrap();
+        assert!(!socket.exists());
+        assert!(callback.open(unused_port(), Duration::ZERO).is_err());
+        let mut outside = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        outside.write_all(b"invented callback").unwrap();
+        outside.shutdown(Shutdown::Write).unwrap();
+        let (mut inside, _) = stand_in.accept().unwrap();
+        inside
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        inside.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"invented callback");
+        drop(inside);
+        drop(outside);
+        fake.join().unwrap();
+        // Voice has no copy keeping the host port open after the inside drops it.
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+    }
+
+    #[test]
+    fn callbacks_refuse_privileged_or_busy_ports_and_time_out_without_an_inside() {
+        let folder = Folder::new();
+        let socket = folder.0.join(callback_socket_name());
+        let callback = Callback::start(&socket).unwrap();
+        let before = TcpListener::bind((Ipv4Addr::LOCALHOST, 80)).ok();
+        let available = before.is_some();
+        drop(before);
+        assert!(callback.open(80, Duration::ZERO).is_err());
+        if available {
+            assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, 80)).is_ok());
+        }
+        assert!(callback.open(unused_port(), Duration::ZERO).is_err());
+        drop(callback);
+        assert!(!socket.exists());
+        let callback = Callback::start(&socket).unwrap();
+        let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        assert!(
+            callback
+                .open(busy.local_addr().unwrap().port(), Duration::ZERO)
+                .is_err()
+        );
+        drop(callback);
+        let callback = Callback::start(&socket).unwrap();
+        let port = unused_port();
+        let start = std::time::Instant::now();
+        assert!(callback.open(port, Duration::from_millis(200)).is_err());
+        assert!(start.elapsed() >= Duration::from_millis(200));
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
+        drop(callback);
+        assert!(!socket.exists());
+    }
+
+    #[test]
+    fn dropping_an_unopened_callback_removes_the_socket() {
+        let folder = Folder::new();
+        let socket = folder.0.join(callback_socket_name());
+        let callback = Callback::start(&socket).unwrap();
+        assert!(socket.exists());
+        drop(callback);
+        assert!(!socket.exists());
+    }
+
     fn header(class: u8, data: u8, kind: u16, machine: u16) -> [u8; 20] {
         let mut header = [0; 20];
         header[..4].copy_from_slice(b"\x7fELF");
@@ -1338,7 +1890,8 @@ mod tests {
                 Path::new("/p"),
                 Path::new("/r"),
                 false,
-                Some((4321, socket))
+                Some((4321, socket)),
+                None
             ),
             words(&[
                 "/s",

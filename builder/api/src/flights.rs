@@ -113,13 +113,38 @@ fn require_same_user(peer: libc::uid_t, current: libc::uid_t) -> Result<()> {
     Ok(())
 }
 fn check_peer(stream: &UnixStream, current: libc::uid_t) -> Result<()> {
-    let mut uid = 0;
-    let mut gid = 0;
-    // SAFETY: the stream owns a live socket; uid and gid are writable output pointers.
-    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
-        return Err(failure(text::OTHER_USER));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut uid = 0;
+        let mut gid = 0;
+        // SAFETY: the stream owns a live socket; uid and gid are writable output pointers.
+        if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+            return Err(failure(text::OTHER_USER));
+        }
+        require_same_user(uid, current)
     }
-    require_same_user(uid, current)
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: an all-zero ucred is a valid initial value for the output buffer.
+        let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: the stream owns a live socket; credentials and size are writable
+        // output pointers sized for SO_PEERCRED.
+        if unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut credentials as *mut libc::ucred).cast(),
+                &mut size,
+            )
+        } != 0
+            || size as usize != std::mem::size_of::<libc::ucred>()
+        {
+            return Err(failure(text::OTHER_USER));
+        }
+        require_same_user(credentials.uid, current)
+    }
 }
 fn exchange(stream: UnixStream, bytes: &[u8], deadline: Duration) -> Result<Value> {
     // SAFETY: geteuid has no preconditions.
