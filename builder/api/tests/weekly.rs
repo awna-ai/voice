@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use voice_api::{dto::*, weekly::*};
+use voice_api::{dto::*, save::UnattendedSave, weekly::*};
 use voice_grow::{
     diff, keep,
     record::*,
@@ -856,12 +856,17 @@ fn approved_tick_settles_external_answer_and_reports_apply_then_save() {
     for (kept, save_result, expected) in [
         (
             true,
-            Ok(Some(Said {
+            Ok(UnattendedSave::Saved(Said {
                 message: "Saved.".into(),
             })),
             AfterApply::Saved,
         ),
-        (true, Ok(None), AfterApply::NoSave),
+        (true, Ok(UnattendedSave::NotSetUp), AfterApply::NoSave),
+        (
+            true,
+            Ok(UnattendedSave::LeftForSavePage),
+            AfterApply::LeftForSavePage,
+        ),
         (
             true,
             Err(Failure {
@@ -869,7 +874,7 @@ fn approved_tick_settles_external_answer_and_reports_apply_then_save() {
             }),
             AfterApply::SaveFailed,
         ),
-        (false, Ok(None), AfterApply::Reverted),
+        (false, Ok(UnattendedSave::NotSetUp), AfterApply::Reverted),
     ] {
         let h = Home::new(1);
         let id = h.approved_change(Some(Choice::Approve));
@@ -912,6 +917,55 @@ fn approved_tick_settles_external_answer_and_reports_apply_then_save() {
         // The run lock is released before drafting takes its turn.
         assert_eq!(h.draft().0.len(), 1);
     }
+}
+#[test]
+fn existing_repo_save_left_for_the_save_page_says_so_once() {
+    if std::env::var_os("VOICE_TEST_SAVE_PAGE_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "existing_repo_save_left_for_the_save_page_says_so_once",
+                "--nocapture",
+                "--test-threads=2",
+            ])
+            .env("VOICE_TEST_SAVE_PAGE_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr
+                .matches(
+                    "Voice kept an approved change. Open the assistant's Save page to save it."
+                )
+                .count(),
+            1
+        );
+        return;
+    }
+    let h = Home::new(1);
+    let id = h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let mut saves = 0;
+    let ran = apply_approved_in(
+        &h.path,
+        slot(),
+        Some("Studio"),
+        &mut |_, change| {
+            assert_eq!(change, id.as_str());
+            Ok(applied(true))
+        },
+        &mut |_| {
+            saves += 1;
+            Ok(UnattendedSave::LeftForSavePage)
+        },
+    );
+    assert_eq!(saves, 1);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].after, AfterApply::LeftForSavePage);
 }
 #[test]
 fn failed_apply_retries_after_one_hour_and_preserves_approval() {

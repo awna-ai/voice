@@ -352,27 +352,40 @@ pub fn save_push_in(
     }))
 }
 
-/// Saves when the assistant is kept in a repo (Existing or Github); Ok(None) when it has no save or only Local.
-pub fn save_if_set_up_in(
+/// What a save with nobody watching did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnattendedSave {
+    /// A GitHub save, pushed from Voice's own copy.
+    Saved(dto::Said),
+    /// The assistant has no save, or is kept only on this computer.
+    NotSetUp,
+    /// An existing-repo save: nothing committed or pushed, so the person saves it from the Save page.
+    LeftForSavePage,
+}
+
+/// Saves with nobody watching: pushes a GitHub save, and leaves an existing-repo save for the Save page.
+pub fn save_unattended_in(
     home: &Path,
     request: dto::SlugRequest,
     git: &Git,
     github: Option<&Github<'_>>,
     tokens: &dyn TokenStore,
-) -> Result<Option<dto::Said>> {
+) -> Result<UnattendedSave> {
     let member = member(home, &request.slug, SAVE)?;
     match record::read_record(&member.state_dir).map_err(|_| failure(SAVE))? {
-        None | Some(SaveRecord::Local) => Ok(None),
-        Some(SaveRecord::Existing { .. } | SaveRecord::Github { .. }) => {
-            save_push_in(home, request, git, github, tokens).map(Some)
+        None | Some(SaveRecord::Local) => Ok(UnattendedSave::NotSetUp),
+        // An existing repo's hooks and other commits must not run or leave with nobody watching.
+        Some(SaveRecord::Existing { .. }) => Ok(UnattendedSave::LeftForSavePage),
+        Some(SaveRecord::Github { .. }) => {
+            save_push_in(home, request, git, github, tokens).map(UnattendedSave::Saved)
         }
     }
 }
 
-pub fn save_if_set_up(request: dto::SlugRequest) -> Result<Option<dto::Said>> {
+pub fn save_unattended(request: dto::SlugRequest) -> Result<UnattendedSave> {
     let home = home(SAVE)?;
     with_github(SAVE, |github| {
-        save_if_set_up_in(&home, request, &Git::system(), github, &Keychain::github())
+        save_unattended_in(&home, request, &Git::system(), github, &Keychain::github())
     })
 }
 

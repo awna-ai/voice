@@ -827,3 +827,12 @@ on up to three neighbouring letters (the most one character's key spans) is refu
 key matches every name, since checking it would take seconds per name. The over-match it does accept fails closed: the fence `aśx` also fences `as-x`, as a typed `as.x`
 would. A sweep over every cased BMP letter alone, with one accent, and with two of eight common accents checks every pair with equal keys
 (973,865 pairs, about 3 s; measured 2026-12-02).
+
+## 2026-12-16: with nobody watching, Voice never pushes an existing-repo save (VF60)
+
+The weekly tick applies and keeps an approved change. For an assistant saved to an existing repo it then commits
+nothing, pushes nothing and runs no git, so that repo's own hooks (its `pre-push` hook, or whatever `core.hooksPath`
+names) never run on a timer, and the branch's other commits never leave with nobody watching. It prints one
+sentence instead: the change is kept, and the person saves it from the assistant's Save page. The Save button still
+runs that repo's hooks and pushes its branch, with the person there. A GitHub save is pushed from Voice's own copy
+with Voice's own git setup, so it still goes out unattended.

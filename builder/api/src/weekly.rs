@@ -1,8 +1,9 @@
 //! Weekly learning while Voice runs, on the computer named in each assistant's settings.
 use crate::{
     assistants::{failure, home},
-    dto::{Failure, RefreshApplied, RefreshApplyRequest, Said, SlugRequest},
+    dto::{Failure, RefreshApplied, RefreshApplyRequest, SlugRequest},
     review,
+    save::UnattendedSave,
 };
 use std::{
     cell::Cell,
@@ -51,6 +52,8 @@ const APPLY_UNCOUNTED: &str = "Voice couldn't keep count of a failed approved ch
 const APPLY_UNFINISHED: &str = "Voice tested an approved change but couldn't finish it. Open the assistant's Review page to check it.";
 const SAVE_FAILED: &str =
     "Voice kept an approved change but couldn't save the assistant. Open its Save page to save it.";
+const LEFT_FOR_SAVE_PAGE: &str =
+    "Voice kept an approved change. Open the assistant's Save page to save it.";
 type FailedApplyKey = (PathBuf, String, String);
 struct FailedApply {
     at: SystemTime,
@@ -166,6 +169,7 @@ pub struct Ran {
 pub enum AfterApply {
     Saved,
     NoSave,
+    LeftForSavePage,
     SaveFailed,
     Reverted,
     Failed,
@@ -182,7 +186,7 @@ pub fn apply_approved_in(
     now: SystemTime,
     this_computer: Option<&str>,
     apply: &mut dyn FnMut(&str, &str) -> Result<RefreshApplied, Failure>,
-    save: &mut dyn FnMut(&str) -> Result<Option<Said>, Failure>,
+    save: &mut dyn FnMut(&str) -> Result<UnattendedSave, Failure>,
 ) -> Vec<Applied> {
     if paused_in(home) {
         return vec![];
@@ -344,8 +348,12 @@ pub fn apply_approved_in(
             }
             Ok(Ok(applied)) if !applied.kept => AfterApply::Reverted,
             Ok(Ok(_)) => match save(&listed.member.slug) {
-                Ok(Some(_)) => AfterApply::Saved,
-                Ok(None) => AfterApply::NoSave,
+                Ok(UnattendedSave::Saved(_)) => AfterApply::Saved,
+                Ok(UnattendedSave::NotSetUp) => AfterApply::NoSave,
+                Ok(UnattendedSave::LeftForSavePage) => {
+                    eprintln!("{LEFT_FOR_SAVE_PAGE}");
+                    AfterApply::LeftForSavePage
+                }
                 Err(_) => {
                     eprintln!("{SAVE_FAILED}");
                     AfterApply::SaveFailed
@@ -688,7 +696,7 @@ pub fn run_due() -> Vec<Ran> {
                 &mut |_| {},
             )
         },
-        &mut |slug| crate::save::save_if_set_up(SlugRequest { slug: slug.into() }),
+        &mut |slug| crate::save::save_unattended(SlugRequest { slug: slug.into() }),
     );
     run_due_in(
         &home,

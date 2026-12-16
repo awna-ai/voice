@@ -1230,7 +1230,7 @@ fn take_newest_while_locked_says_to_wait() {
 }
 
 #[test]
-fn save_if_set_up_skips_absent_and_local_records_without_running_git() {
+fn save_unattended_skips_absent_and_local_records_without_running_git() {
     let home = Home::new();
     let member = home.make();
     let marker = home.0.join("git-was-called");
@@ -1245,46 +1245,75 @@ fn save_if_set_up_skips_absent_and_local_records_without_running_git() {
     let git = Git::at(program);
     let tokens = MemoryStore::new();
     assert_eq!(
-        save_if_set_up_in(&home.0, slug("ari"), &git, None, &tokens).unwrap(),
-        None
+        save_unattended_in(&home.0, slug("ari"), &git, None, &tokens).unwrap(),
+        UnattendedSave::NotSetUp
     );
     write_record(&member.state_dir, &SaveRecord::Local).unwrap();
     assert_eq!(
-        save_if_set_up_in(&home.0, slug("ari"), &git, None, &tokens).unwrap(),
-        None
+        save_unattended_in(&home.0, slug("ari"), &git, None, &tokens).unwrap(),
+        UnattendedSave::NotSetUp
     );
     assert!(!marker.exists());
     fs::write(member.state_dir.join("save.json"), "broken").unwrap();
     assert_eq!(
-        save_if_set_up_in(&home.0, slug("ari"), &git, None, &tokens)
+        save_unattended_in(&home.0, slug("ari"), &git, None, &tokens)
             .unwrap_err()
             .message,
         SAVE
     );
 }
 #[test]
-fn save_if_set_up_uses_the_existing_and_github_save_flow() {
-    for record in [
-        SaveRecord::Existing {
-            repo: std::env::temp_dir().join("voice-save-if-set-up-no-repo"),
+fn save_unattended_leaves_an_existing_repo_save_for_the_save_page_without_running_git() {
+    let home = Home::new();
+    let member = home.make();
+    let marker = home.0.join("git-was-called");
+    let program = home.0.join("failing-git");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    write_record(
+        &member.state_dir,
+        &SaveRecord::Existing {
+            repo: std::env::temp_dir().join("voice-save-unattended-no-repo"),
             remote: "origin".into(),
-            branch: "main".into(),
+            branch: "persona/ari".into(),
         },
-        SaveRecord::Github {
+    )
+    .unwrap();
+    assert_eq!(
+        save_unattended_in(
+            &home.0,
+            slug("ari"),
+            &Git::at(program),
+            None,
+            &MemoryStore::new()
+        ),
+        Ok(UnattendedSave::LeftForSavePage)
+    );
+    assert!(!marker.exists());
+}
+#[test]
+fn save_unattended_uses_the_github_save_flow() {
+    let home = Home::new();
+    let member = home.make();
+    let tokens = MemoryStore::new();
+    write_record(
+        &member.state_dir,
+        &SaveRecord::Github {
             owner: "example-owner".into(),
             name: "ari-assistant".into(),
             branch: "main".into(),
             role: voice_save::record::Role::Builder,
             builder: None,
         },
-    ] {
-        let home = Home::new();
-        let member = home.make();
-        let tokens = MemoryStore::new();
-        write_record(&member.state_dir, &record).unwrap();
-        assert_eq!(
-            save_if_set_up_in(&home.0, slug("ari"), &git(), None, &tokens),
-            save_push_in(&home.0, slug("ari"), &git(), None, &tokens).map(Some)
-        );
-    }
+    )
+    .unwrap();
+    assert_eq!(
+        save_unattended_in(&home.0, slug("ari"), &git(), None, &tokens),
+        save_push_in(&home.0, slug("ari"), &git(), None, &tokens).map(UnattendedSave::Saved)
+    );
 }
