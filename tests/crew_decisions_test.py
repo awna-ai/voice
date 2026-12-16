@@ -38,8 +38,12 @@ HOME_PATCH = patch.dict(os.environ, {"HOME": str(TEST_HOME), "CLAUDE_PROJECT_DIR
 HOME_PATCH.start()
 
 
-def subprocess_timeout(base=60):
-    """A child's time limit: base seconds, stretched by how far the load average is over this machine's cores."""
+def subprocess_timeout(base=300):
+    """A child's time limit: base seconds, stretched by how far the load average is over this machine's cores.
+
+    The base is generous because the load average misses what slows a child most on a busy machine: a 5 s child
+    has run past 114 s at a load only 1.9 times the cores. A hung child still fails.
+    """
     try:
         load = os.getloadavg()[0]
     except (AttributeError, OSError):
@@ -742,11 +746,11 @@ class LoadProofTiming(unittest.TestCase):
     def test_subprocess_timeout_grows_with_load(self):
         cores = 4
         with patch("os.cpu_count", return_value=cores):
-            for load, expected in ((4 * cores, 240), (1.0, 60), (1000.0, 600)):
+            for load, expected in ((4 * cores, 1200), (1.0, 300), (1000.0, 3000)):
                 with self.subTest(load=load), patch("os.getloadavg", return_value=(load, 0, 0)):
                     self.assertEqual(subprocess_timeout(), expected)
             with patch("os.getloadavg", side_effect=OSError):
-                self.assertEqual(subprocess_timeout(), 60)
+                self.assertEqual(subprocess_timeout(), 300)
             with patch("os.getloadavg", return_value=(cores, 0, 0)):
                 self.assertEqual(subprocess_timeout(5), 5)
 
