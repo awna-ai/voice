@@ -3644,7 +3644,8 @@ def cmd_merge(m, args):
     """Every input's records once, re-split as one corpus. The privacy filters run again, so a
     filter tightened since another Mac mined its corpus still applies. Records from a --train input
     (the calibration interview) always train; --rounds keeps imported splits. Neither moves the cutoff.
-    Older mines without filtered_as use the member filter, failing closed."""
+    Older mines without filtered_as use the member filter, failing closed. Live records carry no filtered_as, so a
+    compartment personal override tightened since the mine reaches them at the next sources mine, not here."""
     inputs = ([(p, "history") for p in args.inputs] + [(p, "train") for p in args.train] +
               [(p, "round") for p in args.rounds])
     if not inputs:
