@@ -4020,6 +4020,8 @@ def mine_live(m, source):
             skipped[result] += 1
             continue
         reason = privacy(m, result)
+        if reason is None and m.compartments is not None and "compartment" in result:
+            reason = privacy(m, result, personal=mining_filter(m, result["compartment"], "personal"))
         if reason:
             dropped[reason] += 1
         else:

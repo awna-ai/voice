@@ -2866,6 +2866,53 @@ class Compartments(unittest.TestCase):
                                      self.c.fold(self.c.encode(Path(line["work"]).expanduser())))
                     self.assertNotIn("in a fenced folder", proc.stdout)
 
+    def test_mine_live_filters_a_record_with_its_compartments_own_personal_filter(self):
+        self.config["compartments"]["client"]["filters"] = {"personal": r"\bquarry\b"}
+        self.save_config()
+        self.h.write("private.json", {"sources": [{"name": "live", "kind": "live", "consent": "2026-10-20"}]})
+        state = self.h.root / "state"
+        state.mkdir()
+        client = self.live_line(compartment="client", work="~/projects/client/notes/x.md",
+                                question="Move the quarry visit?")
+        work = self.live_line(timestamp="2026-10-20T11:00:00Z", question="Move the quarry visit again?")
+        work.pop("compartment", None)
+        log = state / "live.jsonl"
+        log.write_text("".join(json.dumps(line) + "\n" for line in (client, work)))
+        corpus = state / "decisions-live.jsonl"
+        proc = self.h.crew(self.member, "sources", "mine")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("dropped 1 personal records", proc.stdout)
+        kept_work = corpus.read_bytes()
+        self.assertEqual([json.loads(row)["question"] for row in kept_work.splitlines()], [work["question"]])
+        self.assertNotIn("filtered_as", json.loads(kept_work))
+
+        self.config["compartments"]["client"].pop("filters")
+        self.save_config()
+        proc = self.h.crew(self.member, "sources", "mine")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("kept 2 answers", proc.stdout)
+        self.assertIn("dropped 0 personal records", proc.stdout)
+        unfiltered = corpus.read_bytes()
+        self.assertEqual([json.loads(row)["question"] for row in unfiltered.splitlines()],
+                         [client["question"], work["question"]])
+        self.assertEqual(unfiltered.splitlines(keepends=True)[1], kept_work)
+
+        no_map = self.h.member(ADA, "no-map.json")
+        proc = self.h.crew(no_map, "sources", "mine")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("kept 2 answers", proc.stdout)
+        self.assertIn("dropped 0 personal records", proc.stdout)
+        self.assertEqual(corpus.read_bytes(), unfiltered)
+
+        self.config["compartments"]["client"]["filters"] = {"personal": r"\bquarry\b"}
+        self.save_config()
+        log.write_text(json.dumps({**client, "question": "Move my therapist visit?"}) + "\n")
+        proc = self.h.crew(self.member, "sources", "mine")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("kept 0 answers", proc.stdout)
+        self.assertIn("dropped 1 personal records", proc.stdout)
+        self.assertEqual(corpus.read_bytes(), b"")
+
     def test_mine_live_line_without_a_folder_fails_closed_only_under_fences(self):
         line = {"timestamp": "2026-10-20T10:00:00Z", "work": "notes/x.md", "kind": "escalated",
                 "category": "scope", "tier": "medium", "question": "Keep the review queue?",
