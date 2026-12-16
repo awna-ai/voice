@@ -830,17 +830,37 @@ def walk_resolve(path, roots, *, may_follow=None, looked=None):
     return prefix, matches_fence(prefix, roots)
 
 
+def runtime_fence_forms(c, cwd):
+    """Each fence's lexical and resolved path, walked with the guards and follow rule of the load.
+
+    A link that leads into another fence, or that no follow folder allows, fences the root instead:
+    the map was checked at load, so a walk that now meets either has changed since and fails closed."""
+    raws = [absolute_path(value, cwd) for value in c["fenced"]]
+    lexical = [Path(os.path.abspath(raw)) for raw in raws]
+    if not lexical:
+        return []
+    home_path = []
+    home = Path(os.path.abspath(Path.home()))
+    home_resolved, home_blocked = walk_resolve(home, FenceRoots(lexical), looked=home_path)
+    if home_blocked:
+        return [*lexical, Path(raws[0].anchor)]
+    _, allowed = follow_rule(c, home, home_resolved, home_path)
+    resolved = {}
+    for i in sorted(range(len(raws)), key=lambda i: len(lexical[i].parts)):
+        guards = FenceRoots([path for j, path in enumerate(lexical) if j != i] + list(resolved.values()))
+        try:
+            # Resolve only the parent: never lstat the fence folder itself.
+            parent, blocked = walk_resolve(raws[i].parent, guards, may_follow=allowed)
+        except UnfollowedLink:
+            blocked = True
+        resolved[i] = Path(raws[i].anchor) if blocked else parent / raws[i].name
+    return [form for i in range(len(raws)) for form in (lexical[i], resolved[i])]
+
+
 def fenced_forms(c, cwd):
     cached = getattr(c, "_fenced_roots", None)
     if cached is None:
-        forms = []
-        for path in c["fenced"]:
-            raw = absolute_path(path, cwd)
-            lexical = Path(os.path.abspath(raw))
-            # Resolve only the parent: never lstat the fence folder itself.
-            parent, blocked = walk_resolve(raw.parent, ())
-            forms.extend((lexical, Path(raw.anchor) if blocked else parent / raw.name))
-        cached = FenceRoots(forms)
+        cached = FenceRoots(runtime_fence_forms(c, cwd))
         if isinstance(c, CompartmentMap):
             c._fenced_roots = cached
     return cached
@@ -1493,6 +1513,24 @@ def refuse_two_slashes(kind, value, path):
             '"/"; write it with one "/" at the start')
 
 
+def follow_rule(c, home, home_resolved, home_path):
+    """The follow folders' spellings, and whether a link at a path may be followed."""
+    follow_forms = {}
+    for value in c.get("follow", []):
+        path = Path(os.path.abspath(absolute_path(value, Path.cwd())))
+        follow_forms[path] = value
+        if under_follow(path, home):
+            follow_forms[home_resolved.joinpath(*path.parts[len(home.parts):])] = value
+
+    home_parts = {tuple(unicodedata.normalize("NFC", part) for part in path.parts) for path in home_path}
+
+    def allowed(candidate):
+        return (tuple(unicodedata.normalize("NFC", part) for part in candidate.parts) in home_parts
+                or any(under_follow(candidate, folder) for folder in follow_forms))
+
+    return follow_forms, allowed
+
+
 def refuse_fence_links(c):
     for value in c.get("follow", []):
         if ".." in Path(value).expanduser().parts:
@@ -1547,18 +1585,10 @@ def refuse_fence_links(c):
             f"compartments: the home folder is reached through a link into {shown(prefix)}, "
             "a second name the Mac uses for other folders; "
             f"Voice can only fence folders when the home folder has a path without {shown(prefix)}")
-    follow_forms = {}
-    for value in c.get("follow", []):
-        path = Path(os.path.abspath(absolute_path(value, Path.cwd())))
-        follow_forms[path] = value
-        if under_follow(path, home):
-            follow_forms[home_resolved.joinpath(*path.parts[len(home.parts):])] = value
-
-    home_parts = {tuple(unicodedata.normalize("NFC", part) for part in path.parts) for path in home_path}
+    follow_forms, allowed = follow_rule(c, home, home_resolved, home_path)
 
     def may_follow(candidate):
-        if (tuple(unicodedata.normalize("NFC", part) for part in candidate.parts) in home_parts
-                or any(under_follow(candidate, folder) for folder in follow_forms)):
+        if allowed(candidate):
             if not (len(candidate.parts) < len(home.parts) and under(home, candidate)):
                 linked[i] = True
             return True
