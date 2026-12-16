@@ -50,6 +50,28 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Not landed** (this run): past voice gates under this load took up to 3 h 04 min, longer than the run had
   left. Branch `lane-v1/VF68` is pushed to `origin`; the card is In Review for the next session to land.
 - **Not verified:** the full `scripts/ci-local.sh` gate (the land runs it); the app on a live model server.
+- **Rebased onto PG3a** (run `awna-work/2026-12-16T005445-0500-r1`): onto `origin/main` `b4dcf8f3`; the code commits
+  kept their patch-ids (now `b05561d4`, `e27c520b`, this record `7970e853`). PG3a's `hosted.rs` called
+  `Session::start` without a reach (`error[E0061]`), so fix-up 2 (`a5c6f1b2`, Codex, brief
+  `plans/briefs/VF68-fixup-2.md`) passes the hosted provider's own `REACH` (third party): a hosted call keeps both
+  Claude Code limits. New test `hosted_call_is_refused_past_claude_codes_daily_limit` (`tests/hosted.rs`).
+- **Fix-up 2 verified** (run `awna-work/2026-12-16T022827-0500-r1`, Mimi, resource gate at throttle, 2 workers):
+  - Tests (measured): `cargo test --locked -p voice-agent -p voice-api --features claude-subscription`: every
+    `voice-agent` binary green, the new test included; `voice-api` was cut off at `tests/review.rs` by the tool's
+    10-minute limit with 0 failures before it. The land's `ci-local.sh` runs the rest.
+  - Mutant (`mutate-check.sh`): the hosted call passing `Reach::OwnMachines` failed the new test (the call ran past
+    the limit). Killed; the file was restored and `git status` was clean.
+  - Security review (Agent sub-task, Opus, `git diff origin/main...HEAD`, 14 files, +484/-28): no critical, high or
+    medium. Three lows, accepted: a command the person labels `own-machines` runs past Claude Code's limits (as ruled
+    at pickup; its spend was never counted); a proxy on the person's own network behind the model server would too
+    (needs the person's own setup); `last_reach` can be stale after a routing error, which changes only which message
+    is shown, never the limit.
+  - Delta Verifier (Opus, repeat pass, on `a5c6f1b2`): PASS, nits only. Not taken: no plan-stop test for a third-party
+    reach; the new test overlaps PG3a's `stop_and_daily_cap_prevent_requests`; the stale `last_reach` above.
+- **Not landed** (run `awna-work/2026-12-16T022827-0500-r1`): both voice lands before this one waited their whole
+  window for a Mac to take the gate (Grandma exits 75: the agent tests need a Mac; Mimi and Teo both at throttle or
+  hold), another lane V land was queued ahead, and the run had about 1 h 25 m left. The branch is
+  `lane-v1/VF68-rebased` on `origin`; the card stays In Review.
 
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
