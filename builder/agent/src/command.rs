@@ -461,7 +461,7 @@ impl Provider for CommandProvider {
         })
         .expect("a task serializes");
         let folder = WorkingFolder::new()?;
-        let started = session.start(AGENT_ID, brief.step, model)?;
+        let started = session.start(self.command.reach(), AGENT_ID, brief.step, model)?;
         let begun = Instant::now();
         let env = BASE_ENV
             .iter()
@@ -595,6 +595,18 @@ mod tests {
                 schema: &schema,
             };
             Guard::new(vec![provider], Ceilings::defaults()).call(&session, &brief)
+        }
+        fn seed(&self) {
+            let _session = Session::open(&self.0, "wren", Cap::default()).unwrap();
+            let day = crate::ledger::local_day(std::time::SystemTime::now());
+            let line = json!({"day": day, "cost_usd": Cap::DEFAULT_DAILY_USD});
+            write_private(
+                &self.0,
+                "wren",
+                "runs.jsonl",
+                format!("{line}\n").as_bytes(),
+            )
+            .unwrap();
         }
         fn lines(&self) -> Vec<Value> {
             read_private_optional(&self.0, "wren", "runs.jsonl")
@@ -894,6 +906,32 @@ mod tests {
     fn test_folder_is_private() {
         let folder = Folder::new();
         assert_eq!(fs::metadata(&folder.0).unwrap().mode() & 0o777, 0o700);
+    }
+    #[test]
+    fn own_machines_command_runs_past_claude_codes_daily_limit() {
+        let folder = Folder::new();
+        let provider = folder.script(&printed(DONE, 0));
+        folder.seed();
+        let result = folder.call(&provider);
+        assert!(result.is_ok(), "{result:?}");
+        let lines = folder.lines();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["agent"], "command");
+        assert_eq!(lines[1]["outcome"], "ok");
+        assert_eq!(lines[1]["cost_usd"], 0.0);
+    }
+    #[test]
+    fn third_party_command_is_refused_past_claude_codes_daily_limit() {
+        let folder = Folder::new();
+        let own = folder.script(&printed(DONE, 0));
+        let provider = third_party(own.command.argv.clone());
+        folder.seed();
+        assert_eq!(
+            sealed_call(&folder, &provider).unwrap_err().to_string(),
+            text::cap_reached(Cap::DEFAULT_DAILY_USD, Cap::DEFAULT_DAILY_USD)
+        );
+        assert_eq!(folder.lines().len(), 1);
+        assert!(!folder.0.join("task").exists());
     }
     #[test]
     fn done_has_exact_task_reply_and_one_free_ledger_line() {

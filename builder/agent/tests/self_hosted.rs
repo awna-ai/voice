@@ -360,7 +360,7 @@ fn listener_closed_port_and_timeout_have_plain_errors_and_ledger_lines() {
     http.request();
 }
 #[test]
-fn listener_stop_and_daily_limit_prevent_requests() {
+fn listener_stop_prevents_requests() {
     let http = HttpServer::replying(200, answer());
     let home = Scratch::new("server-stop");
     let stopped = http.provider().with_stop(Arc::new(AtomicBool::new(true)));
@@ -369,21 +369,47 @@ fn listener_stop_and_daily_limit_prevent_requests() {
         text::SERVER_STOPPED
     );
     assert!(ledger_lines(&home.0).is_empty());
-    let cap_home = Scratch::new("server-cap");
+    http.no_request();
+}
+#[test]
+fn listener_runs_past_claude_codes_daily_limit() {
+    let http = HttpServer::replying(200, answer());
+    let home = Scratch::new("server-cap");
     seed_ledger(
-        &cap_home.0,
+        &home.0,
         &[spent_line(&local_day(fixed_time()), Cap::DEFAULT_DAILY_USD)],
     );
-    let session = session(&cap_home.0);
-    let error = Guard::new(vec![&http.provider()], Ceilings::defaults())
-        .call(&session, &call("records", &schema()))
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        text::cap_reached(Cap::DEFAULT_DAILY_USD, Cap::DEFAULT_DAILY_USD)
-    );
-    assert_eq!(ledger_lines(&cap_home.0).len(), 1);
+    let session = session(&home.0);
+    let result = Guard::new(vec![&http.provider()], Ceilings::defaults())
+        .call(&session, &call("records", &schema()));
+    assert!(result.is_ok(), "{result:?}");
+    http.request();
     http.no_request();
+    let lines = ledger_lines(&home.0);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1]["agent"], "self-hosted");
+    assert_eq!(lines[1]["outcome"], "ok");
+    assert_eq!(lines[1]["cost_usd"], 0.0);
+}
+#[test]
+fn listener_runs_past_claude_codes_plan_stop() {
+    let http = HttpServer::replying(200, answer());
+    let home = Scratch::new("server-plan-stop");
+    let mut stopped: Value =
+        serde_json::from_str(&spent_line(&local_day(fixed_time()), 0.0)).unwrap();
+    stopped["plan"] = json!("allowed_warning");
+    seed_ledger(&home.0, &[stopped.to_string()]);
+    let session = session(&home.0);
+    let result = Guard::new(vec![&http.provider()], Ceilings::defaults())
+        .call(&session, &call("records", &schema()));
+    assert!(result.is_ok(), "{result:?}");
+    http.request();
+    http.no_request();
+    let lines = ledger_lines(&home.0);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1]["agent"], "self-hosted");
+    assert_eq!(lines[1]["outcome"], "ok");
+    assert_eq!(lines[1]["cost_usd"], 0.0);
 }
 #[test]
 fn listener_check_requires_a_listed_model_and_a_valid_answer() {

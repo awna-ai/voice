@@ -44,8 +44,9 @@ pub struct Reply {
     pub cost_usd: f64,
 }
 
-/// A model provider. A call is tool-less, spends against the session's daily cap and leaves one
-/// ledger line; the reply's `output` is untrusted and the caller checks it.
+/// A model provider. A call is tool-less and leaves one ledger line; one that leaves the person's
+/// own machines spends against the session's daily cap and stops at Claude Code's plan stop.
+/// The reply's `output` is untrusted and the caller checks it.
 pub trait Provider: Send + Sync {
     /// Its id, for the CLI, the app and the ledger.
     fn id(&self) -> &'static str;

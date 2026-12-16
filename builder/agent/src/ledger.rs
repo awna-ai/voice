@@ -5,7 +5,12 @@
 //! line is replaced by the call's own result when it ends. So a call in flight counts against the
 //! cap, in this process and in any other, and a build that is killed mid-call (its `claude` child
 //! runs on in its own process group) still has that call counted at its budget.
-use crate::{provider::Usage, text};
+//! A call on the person's own machines spends nothing and is never stopped by Claude Code's plan
+//! stop or the daily limit.
+use crate::{
+    provider::{Reach, Usage},
+    text,
+};
 use serde_json::{Map, Value};
 use std::{
     path::{Path, PathBuf},
@@ -271,18 +276,28 @@ impl Session {
         &self.home
     }
 
-    /// Put a call on the ledger at its whole budget, or refuse when today's spend (calls still
-    /// running included) and this call could pass the daily cap.
-    pub(crate) fn start(&self, agent: &str, step: &str, model: &str) -> Result<Started> {
+    /// Put a call on the ledger at its whole budget, refusing a call that could pass the daily cap
+    /// or Claude Code's plan stop, except that a call on the person's own machines spends nothing
+    /// and is never stopped by either.
+    pub(crate) fn start(
+        &self,
+        reach: Reach,
+        agent: &str,
+        step: &str,
+        model: &str,
+    ) -> Result<Started> {
         let _held = self.held();
-        let (spent, stopped) = self.today()?;
-        if stopped {
-            return Err(Error::Invalid(text::PLAN_STOPPED.into()));
-        }
-        let budget = self
-            .cap
-            .budget_for(spent)
-            .map_err(|Reached| Error::Invalid(text::cap_reached(spent, self.cap.daily_usd)))?;
+        let budget = if reach == Reach::OwnMachines {
+            None
+        } else {
+            let (spent, stopped) = self.today()?;
+            if stopped {
+                return Err(Error::Invalid(text::PLAN_STOPPED.into()));
+            }
+            self.cap
+                .budget_for(spent)
+                .map_err(|Reached| Error::Invalid(text::cap_reached(spent, self.cap.daily_usd)))?
+        };
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

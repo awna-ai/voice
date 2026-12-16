@@ -463,7 +463,7 @@ impl Provider for SelfHosted {
         {
             return Err(invalid(text::SERVER_STOPPED));
         }
-        let started = session.start(AGENT_ID, brief.step, &self.server.model)?;
+        let started = session.start(REACH, AGENT_ID, brief.step, &self.server.model)?;
         let begun = Instant::now();
         let (outcome, usage, result) = match self.send(brief) {
             Ok((usage, output)) => (

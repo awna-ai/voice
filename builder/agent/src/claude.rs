@@ -809,7 +809,7 @@ impl Provider for Claude {
         };
         flags.argv().map_err(|_| invalid(text::FAILED))?;
         let (egress, launch) = self.launch(session.home(), false)?;
-        let started = session.start(AGENT_ID, call.step, call.model)?;
+        let started = session.start(REACH, AGENT_ID, call.step, call.model)?;
         let budget = started.budget();
         flags.max_budget_usd = budget;
         let argv = match flags.argv() {
