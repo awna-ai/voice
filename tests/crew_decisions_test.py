@@ -930,7 +930,7 @@ class FenceLinks(unittest.TestCase):
         self.config["fenced"] = ["~/real"]
         m = self.load()
         climb = "/.." * (len(self.home.parts) + 2)
-        for value in ("/.vol/1/2/file.txt", "/.resolve/1/2", "/.nofollow/tmp", "/.hidden-root/a",
+        for value in ("/.vol/1/2/file.txt", "/.resolve/1/2", "/.nofollow/tmp", "/.hidden-root/a", "//.vol/1/2",
                       str(self.home) + climb + "/.vol/1/2"):
             with self.subTest(value=value):
                 with ExitStack() as stack:
@@ -942,11 +942,15 @@ class FenceLinks(unittest.TestCase):
     def test_link_into_dot_root_is_fenced_before_any_probe(self):
         self.config["fenced"] = ["~/real"]
         m = self.load()
-        (self.home / "door").symlink_to("/.vol/1/2", target_is_directory=True)
-        with ExitStack() as stack:
-            probes = self.fence_looks(stack)
-            self.assertTrue(self.c.safe_resolve(m.compartments, str(self.home / "door/file.txt"), str(self.home))[1])
-        self.assert_no_dot_root_probe(probes)
+        climb = "../" * (len(self.home.parts) + 2)
+        for door, target in (("door", "/.vol/1/2"), ("door2", "//.vol/1/2"), ("door3", climb + ".vol/1/2")):
+            with self.subTest(target=target):
+                (self.home / door).symlink_to(target, target_is_directory=True)
+                with ExitStack() as stack:
+                    probes = self.fence_looks(stack)
+                    self.assertTrue(self.c.safe_resolve(m.compartments, str(self.home / door / "file.txt"),
+                                                        str(self.home))[1])
+                self.assert_no_dot_root_probe(probes)
 
     def test_plain_dot_folder_below_root_is_not_fenced(self):
         self.config["fenced"] = ["~/real"]

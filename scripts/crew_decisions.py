@@ -719,6 +719,7 @@ def walk_resolve(path, roots, *, may_follow=None, looked=None, dot_root=False):
             continue
         candidate = prefix / name
         # /.vol, /.resolve and /.nofollow name a folder by other means, so no fence spelling can match it.
+        # Every dot folder at the root is refused, wider than those three on purpose: it fails closed.
         if dot_root and len(prefix.parts) == 1 and name.startswith("."):
             return candidate, True
         if matches_fence(candidate, roots):
