@@ -18,8 +18,9 @@ use voice_core::error::{Error, Result};
 
 pub const BUSY: &str = "Voice is already working on this assistant in another window. Wait for it to finish, then try again";
 
-/// How long a refused lock is tried again: a child another thread is starting shares the lock until it execs.
-const INHERITED_LOCK_GRACE: Duration = Duration::from_millis(300);
+/// How long a refused lock is tried again: a child another thread is starting shares the lock until
+/// it execs, and under heavy load that window has passed 500 ms (VF70).
+const INHERITED_LOCK_GRACE: Duration = Duration::from_secs(2);
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 const DIRECTORY_FLAGS: libc::c_int =
@@ -1253,6 +1254,43 @@ mod tests {
         children.join().unwrap();
         // Failure means child fork-to-exec outlasted INHERITED_LOCK_GRACE; raise the bound, keep the test.
         assert_eq!(failures, 0, "{failures} of the 2,000 locks read busy");
+    }
+
+    #[test]
+    fn a_lock_dropped_during_a_slow_child_start_still_locks() {
+        use std::io::Read;
+        use std::os::unix::{io::AsRawFd, net::UnixStream, process::CommandExt};
+
+        // A child that takes a full second between fork and exec, as a loaded machine can.
+        const SLOW_START: Duration = Duration::from_secs(1);
+        let home = Home::new();
+        let lock = lock_state(&home.0, "wren").unwrap();
+        let (mut forked, signal) = UnixStream::pair().unwrap();
+        let signal_fd = signal.as_raw_fd();
+        let child = std::thread::spawn(move || {
+            let mut command = std::process::Command::new("true");
+            // SAFETY: the closure only calls write(2) and nanosleep(2), both async-signal-safe.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::write(signal_fd, b"f".as_ptr().cast(), 1);
+                    std::thread::sleep(SLOW_START);
+                    Ok(())
+                });
+            }
+            let status = command.status().unwrap();
+            drop(signal);
+            status
+        });
+        // The child has forked, so it holds a copy of the lock's descriptor until it execs.
+        let mut byte = [0u8; 1];
+        forked.read_exact(&mut byte).unwrap();
+        drop(lock);
+        let again = lock_existing_state(&home.0, "wren");
+        assert!(child.join().unwrap().success());
+        assert!(
+            again.is_ok(),
+            "a lock dropped while a child took {SLOW_START:?} to start read busy: {again:?}"
+        );
     }
 
     #[test]
