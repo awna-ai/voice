@@ -2068,6 +2068,7 @@ def fence_spellings(fence):
     on it, and it is a mount, not a link, so no resolve turns it back."""
     if under(fence, DATA_VOLUME):
         return (fence,)
+    # parts[1:] drops a "/" anchor: refuse_fence_links refuses a fence written with "//" or in the Data spelling.
     return fence, DATA_VOLUME.joinpath(*fence.parts[1:])
 
 
