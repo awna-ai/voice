@@ -143,6 +143,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   of its 2,000 locks at load1 about 20 (PB2.7's bounded retry). Rebased onto `b4dcf8f` (PG3a); both code commits'
   patch-ids are unchanged (`fa03a30`, `81ce482`), so the Verifier passes and the security review still cover them.
   Land attempt 2 started the same way (run `awna-work/2026-12-16T040546-0500-r2`, lane: V9).
+- **Land attempt 2** (Teo, 09:33Z to about 10:00Z): red, nothing pushed, in the gate's first step, on a test this
+  slice does not touch either: `tests/crew_decisions_test.py`
+  `Compartments.test_filter_override_grid_only_adds_its_own_records` timed out its `crew_decisions.py mine` child
+  at load1 about 20 (VF71). Filed as VF70 `nssABolm` (the lock flake) and VF71 `eripX4aj` (the timeout).
 
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
