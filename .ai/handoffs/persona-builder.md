@@ -2,6 +2,43 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF34: the runtime fence walk takes the load's guards and follow rule (2026-12-16, lane: V9)
+
+- **Why:** `fenced_forms` re-walked each fence's parent with `walk_resolve(raw.parent, ())`, no guards and no
+  `follow` rule, so a folder swapped for a link after the load was followed and the walk could `lstat` inside another
+  fence (invented: `["~/vd", "~/hop/x/f"]`, then `~/hop` a link to `~/vd`: an `lstat` of `~/vd/x`).
+- **Direction chosen at pickup:** option 1 of the card, the load's guards and follow rule in the runtime walk, failing
+  closed (the fence's form becomes the root, which fences everything). Option 2 (an `O_NOFOLLOW` and `dir_fd` walk)
+  was not taken; the load-time full-path `lstat` race the card also names is **not** closed by this slice.
+- **What:** `scripts/crew_decisions.py`: `follow_rule` is lifted out of `refuse_fence_links` unchanged and shared;
+  `runtime_fence_forms` walks each parent with the other fences' lexical forms, the resolved forms walked so far and
+  (fix-up 1) the resolved forms the load kept on the map (`_load_fence_forms`) as guards, and the follow rule; an
+  unfollowed link, a blocked walk, a fenced home, or (fix-up 1) a walk that looked inside a fence adds the root form.
+  `OSError` and `ValueError` still propagate, as before.
+- **Commits:** `45b6723` (brief, tests, code), `17d1ed5` (fix-up 1), this record.
+- **Who built it:** Claude-direct. Codex started from the brief `plans/briefs/VF34-runtime-fence-walk-guards.md` but
+  her tool host timed out (`gRPC code-mode host timed out`) before she read it, and she changed nothing.
+- **Tests first:** the card's scenario and the unfollowed-link test were red on their assertions before the code
+  (`lstat` of `~/vd` and `~/vd/x`; no root form); the followed-link control passed before and after. Fix-up 1's
+  longer-fence test was red on its assertion against `45b6723` and green after.
+- **Verified (Teo, under load):** `tests.crew_decisions_test.FenceLinks` 94 passed on `45b6723` and 96 on `17d1ed5`
+  (1 skipped each). Mutations with `mutate-check.sh`, all killed: no guards, no follow rule, never failing closed, an
+  unfollowed link not blocked, no load-forms guards, load forms not saved, no looked check. The no-guards mutant
+  survived the first three tests, which is why fix-up 1 adds the `follow: ["~"]` variant.
+  The whole `crew_decisions_test` module and `ci-local.sh` were not run to the end in this run (see the land note).
+- **Security review** (sub-task, on `45b6723`): no critical or high. One medium, fixed in `17d1ed5`: a shorter
+  fence's guards lacked longer fences' resolved forms and the runtime walk had no looked check, so a link swapped
+  inside a follow folder could `lstat` inside a longer fence's real folder. Lows accepted: `OSError` propagates (every
+  caller traced fails closed or propagates, none reads it as not fenced; unchanged); `follow_rule` calls `Path.cwd()`
+  though every follow value is absolute or `~/` (unchanged from the load); the walk starts from `raw` not `lexical`
+  (equal once `..` is refused); the forms are cached after the first call (unchanged).
+- **Verifier:** Fable on `45b6723`, PASS-WITH-SHOULD-FIX. S1 (the guards unpinned) is fix-up 1's `follow: ["~"]`
+  test; S2 (a linked home, a later fence guarded only by its lexical spelling) is closed by fix-up 1's load-forms
+  guards. Nits left as they are: `OSError` propagates, the cache, `raw` versus `lexical`, no `mac_alias` re-check
+  at runtime. Fix-up 1 adds 41 lines in files she saw, so her pass holds.
+- **Land:** not landed in this run: the full `ci-local.sh` gate has taken up to 3 hours under this load, longer than
+  the run had left. Branch `lane-v9/vf34` on `origin`; the next session lands it with `direct-to-main.sh land`.
+
 ## PG2d: the app shows and changes your command provider (2026-12-13, lane: V1)
 
 - **Why:** plan PG, step PG2 (split into PG2a to PG2d), the last part. PG2c let the terminal set up a command,
