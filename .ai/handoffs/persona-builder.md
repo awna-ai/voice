@@ -1005,6 +1005,47 @@ One record per slice, newest first. Paraphrase only; no real person.
   Data spelling pinned, and a comment on `fence_spellings`' "/" anchor. Not taken: a link-to-Data look pinned in
   the tests (the link walk is shared with the looks the existing link tests pin).
 - **Not verified:** the full `ci-local.sh` (the land runs it); a fence on a second mounted volume (none on Teo).
+## PG3a.s1: the gate fails when anything installs a logger (2026-12-16, lane: V9)
+
+- **Why:** PG3a's security review (low, accepted there): ureq-proto 0.6.5 (`util.rs:75`) hex-dumps each request
+  head at `trace!` level, and the hosted API provider's head carries its `Authorization: Bearer` key. Nothing
+  installs a logger today, so nothing reads those lines; a logger added later would write the key out.
+- **Decision (at pickup):** the card's option 2, a gate check. Option 1 (`log`'s `release_max_level_*` feature)
+  needs a new direct dependency through the intake, and covers release builds only, leaving debug builds and tests
+  writing trace lines to any logger.
+- **What:** `scripts/logger-check.sh [<repo dir>]` fails when `Cargo.lock` holds a crate that installs a `log`
+  logger or a `tracing` subscriber, or bridges one (36 names, exact match), or when any tracked or untracked `.rs`
+  file calls `set_logger`, `set_logger_racy`, `set_boxed_logger`, `set_global_default`, or
+  `subscriber::`/`dispatcher::` `set_default`/`with_default` (whole words). It names each hit by crate or
+  `path:line` (the path `%q`-escaped), never echoing a source line, and a grep that can't read a file fails it.
+  `scripts/ci-local.sh` runs it as a repo-wide scan in both tiers, runs `tests/logger_check_test.sh` as a shell
+  suite, shellchecks both, and maps their paths (the script also to the crew installer test, which copies
+  `scripts/`). `tests/ci_local_test.sh` pins all of it (golden lists, the clean-tree and always-scans lists, both
+  mappings).
+- **Brief:** `plans/briefs/PG3a.s1-no-logger-gate.md`. Claude-direct: Codex's tool host timed out at start four
+  times (`gRPC code-mode host timed out`), as in earlier Teo runs.
+- **Commits:** `fc4ecd5` (brief, red tests), `3223435` (the check and the gate wiring), `414e378` (fix-up 1, the
+  security review's findings), and this record.
+- **Tests:** red first: `logger_check_test` 14 failures (no script) and `ci_local_test` "full gate order
+  changed"; then green: `bash tests/logger_check_test.sh` (16 cases after fix-up 1), `bash tests/ci_local_test.sh`
+  (all passed, 16 min on Teo at load ~25; its cross-read check found both new mappings), shellcheck on every new
+  and changed shell file, `bash scripts/logger-check.sh` on this repo (no logger installed). Mutants, all killed
+  (`mutate-check.sh`): a crate dropped from the list, the source scan reading nothing, untracked files dropped, the
+  word boundary dropped, the scan reading `/dev/null`, `set_logger_racy` dropped, grep errors ignored, `%q`
+  dropped (8 of 8).
+- **Security review** (Agent sub-task, Opus, on `3223435`, `git diff origin/main...HEAD`, 5 files, +258/−5): no
+  critical or high. Fixed in fix-up 1: medium, `set_logger_racy` missed; medium, seven more logger crates; low, a
+  grep error read as no match (and GNU grep's binary-file case); low, a file name with a newline could print a line
+  of its own. Accepted, low: `use` aliases of the tracing calls (`use tracing::subscriber::set_default`), since a
+  tracing subscriber sees ureq-proto's `log` records only through a bridge crate, which the list catches, or a
+  hand-written `impl log::Log`, which still needs `set_logger`; accepted, low: code outside the `.rs` files git
+  lists (`#[path]`/`include!` of other extensions, ignored folders, nested repos, build-script output). The
+  reviewer notes the crate list is a denylist by nature; her stronger control is `log`'s `max_level_debug` +
+  `release_max_level_debug` features on one workspace crate, which compiles ureq-proto's `trace!` out whatever
+  logger exists (the card's option 1, through the dependency intake).
+- **Verifier:** not run; the card says no (the change does not touch the network path).
+- **Not verified:** the full `ci-local.sh` on this branch (it lands with it).
+
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
 - **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server
