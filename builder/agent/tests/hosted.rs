@@ -238,14 +238,31 @@ fn redirects_are_never_followed() {
     http.request();
     target.no_request();
 }
+fn padded_json(mut body: Value, size: usize) -> String {
+    body["id"] = json!("");
+    let overhead = body.to_string().len();
+    body["id"] = json!("x".repeat(size - overhead));
+    let body = body.to_string();
+    assert_eq!(body.len(), size);
+    body
+}
 #[test]
 fn oversized_body_is_refused() {
     failure(
         200,
-        "x".repeat(16 * 1024 * 1024 + 1),
+        padded_json(answer(), 16 * 1024 * 1024 + 1),
         text::HOSTED_FAILED,
         "unreadable",
     );
+    let http = HttpServer::new(
+        200,
+        padded_json(answer(), 16 * 1024 * 1024 - 1),
+        String::new(),
+        true,
+    );
+    let home = Scratch::new("hosted-under-cap");
+    assert!(ask(&provider(&http, &home), &home).is_ok());
+    http.request();
 }
 #[test]
 fn tool_calls_and_unfinished_replies_are_refused() {
@@ -356,6 +373,7 @@ fn keys_are_validated_separate_and_absent_from_debug() {
     for key in [
         "",
         "a b",
+        "has!bang",
         "a\nb",
         "a\tb",
         "a\u{7f}b",
@@ -369,6 +387,7 @@ fn keys_are_validated_separate_and_absent_from_debug() {
             text::HOSTED_KEY_SHAPE
         );
     }
+    hosted::save_key(&home.0, "wren", &Secret::new("Az09._~:+/=-".into())).unwrap();
     let p = provider(&http, &home);
     assert!(!format!("{:?}", p.hosted()).contains(KEY));
     assert!(!format!("{p:?}").contains(KEY));
@@ -464,10 +483,28 @@ fn transport_and_models_limits_have_fixed_errors() {
     );
     http.request();
     assert_eq!(ledger_lines(&home.0)[0]["outcome"], "cut-off");
-    let http = HttpServer::new(200, "x".repeat(1024 * 1024 + 1), String::new(), true);
+    let http = HttpServer::new(
+        200,
+        padded_json(json!({"data":[{"id":MODEL}]}), 1024 * 1024 + 1),
+        String::new(),
+        true,
+    );
     assert_eq!(
         provider(&http, &home).check().unwrap_err().to_string(),
         text::HOSTED_FAILED
     );
+    http.request();
+}
+
+#[test]
+fn models_just_under_cap_are_accepted() {
+    let http = HttpServer::new(
+        200,
+        padded_json(json!({"data":[{"id":MODEL}]}), 1024 * 1024 - 1),
+        String::new(),
+        true,
+    );
+    let home = Scratch::new("hosted-models-under-cap");
+    provider(&http, &home).check().unwrap();
     http.request();
 }

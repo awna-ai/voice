@@ -254,26 +254,6 @@ impl Resolver for NetworkScope {
         }
     }
 }
-// Keep the existing resolver characterization tests on their original interface.
-#[cfg(test)]
-#[derive(Debug)]
-struct OwnNetworkOnly {
-    network: bool,
-}
-#[cfg(test)]
-impl Resolver for OwnNetworkOnly {
-    fn resolve(
-        &self,
-        uri: &ureq::http::Uri,
-        config: &ureq::config::Config,
-        timeout: NextTimeout,
-    ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
-        NetworkScope::Own {
-            network: self.network,
-        }
-        .resolve(uri, config, timeout)
-    }
-}
 fn agent(timeout: Duration, network: bool) -> ureq::Agent {
     scoped_agent(timeout, NetworkScope::Own { network })
 }
@@ -366,16 +346,7 @@ impl SelfHosted {
                     transport_error(error, timeout, self.server.network).1
                 }
             })?;
-        let body: Value =
-            serde_json::from_slice(&bytes).map_err(|_| invalid(text::SERVER_FAILED))?;
-        let models = body
-            .get("data")
-            .and_then(Value::as_array)
-            .filter(|models| models.iter().all(Value::is_object))
-            .ok_or_else(|| invalid(text::SERVER_FAILED))?;
-        if models.iter().any(|model| {
-            model.get("id").and_then(Value::as_str) == Some(self.server.model.as_str())
-        }) {
+        if lists_model(&bytes, &self.server.model, text::SERVER_FAILED)? {
             Ok(())
         } else {
             Err(Error::Invalid(text::no_model(&self.server.model)))
@@ -385,18 +356,7 @@ impl SelfHosted {
         &self,
         brief: &crate::provider::Brief,
     ) -> std::result::Result<(Usage, Value), (&'static str, Error)> {
-        let body = json!({
-            "model": self.server.model,
-            "messages": [
-                {"role": "system", "content": brief.system},
-                {"role": "user", "content": brief.prompt},
-            ],
-            "stream": false,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "reply", "strict": true, "schema": brief.schema},
-            },
-        });
+        let body = chat_body(&self.server.model, brief);
         let mut response = self
             .agent
             .post(format!("{}/v1/chat/completions", self.server.url))
@@ -416,6 +376,32 @@ impl SelfHosted {
         judge(&bytes, text::SERVER_FAILED)
     }
 }
+pub(crate) fn chat_body(model: &str, brief: &crate::provider::Brief) -> Value {
+    json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": brief.system},
+            {"role": "user", "content": brief.prompt},
+        ],
+        "stream": false,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "reply", "strict": true, "schema": brief.schema},
+        },
+    })
+}
+pub(crate) fn lists_model(bytes: &[u8], model: &str, failed: &str) -> Result<bool> {
+    let body: Value = serde_json::from_slice(bytes).map_err(|_| invalid(failed))?;
+    let models = body
+        .get("data")
+        .and_then(Value::as_array)
+        .filter(|models| models.iter().all(Value::is_object))
+        .ok_or_else(|| invalid(failed))?;
+    Ok(models
+        .iter()
+        .any(|item| item.get("id").and_then(Value::as_str) == Some(model)))
+}
+
 pub(crate) fn judge(
     bytes: &[u8],
     message: &str,
@@ -538,6 +524,32 @@ mod tests {
     }
 
     #[test]
+    fn hosted_resolver_requires_https_off_loopback() {
+        let config = agent(DEFAULT_TIMEOUT, false);
+        for (https, url, allowed) in [
+            (false, "http://10.0.0.1:9/", false),
+            (false, "http://8.8.8.8:9/", false),
+            (false, "http://127.0.0.1:9/", true),
+            (true, "https://8.8.8.8:9/", true),
+        ] {
+            let result = NetworkScope::Hosted { https }.resolve(
+                &url.parse().unwrap(),
+                config.config(),
+                NextTimeout {
+                    after: UreqDuration::NotHappening,
+                    reason: ureq::Timeout::Global,
+                },
+            );
+            assert_eq!(result.is_ok(), allowed, "{url}");
+            if !allowed {
+                assert!(
+                    matches!(result, Err(ureq::Error::Other(ref error)) if error.is::<NotOwnNetwork>())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn resolver_honours_network_opt_in() {
         let config = agent(DEFAULT_TIMEOUT, false);
         for (network, url, allowed) in [
@@ -545,7 +557,7 @@ mod tests {
             (false, "http://127.0.0.1:9/", true),
             (true, "http://10.0.0.1:9/", true),
         ] {
-            let result = OwnNetworkOnly { network }.resolve(
+            let result = NetworkScope::Own { network }.resolve(
                 &url.parse().unwrap(),
                 config.config(),
                 NextTimeout {
@@ -566,7 +578,7 @@ mod tests {
     fn resolver_returns_only_own_addresses_and_preserves_its_error_type() {
         let config = agent(DEFAULT_TIMEOUT, false);
         for (url, allowed) in [("http://127.0.0.1:9/", true), ("http://8.8.8.8:9/", false)] {
-            let result = OwnNetworkOnly { network: true }.resolve(
+            let result = NetworkScope::Own { network: true }.resolve(
                 &url.parse().unwrap(),
                 config.config(),
                 NextTimeout {

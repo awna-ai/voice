@@ -6,7 +6,7 @@ use crate::{
     self_hosted::{self, NetworkScope},
     text,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -18,6 +18,7 @@ use std::{
 use voice_core::error::{Error, Result};
 use voice_ingest::private::{read_private_optional, remove_private, write_private};
 use voice_save::{keychain::TokenStore, secret::Secret};
+use zeroize::Zeroizing;
 
 pub const AGENT_ID: &str = "hosted";
 pub const AGENT_NAME: &str = "A hosted AI service";
@@ -146,11 +147,11 @@ impl Hosted {
 pub fn key_service(slug: &str) -> String {
     format!("voice.hosted-api.{slug}")
 }
-fn valid_key(key: &str) -> bool {
-    (1..=1024).contains(&key.len()) && key.bytes().all(|b| (0x21..=0x7e).contains(&b))
+fn valid_key(key: &Secret) -> bool {
+    voice_save::keychain::storable(key)
 }
 pub fn save_key(home: &Path, slug: &str, key: &Secret) -> Result<()> {
-    if !valid_key(key.expose()) {
+    if !valid_key(key) {
         return Err(invalid(text::HOSTED_KEY_SHAPE));
     }
     store(home, slug)
@@ -166,7 +167,7 @@ pub(crate) fn load_key(home: &Path, slug: &str) -> Result<Option<Secret>> {
     let key = store(home, slug)
         .and_then(|store| store.load())
         .map_err(|_| invalid(text::HOSTED_KEY_UNREADABLE))?;
-    if key.as_ref().is_some_and(|key| !valid_key(key.expose())) {
+    if key.as_ref().is_some_and(|key| !valid_key(key)) {
         return Err(invalid(text::HOSTED_KEY_UNREADABLE));
     }
     Ok(key)
@@ -211,12 +212,7 @@ impl std::fmt::Debug for HostedProvider {
 impl HostedProvider {
     pub fn new(hosted: Hosted, home: &Path, slug: &str) -> Self {
         Self {
-            agent: self_hosted::scoped_agent(
-                DEFAULT_TIMEOUT,
-                NetworkScope::Hosted {
-                    https: hosted.url.starts_with("https://"),
-                },
-            ),
+            agent: self_hosted::scoped_agent(DEFAULT_TIMEOUT, Self::scope(&hosted)),
             hosted,
             home: home.into(),
             slug: slug.into(),
@@ -227,14 +223,14 @@ impl HostedProvider {
     pub fn load(home: &Path, slug: &str) -> Result<Option<Self>> {
         Ok(Hosted::load(home, slug)?.map(|hosted| Self::new(hosted, home, slug)))
     }
-    fn scope(&self) -> NetworkScope {
+    fn scope(hosted: &Hosted) -> NetworkScope {
         NetworkScope::Hosted {
-            https: self.hosted.url.starts_with("https://"),
+            https: hosted.url.starts_with("https://"),
         }
     }
     pub fn with_timeout(self, timeout: Duration) -> Self {
         Self {
-            agent: self_hosted::scoped_agent(timeout, self.scope()),
+            agent: self_hosted::scoped_agent(timeout, Self::scope(&self.hosted)),
             timeout,
             ..self
         }
@@ -253,10 +249,11 @@ impl HostedProvider {
     }
     pub fn check(&self) -> Result<()> {
         let key = self.key()?;
+        let bearer = Zeroizing::new(format!("Bearer {}", key.expose()));
         let timeout = CHECK_TIMEOUT.min(self.timeout);
-        let mut response = self_hosted::scoped_agent(timeout, self.scope())
+        let mut response = self_hosted::scoped_agent(timeout, Self::scope(&self.hosted))
             .get(format!("{}/v1/models", self.hosted.url))
-            .header("Authorization", format!("Bearer {}", key.expose()))
+            .header("Authorization", bearer.as_str())
             .header("Accept", "application/json")
             .call()
             .map_err(|e| transport_error(e, timeout).1)?;
@@ -267,17 +264,7 @@ impl HostedProvider {
             .limit(MODELS_CAP)
             .read_to_vec()
             .map_err(|e| transport_error(e, timeout).1)?;
-        let body: Value =
-            serde_json::from_slice(&bytes).map_err(|_| invalid(text::HOSTED_FAILED))?;
-        let models = body
-            .get("data")
-            .and_then(Value::as_array)
-            .filter(|models| models.iter().all(Value::is_object))
-            .ok_or_else(|| invalid(text::HOSTED_FAILED))?;
-        if models
-            .iter()
-            .any(|m| m.get("id").and_then(Value::as_str) == Some(self.hosted.model.as_str()))
-        {
+        if self_hosted::lists_model(&bytes, &self.hosted.model, text::HOSTED_FAILED)? {
             Ok(())
         } else {
             Err(Error::Invalid(text::hosted_no_model(&self.hosted.model)))
@@ -288,24 +275,14 @@ impl HostedProvider {
         brief: &crate::provider::Brief,
         key: &Secret,
     ) -> std::result::Result<(Usage, Value), (&'static str, Error)> {
-        let body = json!({
-            "model": self.hosted.model,
-            "messages": [
-                {"role": "system", "content": brief.system},
-                {"role": "user", "content": brief.prompt},
-            ],
-            "stream": false,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "reply", "strict": true, "schema": brief.schema},
-            },
-        });
+        let body = self_hosted::chat_body(&self.hosted.model, brief);
+        let bearer = Zeroizing::new(format!("Bearer {}", key.expose()));
         let mut response = self
             .agent
             .post(format!("{}/v1/chat/completions", self.hosted.url))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
-            .header("Authorization", format!("Bearer {}", key.expose()))
+            .header("Authorization", bearer.as_str())
             .send(body.to_string())
             .map_err(|e| transport_error(e, self.timeout))?;
         response_status(response.status().as_u16())?;
@@ -414,6 +391,72 @@ fn response_status(status: u16) -> std::result::Result<(), (&'static str, Error)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    #[test]
+    fn resolver_refusal_has_hosted_words() {
+        let (outcome, error) = transport_error(
+            ureq::Error::Other(Box::new(self_hosted::NotOwnNetwork)),
+            DEFAULT_TIMEOUT,
+        );
+        assert_eq!(outcome, "refused");
+        assert_eq!(error.to_string(), text::HOSTED_NOT_HTTPS);
+    }
+    #[test]
+    fn key_shape_matches_the_store() {
+        assert!(!valid_key(&Secret::new("has!bang".into())));
+        assert!(valid_key(&Secret::new("Az09._~:+/=-".into())));
+    }
+    #[cfg(feature = "test-stubs")]
+    #[test]
+    fn call_rechecks_the_seal_before_connecting_or_spending() {
+        use crate::{ledger::Cap, provider::Brief};
+        use voice_core::ceilings::{Ceiling, Source};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let home = std::env::temp_dir().join(format!("voice-hosted-seal-{}", std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        save_key(&home, "wren", &Secret::new("test-key-0123456789".into())).unwrap();
+        let provider = HostedProvider::new(
+            Hosted::new(
+                &format!("http://{}", listener.local_addr().unwrap()),
+                "model",
+                "2026-12-15",
+            )
+            .unwrap(),
+            &home,
+            "wren",
+        )
+        .with_timeout(Duration::from_secs(1));
+        let session = Session::open(&home, "wren", Cap::default()).unwrap();
+        let schema = json!({"type":"object"});
+        let brief = Brief {
+            sources: &[Source::Typed],
+            step: "label",
+            system: "Label records.",
+            prompt: "Invented records.",
+            model: "model",
+            schema: &schema,
+        };
+        for (id, ceiling) in [
+            ("another", Ceiling::AnyConsented),
+            (AGENT_ID, Ceiling::Anthropic),
+        ] {
+            let sealed = Sealed::for_test(&brief, id, AGENT_NAME, vec![(Source::Typed, ceiling)]);
+            let expected = sealed.check(AGENT_ID, REACH, true).unwrap_err().to_string();
+            assert_eq!(
+                provider.call(&session, &sealed).unwrap_err().to_string(),
+                expected
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            let ledger = home.join(".claude/state/wren/runs.jsonl");
+            assert!(!ledger.exists() || std::fs::read_to_string(ledger).unwrap().is_empty());
+        }
+        drop(session);
+        std::fs::remove_dir_all(home).unwrap();
+    }
     #[test]
     fn plain_http_requires_loopback() {
         for url in [
@@ -479,7 +522,14 @@ mod tests {
                 .unwrap()
                 .is_some_and(|saved| saved.expose() == "test-other-key")
         );
-        for bad in ["", "has space", "has\nnewline", "\u{1}", &"x".repeat(1025)] {
+        for bad in [
+            "has!bang",
+            "",
+            "has space",
+            "has\nnewline",
+            "\u{1}",
+            &"x".repeat(1025),
+        ] {
             assert_eq!(
                 save_key(&home, "wren", &Secret::new(bad.into()))
                     .unwrap_err()
