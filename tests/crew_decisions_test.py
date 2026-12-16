@@ -1769,6 +1769,33 @@ class FenceLinks(unittest.TestCase):
         self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
         self.assertIn(Path("/"), roots)
 
+    def test_runtime_walk_followed_link_into_another_fence_never_looks_inside(self):
+        (self.home / "hop/x").mkdir(parents=True)
+        (self.home / "vd/x/deeper").mkdir(parents=True)
+        self.config.update(follow=["~"], fenced=["~/vd", "~/hop/x/f"])
+        m = self.load()
+        shutil.rmtree(self.home / "hop")
+        (self.home / "hop").symlink_to(self.home / "vd", target_is_directory=True)
+        roots, calls = self.runtime_forms(m, "lstat")
+        fences = (self.home / "vd", self.home.resolve() / "vd")
+        self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
+        self.assertIn(Path("/"), roots)
+
+    def test_runtime_walk_never_looks_inside_a_longer_fence_reached_through_a_followed_link(self):
+        (self.home / "links/p").mkdir(parents=True)
+        (self.home / "real_s/t/secret/x").mkdir(parents=True)
+        (self.home / "links/s").symlink_to(self.home / "real_s", target_is_directory=True)
+        self.config.update(follow=["~/links"], fenced=["~/links/p/q", "~/links/s/t/secret"])
+        m = self.load()
+        shutil.rmtree(self.home / "links/p")
+        (self.home / "links/p").symlink_to(self.home / "real_s/t/secret/x", target_is_directory=True)
+        roots, calls = self.runtime_forms(m, "lstat")
+        fences = (self.home / "real_s/t/secret", self.home.resolve() / "real_s/t/secret")
+        self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
+        self.assertIn(Path("/"), roots)
+        # A map with no forms saved at load can't stop the walk first, so its look fails closed.
+        self.assertIn(Path("/"), self.c.fenced_forms(dict(m.compartments), "/"))
+
     def test_runtime_walk_refuses_a_link_no_follow_folder_allows(self):
         (self.home / "a/f").mkdir(parents=True)
         (self.home / "elsewhere/f").mkdir(parents=True)

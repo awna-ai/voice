@@ -569,6 +569,7 @@ class CompartmentMap(dict):
     _name_keys = None
     _resolved_home = None
     _lexical_fenced_roots = None
+    _load_fence_forms = None
     _hub_children = None
     _folder_children = None
     _hub_projects = None
@@ -845,16 +846,23 @@ def runtime_fence_forms(c, cwd):
     if home_blocked:
         return [*lexical, Path(raws[0].anchor)]
     _, allowed = follow_rule(c, home, home_resolved, home_path)
-    resolved = {}
+    # The load's resolved forms guard every walk, so a shorter fence's walk stops before a longer fence's real folder.
+    at_load = getattr(c, "_load_fence_forms", None) or {}
+    resolved, looked = {}, []
     for i in sorted(range(len(raws)), key=lambda i: len(lexical[i].parts)):
-        guards = FenceRoots([path for j, path in enumerate(lexical) if j != i] + list(resolved.values()))
+        guards = FenceRoots([path for j, path in enumerate(lexical) if j != i] + list(resolved.values())
+                            + [path for j, path in at_load.items() if j != i])
         try:
             # Resolve only the parent: never lstat the fence folder itself.
-            parent, blocked = walk_resolve(raws[i].parent, guards, may_follow=allowed)
+            parent, blocked = walk_resolve(raws[i].parent, guards, may_follow=allowed, looked=looked)
         except UnfollowedLink:
             blocked = True
         resolved[i] = Path(raws[i].anchor) if blocked else parent / raws[i].name
-    return [form for i in range(len(raws)) for form in (lexical[i], resolved[i])]
+    forms = [form for i in range(len(raws)) for form in (lexical[i], resolved[i])]
+    # As at load: a walk that looked inside any fence fails closed.
+    if any(matches_fence(path, FenceRoots([*forms, *at_load.values()])) for path in looked):
+        forms.append(Path(raws[0].anchor))
+    return forms
 
 
 def fenced_forms(c, cwd):
@@ -1641,6 +1649,8 @@ def refuse_fence_links(c):
                 raise CompartmentConfigError(
                     f"compartments: the follow folder {shown(value)} is inside the fenced folder {shown(fence_value)}; "
                     "a fenced folder's links are never followed")
+    if isinstance(c, CompartmentMap):
+        c._load_fence_forms = {i: resolved[i] for i in range(len(values))}
     found, identities = {}, set()
     for linked_parent in (False, True):
         for i, value in enumerate(values):
