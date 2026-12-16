@@ -80,6 +80,9 @@ pub struct Launch {
     /// Voice's end of the egress bridge (VL1.4); none for a direct launch.
     #[cfg(target_os = "linux")]
     relay: Option<linux::Relay>,
+    /// Voice owns the callback channel, only for sandboxed sign-in launches (VL1.5).
+    #[cfg(target_os = "linux")]
+    callback: Option<linux::Callback>,
 }
 
 /// The sign-in link, as the helper left it.
@@ -151,43 +154,47 @@ pub fn valid_link(link: &str, sign_in: SignIn) -> bool {
     {
         return false;
     }
+    parse_sign_in_port(link).is_some()
+}
+
+/// The exact localhost callback port in a Console or subscription sign-in link.
+pub fn callback_port(link: &str) -> Option<u16> {
+    if !valid_link(link, SignIn::Console) && !valid_link(link, SignIn::Subscription) {
+        return None;
+    }
+    parse_sign_in_port(link)
+}
+
+// Query validation and callback parsing live together, so opening and forwarding agree.
+fn parse_sign_in_port(link: &str) -> Option<u16> {
     let mut query = std::collections::HashMap::new();
-    for pair in link.split_once('?').unwrap().1.split('&') {
-        let Some((key, value)) = pair.split_once('=') else {
-            return false;
-        };
+    for pair in link.split_once('?')?.1.split('&') {
+        let (key, value) = pair.split_once('=')?;
         if key.is_empty()
             || !key
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         {
-            return false;
+            return None;
         }
-        let Some(value) = decode_query_value(value) else {
-            return false;
-        };
+        let value = decode_query_value(value)?;
         if query.insert(key, value).is_some() {
-            return false;
+            return None;
         }
     }
     if query.get("client_id").map(Vec::as_slice) != Some(CLAUDE_CODE_CLIENT_ID.as_bytes())
         || query.get("response_type").map(Vec::as_slice) != Some(b"code")
     {
-        return false;
+        return None;
     }
-    let Some(callback) = query.get("redirect_uri") else {
-        return false;
-    };
-    let Some(port) = callback
-        .strip_prefix(b"http://localhost:")
-        .and_then(|rest| rest.strip_suffix(b"/callback"))
-    else {
-        return false;
-    };
-    (1..=5).contains(&port.len())
-        && port[0] != b'0'
-        && port.iter().all(u8::is_ascii_digit)
-        && std::str::from_utf8(port).unwrap().parse::<u16>().is_ok()
+    let callback = query.get("redirect_uri")?;
+    let port = callback
+        .strip_prefix(b"http://localhost:")?
+        .strip_suffix(b"/callback")?;
+    if !(1..=5).contains(&port.len()) || port[0] == b'0' || !port.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(port).ok()?.parse().ok()
 }
 
 fn decode_query_value(value: &str) -> Option<Vec<u8>> {
@@ -297,6 +304,8 @@ impl Launch {
             starter,
             #[cfg(target_os = "linux")]
             relay: None,
+            #[cfg(target_os = "linux")]
+            callback: None,
         };
         if sign_in {
             let mut helper = OpenOptions::new()
@@ -324,6 +333,13 @@ impl Launch {
             launch.relay = Some(
                 linux::Relay::start(&socket, proxy_port)
                     .map_err(|_| invalid(text::PROXY_FAILED))?,
+            );
+        }
+        #[cfg(target_os = "linux")]
+        if !direct && sign_in {
+            launch.callback = Some(
+                linux::Callback::start(&launch.run.join(linux::callback_socket_name()))
+                    .map_err(|_| invalid(text::RUN_FOLDER_FAILED))?,
             );
         }
         // Last, once the helper is in place: what exists now is what bubblewrap covers.
@@ -380,6 +396,7 @@ impl Launch {
                 &self.run,
                 self.sign_in,
                 self.egress_socket().map(|socket| (self.port, socket)),
+                self.callback.as_ref().map(linux::Callback::socket),
             ));
         command
     }
@@ -426,6 +443,8 @@ impl Launch {
         command
             .env("CLAUDE_CONFIG_DIR", &self.profile)
             .env("CLAUDE_CODE_TMPDIR", &self.run);
+        #[cfg(target_os = "linux")]
+        command.env("ANTHROPIC_CONFIG_DIR", self.profile.join("anthropic"));
         let mut tmp = self.run.as_os_str().to_owned();
         tmp.push("/");
         command.env("TMPDIR", tmp);
@@ -438,6 +457,22 @@ impl Launch {
         if self.sign_in {
             command.env("BROWSER", self.run.join(HELPER));
         }
+    }
+
+    /// Give the sign-in sandbox its host callback listener before opening the browser.
+    pub fn open_callback(&self, link: &str) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if !self.direct
+            && let Some(callback) = &self.callback
+        {
+            let port = callback_port(link).ok_or_else(|| invalid(text::SIGN_IN_FAILED))?;
+            callback
+                .open(port, std::time::Duration::from_secs(5))
+                .map_err(|_| invalid(text::SIGN_IN_FAILED))?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = link;
+        Ok(())
     }
 
     /// Read the link once; a ready link's file is removed before handing it out.
@@ -479,9 +514,12 @@ impl Launch {
 
 impl Drop for Launch {
     fn drop(&mut self) {
-        // The relay first: it stops relaying and removes its socket before its folder goes.
+        // Both channels go before their folder: each removes its socket, and the relay stops.
         #[cfg(target_os = "linux")]
-        drop(self.relay.take());
+        {
+            drop(self.callback.take());
+            drop(self.relay.take());
+        }
         if self.fresh {
             let _ = fs::remove_dir_all(&self.run);
         } else if self.clean_given {
@@ -697,6 +735,45 @@ pub(crate) fn fresh_folder_in(parent: &Path) -> std::io::Result<PathBuf> {
             },
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::*;
+
+    #[test]
+    fn callback_ports_follow_the_sign_in_links_exact_localhost_rule() {
+        for page in [
+            "https://platform.claude.com/oauth/authorize",
+            "https://claude.com/cai/oauth/authorize",
+        ] {
+            let link = format!(
+                "{page}?client_id={CLAUDE_CODE_CLIENT_ID}&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A59244%2Fcallback&state=x"
+            );
+            assert_eq!(callback_port(&link), Some(59244));
+            for port in ["1", "65535"] {
+                assert_eq!(
+                    callback_port(&link.replace("59244", port)),
+                    port.parse().ok()
+                );
+            }
+            for port in ["0", "080", "65536"] {
+                assert_eq!(callback_port(&link.replace("59244", port)), None);
+            }
+            assert_eq!(
+                callback_port(&link.replace("localhost", "example.com")),
+                None
+            );
+            assert_eq!(
+                callback_port(&link.replace(
+                    "&redirect_uri=http%3A%2F%2Flocalhost%3A59244%2Fcallback",
+                    ""
+                )),
+                None
+            );
+            assert_eq!(callback_port(&format!("{link}&state=duplicate")), None);
         }
     }
 }
