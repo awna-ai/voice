@@ -194,3 +194,97 @@ they will run, because Claude runs them on the Debian build server right after y
 - Match the surrounding code: its comments explain why, in plain words; every `unsafe` has a `SAFETY:` comment.
 - Change nothing on macOS beyond the shared refactors named above.
 - Commit nothing; leave the changes in the working tree.
+
+## Fix-up 2: never pass a TCP socket inside (the security review's high)
+
+**Why.** The security review measured, on Linux 6.12, that a *listening* TCP socket is not accept-only:
+`shutdown(fd, SHUT_RD)` moves it to the closed state, after which `connect()` works through the host's network
+stack, and `connect(AF_UNSPEC)` disconnects it so it can connect again. A passed host listener would give the
+sandbox TCP to every port on the host's `127.0.0.1` (databases, tunnels, local proxies), around the egress
+allow-list. A connected TCP socket has the same `AF_UNSPEC` problem. So no TCP socket of the host's may ever be
+passed inside. An `AF_UNIX` stream socket from `socketpair` is connected only to its twin and can't be reconnected,
+so that is what goes inside.
+
+**The new design.** Voice keeps the host listener and accepts each browser connection itself. For each one it makes
+a `UnixStream::pair()`, sends one end inside over the callback channel, and copies the TCP connection to its own end.
+The bridge inside connects each end it receives to Claude Code's callback on the sandbox's `lo`.
+
+### Host side, `Callback` (`linux.rs`)
+
+- `Callback` holds `socket` and `listener: Mutex<Option<UnixListener>>` (as now), plus, once opened, a stop flag,
+  the accept thread's `JoinHandle` (in a `Mutex<Option<…>>`) and an `Arc<Live>`. Reuse VL1.4's `Live` and `Slot`:
+  they already hold a `(UnixStream, TcpStream)` pair and close both on drop.
+- `open(&self, port, wait)`:
+  1. Take the Unix listener out of the mutex (`None`: error), as now.
+  2. Refuse a port outside the kernel's ephemeral range (below), before any bind. Claude Code's callback port is one
+     the system assigned, so it lies in that range; this keeps a child from making Voice listen on another
+     program's fixed port.
+  3. Bind the `TcpListener` on `127.0.0.1:<port>`, as now.
+  4. Accept the bridge's Unix connection with the same peer-uid check and `wait`, as now. Remove the socket's name and
+     drop the Unix listener.
+  5. Send the port first: `channel.write_all(&port.to_be_bytes())` (2 bytes, no descriptor).
+  6. Set the TCP listener non-blocking and start one accept thread, polled every 10 ms until the stop flag is set,
+     like `relay()`. For each browser connection: set it blocking; past `RELAYED` (16) live ones, close it;
+     otherwise `UnixStream::pair()`, `send_stream(&channel, &inside_end)`, drop `inside_end`, record the
+     `(outside_end twin, tcp twin)` in `Live` under a `Slot`, and `copy_both_ways(tcp, outside_end)` on its own
+     thread. If sending fails (the bridge is gone), close that connection and stop accepting.
+  7. Return `Ok(())`. Voice now holds the host listener until the `Callback` is dropped.
+- `Drop for Callback`: set the stop flag, join the accept thread, `live.close()`, remove the socket's name (ignore
+  errors). The `Launch` already drops the callback before removing the run folder.
+- `fn ephemeral_ports() -> io::Result<(u16, u16)>`: read `/proc/sys/net/ipv4/ip_local_port_range` (two decimal
+  numbers separated by whitespace) through a pure `fn parse_port_range(text: &str) -> Option<(u16, u16)>` (both
+  numbers 1024 to 65535, low ≤ high). Unreadable or unparsable: `open` refuses.
+
+### The messages
+
+- Replace `send_listener` and `receive_listener` with `send_stream(channel: &UnixStream, stream: &UnixStream)` and
+  `receive_stream(channel: &UnixStream) -> io::Result<UnixStream>`: one data byte (`0`) and exactly one
+  `SCM_RIGHTS` descriptor. Keep everything the review found sound: the aligned `u64` control buffer, `CMSG_SPACE`,
+  the exact-length send, `MSG_NOSIGNAL`, `MSG_CMSG_CLOEXEC`, every received descriptor wrapped in `OwnedFd` before
+  any check, refusal on `MSG_CTRUNC`, on more than one header, on anything but one descriptor, and on more than one
+  data byte (receive into a 2-byte buffer and require exactly 1). The one descriptor must be an `AF_UNIX` stream
+  socket (`SO_DOMAIN` is `AF_UNIX` and `SO_TYPE` is `SOCK_STREAM`); anything else is refused and closed.
+- `fn receive_port(channel: &UnixStream) -> io::Result<u16>`: `read_exact` of 2 bytes; refuse a port below 1024.
+
+### Inside, the callback bridge
+
+- `start_callback`'s work: connect to the socket through `through_folder` (as now), `receive_port`, then
+  `serve_callback(&channel, port)`.
+- `serve_callback(channel, port)`: loop on `receive_stream(channel)`; end the helper on any error (Voice closed the
+  channel, or sent something wrong). At most `RELAYED` (16) live connections; one more is closed at once. For each:
+  connect a `TcpStream` to `127.0.0.1:<port>`, then on `ConnectionRefused` to `[::1]:<port>` (as now), and
+  `copy_both_ways(stream, inside)` on its own thread.
+
+### Tests
+
+- `parse_port_range`: `"32768\t60999\n"` gives `(32768, 60999)`; refuses `""`, `"1"`, `"80 90"`,
+  `"60999 32768"`, `"32768 70000"`, `"a b"`.
+- `send_stream` / `receive_stream` round trip over `UnixStream::pair()`: bytes written on the sender's twin of the
+  passed end arrive on the received stream, both ways.
+- `receive_stream` refuses, and closes: a plain file, a TCP listener, a connected TCP socket, an `AF_UNIX` datagram
+  socket (`UnixDatagram::pair()`), no descriptor, two descriptors, 64 descriptors, and two data bytes.
+- `receive_port`: refuses 80 and a 1-byte message.
+- `Callback`: a fake inside (`receive_port`, then `receive_stream` in a loop, each copied to a stand-in listener)
+  gets each browser connection; two browser connections in a row both arrive; after `open` the socket's name is gone;
+  a second `open` is an error; `open(80, …)` returns an error whose kind is **not** `PermissionDenied` (the refusal
+  is Voice's, not the kernel's bind); a port outside `ephemeral_ports()` is refused and nothing listens on it
+  afterwards; `open` with nothing connected times out after the wait and releases the port; dropping an opened
+  `Callback` closes a held browser connection (the outside read returns end-of-file within 2 s) and nothing listens
+  on the port any more.
+- `callback_linux.rs`: unchanged, and must still pass (its port comes from `bind(127.0.0.1:0)`, so it lies in the
+  ephemeral range).
+
+### `.ai/SECURITY.md`
+
+Rewrite the VL1.5 paragraph for this design. Say that no host TCP socket ever goes inside, and why: the security
+review's measurement (a passed listening socket, after `shutdown(SHUT_RD)`, could `connect()` to any port on the
+host's `127.0.0.1`, and `connect(AF_UNSPEC)` let it reconnect; measured on Linux 6.12 in a container, not under the
+starter). Only `socketpair` ends go inside, each connected to Voice's twin and nothing else. Remove the sentence that
+a listening socket gives no way out. Keep the accepted gaps, reworded: the port must be in the kernel's ephemeral
+range and is held on the host's `127.0.0.1` from the link until the launch ends; within that range a child could
+still name a port another program uses for its own callback at that moment and receive what is sent to it (the bind
+fails when that program already listens on `127.0.0.1`, so only one listening on `[::1]` alone, or not yet
+listening, is exposed); any local process can connect to the port while it is open, as on macOS; the peer check is
+uid only. Name the new tests in the row's test column.
+
+Run `cargo fmt` and `cargo check --locked -p voice-agent -p voice-api --tests` on this Mac. Commit nothing.
