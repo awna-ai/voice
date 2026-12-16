@@ -2,6 +2,43 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF32: a live record is filtered with its compartment's own personal filter too (2026-12-16, lane: V1)
+
+- **Who:** V9 (Teo) wrote the brief (`76675fe5`) and stopped on a gate hold. `job next` then handed the card to
+  V1 (Mimi), who continued on `lane-v1/vf32`, cut from `lane-v9/vf32`'s tip.
+- **The brief changed before the build (`d4922b3f`).** V9's version filtered a live record with the
+  compartment's override alone. A compartment override *replaces* the member-wide `personal` pattern
+  (`mining_filter`), and `similar --corpus state/decisions-live.jsonl` reads the mined file with no second
+  filter. So under a narrower override, that version would have kept a record the member-wide filter drops
+  today. The amended brief drops a live record when either filter matches. A live line names its own
+  compartment, so this miner fails closed.
+- **The change (`dfeeaa2a`, Codex):** two lines in `mine_live`. The member-wide check runs first, unchanged. The
+  compartment check runs only when that check kept the record and the member has a map. One new test,
+  `Compartments.test_mine_live_filters_a_record_with_its_compartments_own_personal_filter`, covers six steps: the
+  override drops a record, removing the override keeps output byte for byte, a member with no map, and the
+  member-wide filter still applying under a narrower override.
+- **Fix-up 1 (`cee17c2b`, Codex):** the Verifier's should-fix. `merge` re-filters live records with the member-wide
+  filter only, so an override tightened after a mine reaches them at the next `sources mine`. The `merge`
+  docstring now says so. The behaviour change is filed as VF73 (`EPFj61FT`, Backlog, blocked by VF32).
+- **Verified (measured):**
+  - Red on its assertion without the code change: `dropped 1 personal records` was not found, and the miner kept 2.
+  - Green after it: the 3 `mine_live` tests pass.
+  - The whole `tests.crew_decisions_test` suite: 377 tests, OK, 8 skipped, in 1,389 s, run serially at load1
+    about 20.
+  - V9's override-only version fails step 6: the miner kept 1 where the test expects 0.
+  - `mutate-check.sh`, three mutants, all KILLED: the compartment check disabled; the member-wide check removed; the
+    override swapped for the member-wide pattern.
+- **Security review** (an Agent sub-task, on `git diff origin/main...HEAD` at `dfeeaa2a`: 3 files, +128): no
+  findings. One older low note, outside this diff: a live line's `compartment` is not checked against its
+  `work` folder. Here that can only make filtering stricter, but `similar --compartment` could still list the
+  record under the compartment the line names. Not filed.
+- **Verifier** (Fable, first pass on this branch, at `dfeeaa2a`): `PASS-WITH-SHOULD-FIX`. She ran a
+  differential test of HEAD against `origin/main`'s script on 37 live lines: odd `compartment` values, with a map
+  and without one. Both versions gave the same output. Her should-fix is fix-up 1 above; it adds 2 lines in a
+  file she saw, so her pass holds.
+- **Not verified:** the full `ci-local.sh` (the land runs it), and a test for a `compartment` value that is not in
+  the map (the differential run covered it; no committed test does).
+
 ## VF71: the crew_decisions test children get a 300-second base limit (2026-12-16, lane: V9)
 
 - **Why:** VF60's land attempt 2 on Teo (load1 about 23 on 12 cores) went red in its first step: a `mine` child of
