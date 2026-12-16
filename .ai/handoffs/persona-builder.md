@@ -8,7 +8,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   `8c6bd291` (the slice), `908e8e63` (the fix-up 2 brief) and `2f2de137` (fix-up 2), then rebased onto PG3a (`b4dcf8f3`)
   as `lane-v2/VL1.5-rebased`: `2a4d8ddb`, `19db23b7`, `8ebdc8a5` and `2113ce16`, each with the same patch-id, so every
   measurement below taken at an old sha holds at its rebased twin. Then this record and the SECURITY.md correction.
-  Code written by Codex; the SECURITY.md correction in the record commit is Claude's.
+  Code written by Codex; the SECURITY.md correction in the record commit is Claude's. Rebased again onto VF71, VF68
+  and VF60 (`2c19f041`) as `lane-v2/VL1.5-r2`: `8019880b`, `43feab0b`, `cefd6e06` and `92692dd3`, the same
+  patch-ids again (see *Second rebase* below).
 - **What it does:**
   1. For a sandboxed sign-in launch on Linux, Voice listens on its own `callback-<pid>-<n>.sock` (0600, made through
      the folder descriptor like VL1.4's egress socket). The starter forks a callback bridge inside, after the
@@ -70,6 +72,18 @@ One record per slice, newest first. Paraphrase only; no real person.
   critical finding; two info notes were taken here (the sentence count, the rebased shas), and one, that a child can
   probe which abstract socket names exist in the host's namespace by a failed `bind`, is reasoned and not run. It was
   added to card `kssglAzd`, whose planned fix closes it too.
+- **Second rebase and delta checks (2026-12-16, run `awna-work/2026-12-16T081953-0500-r2`):** the first land of
+  `lane-v2/VL1.5-rebased` passed its full gate but lost the push race to VF68, so the work was rebased onto voice main
+  `2c19f041` (VF71, VF68, VF60). Only this record conflicted (both sides kept, VL1.5 on top). The four code and brief
+  commits kept their patch-ids (`git range-diff`: `=`); the first record commit is now `4e4031e9` (was `3fe57cfa`).
+  This time the two sides share one code file, `builder/agent/src/claude.rs`: VF68's one-line `session.start(REACH, …)`
+  on the tool-less call path, a separate hunk that merged cleanly; VL1.5's sign-in path never reaches `Session`,
+  `Reach` or the ledger (grep both ways). Delta Verifier (Opus) on `a3c7248e`: PASS-WITH-SHOULD-FIX, the should-fix
+  being this record's stale shas (taken here). She measured on the build server: `cargo check --all-targets` of
+  `voice-agent` and `voice-api` and `cargo test -p voice-agent` exit 0 (350 passed, 1 ignored), and with
+  `VOICE_REQUIRE_SANDBOX=1` `callback_linux` 1 passed and `launch` 32 passed, not skipped; on a Mac, `cargo test -p
+  voice-agent` (368 passed) and `cargo clippy --all-targets -p voice-agent -p voice-api -- -D warnings` exit 0.
+  Security review (Opus, the full `origin/main...HEAD` diff, 9 files, +1557 -58): no findings.
 - **Not verified:** a real sign-in with Claude Code through the sandbox (needs a person at the browser: owed to
   VL3.4 or the tester's walk, VL4.2); which `authMethod` Claude Code reports after a keyless Console sign-in
   (`sign_in_status` accepts only `api_key` for Console; if the profile reports something else, Voice would call a
