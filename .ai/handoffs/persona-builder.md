@@ -2,6 +2,31 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF71: the crew_decisions test children get a 300-second base limit (2026-12-16, lane: V9)
+
+- **Why:** VF60's land attempt 2 on Teo (load1 about 23 on 12 cores) went red in its first step: a `mine` child of
+  `Compartments.test_filter_override_grid_only_adds_its_own_records` ran past its 114.6 s limit
+  (`subprocess.TimeoutExpired`). VF60 touches neither file.
+- **Measured:** at load1 about 11 the same test's four `mine` children took 5.0, 7.0, 7.2 and 6.6 s (limit 60 s).
+  The suite's green runs took 285 to 391 s; the red one took 2,173 s. So the child slowed 16 times or more while
+  load1 over cores read 1.9: the load average misses what slows it (memory pressure; Teo's resource gate read
+  `vm-pressure` throughout), and no stretch on it can be trusted to hold.
+- **What:** `subprocess_timeout()`'s default base goes from 60 to 300 s; the load stretch and the 10x cap stay, so a
+  hung child still fails (300 s idle, at most 3,000 s). `LoadProofTiming` pins the new values. No call site changed.
+- **Commits:** the brief (`plans/briefs/VF71-child-time-limit.md`), the test change, this record.
+- **Who built it:** Claude-direct (V9): Codex's tool host timed out on Teo (`gRPC code-mode host timed out waiting
+  for session opening response`), as in the runs before.
+- **Verified:** red first (`LoadProofTiming`: 4 failures on the new values, `60 != 300` and alike), then green.
+  Mutants by `mutate-check.sh`, all killed and the file restored: the base back to 60 (4 failures), the cap at 100x
+  (1), the stretch dropped (2). The live proof is this land's check: the whole `crew_decisions` suite at Teo's
+  current load (load1 22 to 24 when it started, the condition that turned VF60 red).
+- **Gate (test-only, V-Q19):** the `crew_decisions` suite with `VOICE_REQUIRE_PARITY=1 VOICE_REQUIRE_SANDBOX=1`,
+  `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`, run by `direct-to-main.sh land
+  --check`. Security review (Agent sub-task, Opus, `git diff origin/main...HEAD`, 2 files): no critical, high or
+  medium. Two lows accepted: a real hang now fails after 300 s (up to 3,000 s at the cap) rather than 60 s, a
+  slower red but never a masked one; the brief names the Mac and the card id, as earlier briefs and this file do.
+  Verifier: no, per the card (test harness only).
+
 ## VF68: Claude Code's spend no longer stops calls to the person's own machines (2026-12-16, lane: V1)
 
 - **Why:** a should-fix from PG1a's Verifier, outside PG1a's diff. `Session::start` refused every call with the
