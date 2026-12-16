@@ -115,3 +115,23 @@ pub(crate) fn valid_server_model(model: &str) -> bool {
             b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'/' | b'@')
         })
 }
+
+/// The dated consent shared by command and hosted providers.
+pub(crate) fn valid_date(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return false;
+    }
+    let year = date[..4].parse::<u32>().unwrap_or(0);
+    let month = date[5..7].parse::<u32>().unwrap_or(0);
+    let day = date[8..].parse::<u32>().unwrap_or(0);
+    let days = voice_ingest::dates::days_in_month(i64::from(year), i64::from(month));
+    year >= 2000 && (1..=12).contains(&month) && day > 0 && i64::from(day) <= days
+}

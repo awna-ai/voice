@@ -91,6 +91,56 @@ fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }
 
+/// Parse the shared DNS/IP authority grammar without widening either provider's URL rules.
+pub(crate) fn parse_authority<'a>(
+    authority: &'a str,
+    message: &str,
+) -> Result<(String, Option<&'a str>, Option<IpAddr>)> {
+    let bad_url = || invalid(message);
+    let (host, port, ip) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, suffix) = rest.split_once(']').ok_or_else(bad_url)?;
+        let ip = host.parse::<std::net::Ipv6Addr>().map_err(|_| bad_url())?;
+        let port = if suffix.is_empty() {
+            None
+        } else {
+            Some(suffix.strip_prefix(':').ok_or_else(bad_url)?)
+        };
+        (format!("[{ip}]"), port, Some(IpAddr::V6(ip)))
+    } else {
+        let (host, port) = authority
+            .split_once(':')
+            .map_or((authority, None), |(h, p)| (h, Some(p)));
+        if host.is_empty()
+            || host.len() > 253
+            || !host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err(bad_url());
+        }
+        let ip = if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            Some(IpAddr::V4(host.parse::<Ipv4Addr>().map_err(|_| bad_url())?))
+        } else {
+            None
+        };
+        (host.to_ascii_lowercase(), port, ip)
+    };
+    if port.is_some_and(|port| {
+        port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().ok().filter(|p| *p > 0).is_none()
+    }) {
+        return Err(bad_url());
+    }
+    Ok((host, port, ip))
+}
+
 impl Server {
     pub fn new(url: &str, model: &str, network: bool) -> Result<Server> {
         let bad_url = || invalid(text::BAD_SERVER_URL);
@@ -108,47 +158,7 @@ impl Server {
             .or_else(|| url.strip_prefix("https://").map(|a| ("https", a)))
             .ok_or_else(bad_url)?;
         let authority = authority.strip_suffix('/').unwrap_or(authority);
-        let (host, port, ip) = if let Some(rest) = authority.strip_prefix('[') {
-            let (host, suffix) = rest.split_once(']').ok_or_else(bad_url)?;
-            let ip = host.parse::<std::net::Ipv6Addr>().map_err(|_| bad_url())?;
-            let port = if suffix.is_empty() {
-                None
-            } else {
-                Some(suffix.strip_prefix(':').ok_or_else(bad_url)?)
-            };
-            (format!("[{ip}]"), port, Some(IpAddr::V6(ip)))
-        } else {
-            let (host, port) = authority
-                .split_once(':')
-                .map_or((authority, None), |(h, p)| (h, Some(p)));
-            if host.is_empty()
-                || host.len() > 253
-                || !host.split('.').all(|label| {
-                    !label.is_empty()
-                        && label.len() <= 63
-                        && !label.starts_with('-')
-                        && !label.ends_with('-')
-                        && label
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                })
-            {
-                return Err(bad_url());
-            }
-            let ip = if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-                Some(IpAddr::V4(host.parse::<Ipv4Addr>().map_err(|_| bad_url())?))
-            } else {
-                None
-            };
-            (host.to_ascii_lowercase(), port, ip)
-        };
-        if port.is_some_and(|port| {
-            port.is_empty()
-                || !port.bytes().all(|b| b.is_ascii_digit())
-                || port.parse::<u16>().ok().filter(|p| *p > 0).is_none()
-        }) {
-            return Err(bad_url());
-        }
+        let (host, port, ip) = parse_authority(authority, text::BAD_SERVER_URL)?;
         if ip.is_some_and(|ip| {
             !if network {
                 own_network(ip)
@@ -211,18 +221,19 @@ impl Server {
 }
 
 #[derive(Debug)]
-struct NotOwnNetwork;
+pub(crate) struct NotOwnNetwork;
 impl std::fmt::Display for NotOwnNetwork {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(text::SERVER_NOT_OWN)
     }
 }
 impl std::error::Error for NotOwnNetwork {}
-#[derive(Debug)]
-struct OwnNetworkOnly {
-    network: bool,
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum NetworkScope {
+    Own { network: bool },
+    Hosted { https: bool },
 }
-impl Resolver for OwnNetworkOnly {
+impl Resolver for NetworkScope {
     fn resolve(
         &self,
         uri: &ureq::http::Uri,
@@ -230,12 +241,12 @@ impl Resolver for OwnNetworkOnly {
         timeout: NextTimeout,
     ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
         let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if addresses.iter().all(|address| {
-            if self.network {
-                own_network(address.ip())
-            } else {
+        if addresses.iter().all(|address| match self {
+            Self::Own { network: true } => own_network(address.ip()),
+            Self::Own { network: false } | Self::Hosted { https: false } => {
                 this_computer(address.ip())
             }
+            Self::Hosted { https: true } => true,
         }) {
             Ok(addresses)
         } else {
@@ -243,7 +254,30 @@ impl Resolver for OwnNetworkOnly {
         }
     }
 }
+// Keep the existing resolver characterization tests on their original interface.
+#[cfg(test)]
+#[derive(Debug)]
+struct OwnNetworkOnly {
+    network: bool,
+}
+#[cfg(test)]
+impl Resolver for OwnNetworkOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+        NetworkScope::Own {
+            network: self.network,
+        }
+        .resolve(uri, config, timeout)
+    }
+}
 fn agent(timeout: Duration, network: bool) -> ureq::Agent {
+    scoped_agent(timeout, NetworkScope::Own { network })
+}
+pub(crate) fn scoped_agent(timeout: Duration, scope: NetworkScope) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -252,11 +286,7 @@ fn agent(timeout: Duration, network: bool) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(10).min(timeout)))
         .user_agent(format!("voice/{}", voice_core::VERSION))
         .build();
-    ureq::Agent::with_parts(
-        config,
-        DefaultConnector::default(),
-        OwnNetworkOnly { network },
-    )
+    ureq::Agent::with_parts(config, DefaultConnector::default(), scope)
 }
 fn transport_error(error: ureq::Error, timeout: Duration, network: bool) -> (&'static str, Error) {
     match error {
@@ -383,11 +413,14 @@ impl SelfHosted {
         if response.status() != 200 {
             return Err(("error", invalid(text::SERVER_FAILED)));
         }
-        judge(&bytes)
+        judge(&bytes, text::SERVER_FAILED)
     }
 }
-fn judge(bytes: &[u8]) -> std::result::Result<(Usage, Value), (&'static str, Error)> {
-    let failed = |outcome| (outcome, invalid(text::SERVER_FAILED));
+pub(crate) fn judge(
+    bytes: &[u8],
+    message: &str,
+) -> std::result::Result<(Usage, Value), (&'static str, Error)> {
+    let failed = |outcome| (outcome, invalid(message));
     let body: Value = serde_json::from_slice(bytes).map_err(|_| failed("unreadable"))?;
     let choice = &body["choices"][0];
     let message = &choice["message"];

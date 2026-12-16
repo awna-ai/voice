@@ -10,6 +10,7 @@ pub mod console_key;
 pub mod egress;
 pub mod grants;
 pub mod guard;
+pub mod hosted;
 pub mod ledger;
 pub mod provider;
 pub mod reader;
@@ -17,3 +18,6 @@ pub mod sandbox;
 pub mod self_hosted;
 pub mod spawn;
 pub mod text;
+
+#[cfg(feature = "test-stubs")]
+mod test_store;

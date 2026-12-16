@@ -64,24 +64,6 @@ struct Saved {
 fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }
-fn valid_date(date: &str) -> bool {
-    let bytes = date.as_bytes();
-    if bytes.len() != 10
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || !bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-    {
-        return false;
-    }
-    let year = date[..4].parse::<u32>().unwrap_or(0);
-    let month = date[5..7].parse::<u32>().unwrap_or(0);
-    let day = date[8..].parse::<u32>().unwrap_or(0);
-    let days = voice_ingest::dates::days_in_month(i64::from(year), i64::from(month));
-    year >= 2000 && (1..=12).contains(&month) && day > 0 && i64::from(day) <= days
-}
 
 impl OwnCommand {
     pub fn new(
@@ -148,7 +130,7 @@ impl OwnCommand {
             "third-party" => {
                 let date =
                     consented_on.ok_or_else(|| invalid(text::COMMAND_THIRD_PARTY_CONSENT))?;
-                if !valid_date(date) {
+                if !crate::provider::valid_date(date) {
                     return Err(invalid(text::COMMAND_CONSENT_DATE));
                 }
                 Reach::ThirdParty

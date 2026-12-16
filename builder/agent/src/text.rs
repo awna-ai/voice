@@ -671,3 +671,49 @@ mod sentence_tests {
         assert_eq!(super::sentence_start(""), "");
     }
 }
+
+pub const BAD_HOSTED_URL: &str = "A hosted AI service's address looks like https://api.example.com or https://api.example.com/openai: https, a computer's name, and an optional path, with nothing after it.";
+pub const BAD_HOSTED_MODEL: &str = "A hosted model's name starts with a letter or digit, may contain . _ - : / or @, and is at most 128 characters; give the name your service lists.";
+pub const HOSTED_NOT_HTTPS: &str = "Nothing was sent. A hosted AI service's address must start with https://, unless it's on this computer.";
+pub const HOSTED_CONSENT: &str =
+    "A hosted AI service gets your records, so Voice needs the date you agreed to send them there.";
+pub const HOSTED_CONSENT_DATE: &str = "Voice couldn't read the date you agreed to use your hosted AI service; give a real date as YYYY-MM-DD.";
+pub const HOSTED_NO_KEY: &str = "No key is saved for this assistant's hosted AI service. Save one with `voice provider hosted set`, then try again.";
+pub const HOSTED_KEY_SHAPE: &str = "That key must be 1 to 1024 visible ASCII characters without spaces or line breaks; copy your hosted AI service's key again.";
+pub const HOSTED_KEY_REFUSED: &str = "Your hosted AI service didn't accept the saved key. Check the key, save it again, then try again.";
+pub const HOSTED_KEY_NOT_KEPT: &str = if cfg!(target_os = "macos") {
+    "Voice couldn't keep your hosted AI service's key in this Mac's Keychain; unlock the Keychain, then try again."
+} else {
+    "Voice couldn't keep your hosted AI service's key in this computer's keyring; check the keyring is running and unlocked, then try again."
+};
+pub const HOSTED_KEY_UNREADABLE: &str = if cfg!(target_os = "macos") {
+    "Voice couldn't read your hosted AI service's key from this Mac's Keychain; unlock the Keychain, then try again."
+} else {
+    "Voice couldn't read your hosted AI service's key from this computer's keyring; check the keyring is running and unlocked, then try again."
+};
+pub const HOSTED_KEY_NOT_FORGOTTEN: &str = if cfg!(target_os = "macos") {
+    "Voice couldn't remove your hosted AI service's key from this Mac's Keychain; unlock the Keychain, then try removing it again."
+} else {
+    "Voice couldn't remove your hosted AI service's key from this computer's keyring; check the keyring is running and unlocked, then try removing it again."
+};
+pub const HOSTED_UNREACHABLE: &str = "Voice couldn't reach your hosted AI service; check its address and your connection, then try again.";
+pub const HOSTED_FAILED: &str = "Your hosted AI service couldn't finish this step; check it answers you and has the model available, then try again.";
+pub const HOSTED_STOPPED: &str =
+    "Voice stopped before asking your hosted AI service, as you asked.";
+pub fn hosted_cut_off(minutes: u64) -> String {
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    format!(
+        "Your hosted AI service was still working on this step after {minutes} {unit}, so Voice stopped waiting; try again with a smaller step."
+    )
+}
+pub fn hosted_no_model(model: &str) -> String {
+    format!(
+        "Your hosted AI service answers but doesn't list the model {model}; give the name the service lists."
+    )
+}
+pub fn hosted_damaged(path: &Path) -> String {
+    format!(
+        "The hosted AI service settings saved at {} can't be read, so Voice won't use them; set them again with `voice provider hosted set`, or remove them with `voice provider hosted remove`.",
+        path.display()
+    )
+}

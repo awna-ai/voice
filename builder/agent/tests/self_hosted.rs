@@ -4,15 +4,9 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
-    io::{Read, Write},
     net::TcpListener,
     os::unix::fs::PermissionsExt,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread,
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 use voice_agent::{
@@ -198,121 +192,10 @@ fn provider_reports_the_server_model_and_claude_keeps_the_asked_model() {
     assert_eq!(stub.claude().model("sonnet"), "sonnet");
 }
 
-#[derive(Debug)]
-struct Request {
-    method: String,
-    path: String,
-    headers: String,
-    body: Value,
-}
-struct HttpServer {
-    url: String,
-    requests: mpsc::Receiver<Request>,
-    stop: Arc<AtomicBool>,
-    worker: Option<thread::JoinHandle<()>>,
-}
 impl HttpServer {
-    fn new(status: u16, body: String, headers: String, respond: bool) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
-        let (tx, requests) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let worker = thread::spawn(move || {
-            while !stopped.load(Ordering::SeqCst) {
-                let (mut socket, _) = match listener.accept() {
-                    Ok(found) => found,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
-                        continue;
-                    }
-                    Err(error) => panic!("accept: {error}"),
-                };
-                socket.set_nonblocking(false).unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut bytes = Vec::new();
-                let end = loop {
-                    let mut byte = [0];
-                    if socket.read_exact(&mut byte).is_err() {
-                        return;
-                    }
-                    bytes.push(byte[0]);
-                    if bytes.ends_with(b"\r\n\r\n") {
-                        break bytes.len();
-                    }
-                };
-                let head = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
-                let length = head
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("content-length:")
-                            .and_then(|v| v.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                let mut payload = vec![0; length];
-                socket.read_exact(&mut payload).unwrap();
-                let mut line = head[..end].split_whitespace();
-                tx.send(Request {
-                    method: line.next().unwrap().into(),
-                    path: line.next().unwrap().into(),
-                    headers: head,
-                    body: if payload.is_empty() {
-                        Value::Null
-                    } else {
-                        serde_json::from_slice(&payload).unwrap()
-                    },
-                })
-                .unwrap();
-                if !respond {
-                    while !stopped.load(Ordering::SeqCst) {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    return;
-                }
-                let response = format!(
-                    "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(response.as_bytes());
-            }
-        });
-        Self {
-            url,
-            requests,
-            stop,
-            worker: Some(worker),
-        }
-    }
-    fn replying(status: u16, body: Value) -> Self {
-        Self::new(status, body.to_string(), String::new(), true)
-    }
-    fn silent() -> Self {
-        Self::new(200, String::new(), String::new(), false)
-    }
     fn provider(&self) -> SelfHosted {
         SelfHosted::new(Server::new(&self.url, "qwen3:8b", false).unwrap())
     }
-    fn request(&self) -> Request {
-        self.requests.recv_timeout(Duration::from_secs(3)).unwrap()
-    }
-    fn no_request(&self) {
-        assert!(matches!(
-            self.requests.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-    }
-}
-impl Drop for HttpServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.worker.take().unwrap().join().unwrap();
-    }
-}
-fn answer() -> Value {
-    json!({"choices":[{"message":{"content":"{\"labels\":[\"scope\"]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":7}})
 }
 fn ask(server: &SelfHosted, home: &Scratch) -> Result<Reply> {
     Guard::new(vec![server], Ceilings::defaults())

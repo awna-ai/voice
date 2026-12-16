@@ -53,69 +53,11 @@ fn store(_home: &Path) -> impl TokenStore {
 
 #[cfg(feature = "test-stubs")]
 fn store(home: &Path) -> impl TokenStore {
-    TestStore(home.join(".voice-test-claude-console-key"))
-}
-
-#[cfg(feature = "test-stubs")]
-struct TestStore(std::path::PathBuf);
-
-#[cfg(feature = "test-stubs")]
-impl TokenStore for TestStore {
-    fn load(&self) -> Result<Option<Secret>> {
-        use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&self.0)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(invalid(text::KEY_UNREADABLE)),
-        };
-        if !file
-            .metadata()
-            .map_err(|_| invalid(text::KEY_UNREADABLE))?
-            .is_file()
-        {
-            return Err(invalid(text::KEY_UNREADABLE));
-        }
-        let mut value = String::new();
-        let read = file.take(257).read_to_string(&mut value);
-        let key = Secret::new(value);
-        read.map_err(|_| invalid(text::KEY_UNREADABLE))?;
-        Ok(Some(key))
-    }
-
-    fn save(&self, key: &Secret) -> Result<()> {
-        use std::{
-            fs::{self, OpenOptions},
-            io::Write,
-            os::unix::fs::{OpenOptionsExt, PermissionsExt},
-        };
-        let save = || -> std::io::Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(&self.0)?;
-            if !file.metadata()?.is_file() {
-                return Err(std::io::Error::other("not a regular file"));
-            }
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-            file.set_len(0)?;
-            file.write_all(key.expose().as_bytes())?;
-            file.sync_all()
-        };
-        save().map_err(|_| invalid(text::KEY_NOT_KEPT))
-    }
-
-    fn forget(&self) -> Result<()> {
-        match std::fs::remove_file(&self.0) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(invalid(text::KEY_NOT_FORGOTTEN)),
-        }
+    crate::test_store::TestStore {
+        path: home.join(".voice-test-claude-console-key"),
+        unreadable: text::KEY_UNREADABLE,
+        not_kept: text::KEY_NOT_KEPT,
+        not_forgotten: text::KEY_NOT_FORGOTTEN,
+        max_bytes: 256,
     }
 }

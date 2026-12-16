@@ -229,3 +229,127 @@ pub fn assert_launch_env(stub: &Stub, n: usize, profile: &Path) {
             .is_some_and(|value| *value == "1")
     );
 }
+
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::{Arc, atomic::AtomicBool, mpsc},
+    thread,
+};
+
+#[derive(Debug)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub headers: String,
+    pub body: Value,
+    pub raw: String,
+}
+pub struct HttpServer {
+    pub url: String,
+    requests: mpsc::Receiver<Request>,
+    stop: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl HttpServer {
+    pub fn new(status: u16, body: String, headers: String, respond: bool) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let (tx, requests) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let worker = thread::spawn(move || {
+            while !stopped.load(Ordering::SeqCst) {
+                let (mut socket, _) = match listener.accept() {
+                    Ok(found) => found,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(error) => panic!("accept: {error}"),
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let end = loop {
+                    let mut byte = [0];
+                    if socket.read_exact(&mut byte).is_err() {
+                        return;
+                    }
+                    bytes.push(byte[0]);
+                    if bytes.ends_with(b"\r\n\r\n") {
+                        break bytes.len();
+                    }
+                };
+                let raw_head = String::from_utf8(bytes).unwrap();
+                let head = raw_head.to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut payload = vec![0; length];
+                socket.read_exact(&mut payload).unwrap();
+                let mut line = head[..end].split_whitespace();
+                tx.send(Request {
+                    method: line.next().unwrap().into(),
+                    path: line.next().unwrap().into(),
+                    headers: head,
+                    raw: format!("{raw_head}{}", String::from_utf8_lossy(&payload)),
+                    body: if payload.is_empty() {
+                        Value::Null
+                    } else {
+                        serde_json::from_slice(&payload).unwrap()
+                    },
+                })
+                .unwrap();
+                if !respond {
+                    while !stopped.load(Ordering::SeqCst) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    return;
+                }
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes());
+            }
+        });
+        Self {
+            url,
+            requests,
+            stop,
+            worker: Some(worker),
+        }
+    }
+    pub fn replying(status: u16, body: Value) -> Self {
+        Self::new(status, body.to_string(), String::new(), true)
+    }
+    pub fn silent() -> Self {
+        Self::new(200, String::new(), String::new(), false)
+    }
+    pub fn request(&self) -> Request {
+        self.requests.recv_timeout(Duration::from_secs(3)).unwrap()
+    }
+    pub fn no_request(&self) {
+        assert!(matches!(
+            self.requests.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+    }
+}
+impl Drop for HttpServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.worker.take().unwrap().join().unwrap();
+    }
+}
+pub fn answer() -> Value {
+    json!({"choices":[{"message":{"content":"{\"labels\":[\"scope\"]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":7}})
+}
