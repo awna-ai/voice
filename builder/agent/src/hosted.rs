@@ -346,7 +346,7 @@ impl Provider for HostedProvider {
             return Err(invalid(text::HOSTED_STOPPED));
         }
         let key = self.key()?;
-        let started = session.start(AGENT_ID, brief.step, &self.hosted.model)?;
+        let started = session.start(REACH, AGENT_ID, brief.step, &self.hosted.model)?;
         let begun = Instant::now();
         let sent = self.send(brief, &key);
         drop(key);

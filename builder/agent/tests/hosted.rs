@@ -473,6 +473,20 @@ fn stop_and_daily_cap_prevent_requests() {
     http.no_request();
 }
 #[test]
+fn hosted_call_is_refused_past_claude_codes_daily_limit() {
+    let http = HttpServer::replying(200, answer());
+    let home = Scratch::new("hosted-daily-limit");
+    let seeded = spent_line(&local_day(fixed_time()), Cap::DEFAULT_DAILY_USD);
+    seed_ledger(&home.0, std::slice::from_ref(&seeded));
+    let p = provider(&http, &home);
+    assert_eq!(
+        ask(&p, &home).unwrap_err().to_string(),
+        text::cap_reached(Cap::DEFAULT_DAILY_USD, Cap::DEFAULT_DAILY_USD)
+    );
+    http.no_request();
+    assert_eq!(ledger(&home.0).unwrap(), format!("{seeded}\n"));
+}
+#[test]
 fn transport_and_models_limits_have_fixed_errors() {
     let http = HttpServer::silent();
     let home = Scratch::new("hosted-timeout");
