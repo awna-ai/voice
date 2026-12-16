@@ -163,6 +163,10 @@ pub fn forget_key(home: &Path, slug: &str) -> Result<()> {
         .and_then(|store| store.forget())
         .map_err(|_| invalid(text::HOSTED_KEY_NOT_FORGOTTEN))
 }
+/// Whether a key is saved; the key itself is dropped at once.
+pub fn has_key(home: &Path, slug: &str) -> Result<bool> {
+    load_key(home, slug).map(|key| key.is_some())
+}
 pub(crate) fn load_key(home: &Path, slug: &str) -> Result<Option<Secret>> {
     let key = store(home, slug)
         .and_then(|store| store.load())

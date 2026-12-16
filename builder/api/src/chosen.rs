@@ -58,6 +58,8 @@ pub(crate) fn problem(error: Problem, settings: &str) -> Failure {
         Problem::Settings(_) => failure(settings),
         Problem::NoServer => failure(NO_SERVER),
         Problem::NoCommand => failure(voice_agent::text::CHOSEN_NO_COMMAND),
+        Problem::NoHosted => failure(voice_agent::text::CHOSEN_NO_HOSTED),
+        Problem::NoHostedKey => failure(voice_agent::text::HOSTED_NO_KEY),
         Problem::Claude(error) => failure(&claude_message(error)),
     }
 }

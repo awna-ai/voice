@@ -119,6 +119,7 @@ pub enum ProviderChoice {
     ClaudeCode,
     SelfHosted,
     Command,
+    Hosted,
 }
 
 impl ProviderChoice {
@@ -127,6 +128,7 @@ impl ProviderChoice {
             Self::ClaudeCode => "claude-code",
             Self::SelfHosted => "self-hosted",
             Self::Command => "command",
+            Self::Hosted => "hosted",
         }
     }
 }
@@ -141,6 +143,7 @@ pub fn provider_choice(member: &Member) -> Option<ProviderChoice> {
             Some(ProviderChoice::SelfHosted)
         }
         Some(value) if value == ProviderChoice::Command.as_str() => Some(ProviderChoice::Command),
+        Some(value) if value == ProviderChoice::Hosted.as_str() => Some(ProviderChoice::Hosted),
         _ => None,
     }
 }
@@ -194,11 +197,11 @@ fn validate_config(value: &Value, source: &str) -> Result<()> {
     if let Some(provider) = object.get("provider")
         && !matches!(
             provider.as_str(),
-            Some("claude-code" | "self-hosted" | "command")
+            Some("claude-code" | "self-hosted" | "command" | "hosted")
         )
     {
         return Err(invalid(
-            ": provider must be \"claude-code\", \"self-hosted\" or \"command\"",
+            ": provider must be \"claude-code\", \"self-hosted\", \"command\" or \"hosted\"",
         ));
     }
     if let Some(ceilings) = object.get("ceilings") {
@@ -367,6 +370,8 @@ mod tests {
         for (value, choice) in [
             ("claude-code", ProviderChoice::ClaudeCode),
             ("self-hosted", ProviderChoice::SelfHosted),
+            ("command", ProviderChoice::Command),
+            ("hosted", ProviderChoice::Hosted),
         ] {
             member.extra.insert("provider".into(), json!(value));
             assert_eq!(provider_choice(&member), Some(choice));
@@ -379,7 +384,7 @@ mod tests {
 
     #[test]
     fn provider_accepts_each_choice_and_preserves_it() {
-        for choice in ["claude-code", "self-hosted", "command"] {
+        for choice in ["claude-code", "self-hosted", "command", "hosted"] {
             let scratch = Scratch::new();
             let path = scratch.path().join("member.json");
             let mut value = config();
@@ -409,7 +414,7 @@ mod tests {
             assert!(result.is_err(), "invalid provider was accepted");
             assert_eq!(
                 result.unwrap_err().to_string(),
-                "member config: fixture: provider must be \"claude-code\", \"self-hosted\" or \"command\""
+                "member config: fixture: provider must be \"claude-code\", \"self-hosted\", \"command\" or \"hosted\""
             );
         }
     }

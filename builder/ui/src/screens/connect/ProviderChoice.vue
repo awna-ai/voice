@@ -19,6 +19,7 @@ const cannotSave = computed(() => props.busy || loading.value || saving.value ||
   || pick.value === setting.value.chosen || (pick.value === 'self-hosted' && !setting.value.server)
   || (pick.value === 'command' && !setting.value.command))
 function name(provider: ProviderKind): string {
+  if (provider === 'hosted') return 'your hosted AI service'
   return provider === 'claude-code' ? 'Claude Code' : provider === 'command' ? 'your own command' : 'your model server'
 }
 function show(answer: ProviderSetting) {

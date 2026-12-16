@@ -5,6 +5,7 @@ pub const SPEND_OWN_SERVER: &str =
     "Your model server runs on your own machines, so this step cost nothing in fees.";
 pub const SPEND_OWN_COMMAND: &str =
     "Your own command ran this step, so Voice counted no fees for it.";
+pub const SPEND_HOSTED: &str = "Your hosted AI service ran this step. It bills you under its own terms, so Voice counted no fees for it.";
 
 /// Upper-cases the first character, leaving the rest of the words as they are.
 pub fn sentence_start(words: &str) -> String {
@@ -17,6 +18,7 @@ pub fn sentence_start(words: &str) -> String {
 
 pub const CHOSEN_NO_COMMAND: &str =
     "This assistant is set to use your own command, and none is set up for it yet.";
+pub const CHOSEN_NO_HOSTED: &str = "This assistant is set to use a hosted AI service, and none is set up for it yet. Set one up with `voice provider hosted set`, then try again.";
 pub const CHOSEN_NO_SERVER: &str = "This assistant is set to use a model server, but none is set up for it. Set one up with `voice self-hosted set`, then try again.";
 
 #[cfg(not(target_os = "macos"))]
@@ -271,6 +273,7 @@ pub fn provider_name(choice: voice_core::member::ProviderChoice) -> &'static str
         voice_core::member::ProviderChoice::ClaudeCode => "Claude Code",
         voice_core::member::ProviderChoice::SelfHosted => "your model server",
         voice_core::member::ProviderChoice::Command => "your own command",
+        voice_core::member::ProviderChoice::Hosted => "your hosted AI service",
     }
 }
 
@@ -426,6 +429,7 @@ pub const COMMAND_MODEL: &str = "Give your command a model name starting with a 
 pub const COMMAND_REACH: &str = "Set your command's reach to own-machines or third-party.";
 pub const NO_COMMAND: &str = "No command is set up for this assistant.";
 pub const NO_STATE_FOR_COMMAND: &str = "This assistant has no private folder yet, so there's nowhere to keep its command. Run `voice consent agree` first.";
+pub const SET_UP_HOSTED_FIRST: &str = "No hosted AI service is set up for this assistant yet. Set one up with `voice provider hosted set`, then choose it.";
 pub const SET_UP_COMMAND_FIRST: &str = "No command is set up for this assistant yet. Set one up with `voice provider command set`, then choose it.";
 pub const COMMAND_AGREE_NEEDED: &str = "A command that sends your records to another company needs your agreement. Add --agree to say you chose that; Voice saves today's date with it.";
 pub const COMMAND_CHOOSE_IT: &str =

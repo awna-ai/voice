@@ -2011,6 +2011,7 @@ fn closing_spend(
     match choice {
         ProviderChoice::SelfHosted => Ok(text::SPEND_OWN_SERVER.into()),
         ProviderChoice::Command => Ok(text::SPEND_OWN_COMMAND.into()),
+        ProviderChoice::Hosted => Ok(text::SPEND_HOSTED.into()),
         ProviderChoice::ClaudeCode if subscription => Ok(text::usage(session.used_today()?)),
         ProviderChoice::ClaudeCode => Ok(text::spend(
             session.spent_today()?,

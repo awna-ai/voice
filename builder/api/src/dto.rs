@@ -647,6 +647,7 @@ pub enum ProviderKind {
     ClaudeCode,
     SelfHosted,
     Command,
+    Hosted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

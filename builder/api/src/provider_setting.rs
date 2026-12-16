@@ -12,7 +12,13 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
-use voice_agent::{claude, command::OwnCommand, provider::Reach, self_hosted::Server};
+use voice_agent::{
+    claude,
+    command::OwnCommand,
+    hosted::{self, Hosted},
+    provider::Reach,
+    self_hosted::Server,
+};
 use voice_core::{
     error::Error,
     member::{ProviderChoice, provider_choice},
@@ -23,6 +29,7 @@ use voice_ingest::private;
 const READ: &str = "Voice couldn't read which AI this assistant uses. Close it and open it again.";
 const SAVE: &str = "Voice couldn't save the choice. Try again.";
 const SET_UP_COMMAND: &str = "Set up your own command for this assistant first.";
+const SET_UP_HOSTED: &str = "Set up a hosted AI service for this assistant first.";
 const SET_UP: &str = "Set up a model server for this assistant first. For now that is done in the terminal, with voice self-hosted set.";
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -31,6 +38,7 @@ fn kind(choice: ProviderChoice) -> ProviderKind {
         ProviderChoice::ClaudeCode => ProviderKind::ClaudeCode,
         ProviderChoice::SelfHosted => ProviderKind::SelfHosted,
         ProviderChoice::Command => ProviderKind::Command,
+        ProviderChoice::Hosted => ProviderKind::Hosted,
     }
 }
 
@@ -107,6 +115,16 @@ fn set_after(
                 return Err(failure(SET_UP_COMMAND));
             }
             ProviderChoice::Command
+        }
+        ProviderKind::Hosted => {
+            if Hosted::load(home, &request.slug)
+                .map_err(|_| failure(SAVE))?
+                .is_none()
+                || !hosted::has_key(home, &request.slug).map_err(|_| failure(SAVE))?
+            {
+                return Err(failure(SET_UP_HOSTED));
+            }
+            ProviderChoice::Hosted
         }
         ProviderKind::SelfHosted => {
             if Server::load(home, &request.slug)

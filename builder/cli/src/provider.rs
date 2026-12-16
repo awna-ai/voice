@@ -3,7 +3,13 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use voice_agent::{chosen, claude, command::OwnCommand, self_hosted::Server, text};
+use voice_agent::{
+    chosen, claude,
+    command::OwnCommand,
+    hosted::{self, Hosted},
+    self_hosted::Server,
+    text,
+};
 use voice_core::{
     error::{Error, Result},
     member::{ProviderChoice, provider_choice},
@@ -134,6 +140,14 @@ fn set(member_dir: &Path, choice: ProviderChoice) -> Result<()> {
             let command = OwnCommand::load(&home, &member.slug)?
                 .ok_or_else(|| Error::Invalid(text::SET_UP_COMMAND_FIRST.into()))?;
             Some(text::command(&command))
+        }
+        ProviderChoice::Hosted => {
+            Hosted::load(&home, &member.slug)?
+                .ok_or_else(|| Error::Invalid(text::SET_UP_HOSTED_FIRST.into()))?;
+            if !hosted::has_key(&home, &member.slug)? {
+                return Err(Error::Invalid(text::HOSTED_NO_KEY.into()));
+            }
+            None
         }
     };
     set_provider(member_dir, choice)?;

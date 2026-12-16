@@ -93,6 +93,12 @@ impl ClaudeTurns {
                 Problem::NoCommand => {
                     crate::text::assistant_problem(seat, voice_agent::text::CHOSEN_NO_COMMAND)
                 }
+                Problem::NoHosted => {
+                    crate::text::assistant_problem(seat, voice_agent::text::CHOSEN_NO_HOSTED)
+                }
+                Problem::NoHostedKey => {
+                    crate::text::assistant_problem(seat, voice_agent::text::HOSTED_NO_KEY)
+                }
                 Problem::Claude(error) => message(error),
             };
             let found = chosen::choose_with(home, &member, &mut || match claude
@@ -150,14 +156,13 @@ fn panel_ceilings(ceilings: &[Ceilings]) -> Ceilings {
         .reduce(|all, seat| all.narrowest(&seat))
         .unwrap_or_else(Ceilings::defaults)
 }
-/// Which saved settings a damaged-settings problem is about: the chosen command's, else the server's.
+/// Which saved settings a damaged-settings problem is about: the chosen command's or hosted
+/// API's, else the server's.
 fn settings_problem(member: &voice_core::member::Member) -> &'static str {
-    if voice_core::member::provider_choice(member)
-        == Some(voice_core::member::ProviderChoice::Command)
-    {
-        crate::text::BAD_COMMAND
-    } else {
-        crate::text::BAD_SERVER
+    match voice_core::member::provider_choice(member) {
+        Some(voice_core::member::ProviderChoice::Command) => crate::text::BAD_COMMAND,
+        Some(voice_core::member::ProviderChoice::Hosted) => crate::text::BAD_HOSTED,
+        _ => crate::text::BAD_SERVER,
     }
 }
 fn message(error: Error) -> String {

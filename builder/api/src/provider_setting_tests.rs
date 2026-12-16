@@ -94,6 +94,105 @@ fn setting_damaged_command_fails_without_changing_choice() {
     fs::remove_dir_all(home).unwrap();
 }
 
+fn hosted_kind() -> ProviderKind {
+    serde_json::from_str(r#""hosted""#).unwrap()
+}
+
+fn save_hosted_settings(home: &Path) {
+    voice_agent::hosted::Hosted::new("http://127.0.0.1:1", "invented:hosted", "2026-12-01")
+        .unwrap()
+        .save(home, "wren")
+        .unwrap();
+}
+
+fn save_hosted_key(home: &Path) {
+    voice_agent::hosted::save_key(
+        home,
+        "wren",
+        &voice_save::secret::Secret::new("invented-key-0123456789".into()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn hosted_choice_is_shown_without_calling_it() {
+    let home = fixture("hosted-show");
+    save_hosted_settings(&home);
+    save_hosted_key(&home);
+    let file = home.join(".claude/crew/wren/member.json");
+    let mut member: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    member["provider"] = "hosted".into();
+    fs::write(file, serde_json::to_vec(&member).unwrap()).unwrap();
+    let setting = show_in(
+        &home,
+        None,
+        &[],
+        SlugRequest {
+            slug: "wren".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(setting.chosen, Some(hosted_kind()));
+    assert_eq!(setting.in_use, Some(hosted_kind()));
+    assert!(!home.join(".claude/state/wren/runs.jsonl").exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn setting_hosted_requires_saved_settings_and_a_key() {
+    for (name, settings, key) in [
+        ("hosted-none", false, false),
+        ("hosted-no-key", true, false),
+        ("hosted-no-settings", false, true),
+    ] {
+        let home = fixture(name);
+        if settings {
+            save_hosted_settings(&home);
+        }
+        if key {
+            save_hosted_key(&home);
+        }
+        let file = home.join(".claude/crew/wren/member.json");
+        let before = fs::read(&file).unwrap();
+        let result = set_assistant_provider_in(
+            &home,
+            ProviderRequest {
+                slug: "wren".into(),
+                provider: hosted_kind(),
+            },
+        );
+        assert_eq!(
+            result.unwrap_err().message,
+            "Set up a hosted AI service for this assistant first.",
+            "{name}"
+        );
+        assert_eq!(fs::read(file).unwrap(), before);
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn setting_saved_hosted_preserves_the_choice() {
+    let home = fixture("hosted-set");
+    save_hosted_settings(&home);
+    save_hosted_key(&home);
+    let setting = set_assistant_provider_in(
+        &home,
+        ProviderRequest {
+            slug: "wren".into(),
+            provider: hosted_kind(),
+        },
+    )
+    .unwrap();
+    assert_eq!(setting.chosen, Some(hosted_kind()));
+    assert_eq!(setting.in_use, Some(hosted_kind()));
+    let member: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join(".claude/crew/wren/member.json")).unwrap())
+            .unwrap();
+    assert_eq!(member["provider"], "hosted");
+    fs::remove_dir_all(home).unwrap();
+}
+
 fn fixture(name: &str) -> std::path::PathBuf {
     let home = std::env::temp_dir().join(format!("voice-provider-{name}-{}", std::process::id()));
     fs::create_dir(&home).unwrap();

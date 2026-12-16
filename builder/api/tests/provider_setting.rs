@@ -111,6 +111,7 @@ fn show_reads_each_choice_and_the_server_summary_without_a_call() {
             ProviderKind::ClaudeCode => "claude-code",
             ProviderKind::SelfHosted => "self-hosted",
             ProviderKind::Command => "command",
+            ProviderKind::Hosted => "hosted",
         });
         assert_eq!(
             h.show(),
