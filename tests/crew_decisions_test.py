@@ -912,6 +912,54 @@ class FenceLinks(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.c.mac_alias(Path(value)), prefix)
 
+    def assert_no_dot_root_probe(self, probes):
+        for name, probe in probes.items():
+            for call in probe.call_args_list:
+                try:
+                    path = Path(call.args[0])
+                except (TypeError, IndexError):
+                    continue
+                if path.is_absolute() and len(path.parts) > 1 and path.parts[1].startswith("."):
+                    self.fail((name, path))
+
+    def test_dot_root_look_is_fenced_before_any_probe(self):
+        self.config["fenced"] = ["~/real"]
+        m = self.load()
+        climb = "/.." * (len(self.home.parts) + 2)
+        for value in ("/.vol/1/2/file.txt", "/.resolve/1/2", "/.nofollow/tmp", "/.hidden-root/a",
+                      str(self.home) + climb + "/.vol/1/2"):
+            with self.subTest(value=value):
+                with ExitStack() as stack:
+                    probes = self.fence_looks(stack)
+                    self.assertTrue(self.c.safe_resolve(m.compartments, value, str(self.home))[1])
+                    self.assertEqual(self.c.path_compartment(m.compartments, value, str(self.home)), "fenced")
+                self.assert_no_dot_root_probe(probes)
+
+    def test_link_into_dot_root_is_fenced_before_any_probe(self):
+        self.config["fenced"] = ["~/real"]
+        m = self.load()
+        (self.home / "door").symlink_to("/.vol/1/2", target_is_directory=True)
+        with ExitStack() as stack:
+            probes = self.fence_looks(stack)
+            self.assertTrue(self.c.safe_resolve(m.compartments, str(self.home / "door/file.txt"), str(self.home))[1])
+        self.assert_no_dot_root_probe(probes)
+
+    def test_plain_dot_folder_below_root_is_not_fenced(self):
+        self.config["fenced"] = ["~/real"]
+        m = self.load()
+        (self.home / ".config/x").mkdir(parents=True)
+        self.assertFalse(self.c.safe_resolve(m.compartments, str(self.home / ".config/x"), str(self.home))[1])
+
+    @unittest.skipUnless(sys.platform == "darwin", "/.vol exists only on macOS")
+    def test_documents_dir_by_vol_numbers_refused(self):
+        if not os.path.isdir("/.vol"):
+            self.skipTest("no /.vol on this Mac")
+        self.config["fenced"] = ["~/real"]
+        (self.home / "real/inner/note.txt").write_text("water the invented ferns\n")
+        st = os.stat(self.home / "real")
+        proc = self.cli("documents", "--dir", f"/.vol/{st.st_dev}/{st.st_ino}", "--out-dir", "out")
+        self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
+
     def test_fence_through_link_into_data_volume_refused(self):
         outside = self.data_volume_folder()
         self.config["follow"] = [str(outside.resolve())]

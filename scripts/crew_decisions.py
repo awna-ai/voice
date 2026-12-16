@@ -703,7 +703,7 @@ def lexical_fences(c, cwd):
     return cached
 
 
-def walk_resolve(path, roots, *, may_follow=None, looked=None):
+def walk_resolve(path, roots, *, may_follow=None, looked=None, dot_root=False):
     """Resolve links, checking the next component before any filesystem probe."""
     prefix = Path(path.anchor)
     remaining = list(path.parts[1:])
@@ -718,6 +718,9 @@ def walk_resolve(path, roots, *, may_follow=None, looked=None):
                 return prefix, True
             continue
         candidate = prefix / name
+        # /.vol, /.resolve and /.nofollow name a folder by other means, so no fence spelling can match it.
+        if dot_root and len(prefix.parts) == 1 and name.startswith("."):
+            return candidate, True
         if matches_fence(candidate, roots):
             return candidate, True
         if looked is not None:
@@ -767,7 +770,7 @@ def safe_resolve(c, path, cwd):
     lexical = Path(os.path.abspath(raw))
     if matches_fence(lexical, lexical_fences(c, cwd)):
         return lexical, True
-    return walk_resolve(raw, fenced_forms(c, cwd))
+    return walk_resolve(raw, fenced_forms(c, cwd), dot_root=True)
 
 
 def path_forms(path, cwd, c):
