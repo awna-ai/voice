@@ -90,7 +90,7 @@ done
 echo 'ci_local_test: usage passed'
 
 python_suites='crew_decisions crew_facets crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe'
-shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh'
+shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/logger-check.sh tests/logger_check_test.sh'
 prefix='VOICE_REQUIRE_PARITY=1 '
 if [ "$(uname -s)" = Darwin ]; then prefix+='VOICE_REQUIRE_SANDBOX=1 '; fi
 cat > "$tmp/trees" <<'GOLDEN'
@@ -111,7 +111,9 @@ GOLDEN
   echo 'bash tests/install_voice_updater_test.sh'
   echo 'bash tests/ci_local_test.sh'
   echo 'bash tests/verify_main_test.sh'
+  echo 'bash tests/logger_check_test.sh'
   echo "$shellcheck_line"
+  echo 'bash scripts/logger-check.sh'
 } > "$tmp/prefix"
 cp "$tmp/prefix" "$tmp/golden"
 if [ -n "$real_cargo" ]; then
@@ -404,7 +406,7 @@ for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bo
   esac
   reset
 done
-for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json docs/examples/codex-command; do
+for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json docs/examples/codex-command scripts/logger-check.sh tests/logger_check_test.sh; do
   case_name=$path
   change "$path"
   touched
@@ -457,12 +459,20 @@ for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_te
       fi ;;
     docs/spec/*|builder/grow/tests/golden/*) expect_step 'python3 tests/growth_loop_spec_test.py' ;;
     docs/examples/*) expect_crate voice-agent ;;
+    scripts/logger-check.sh)
+      expect_step 'bash tests/logger_check_test.sh'
+      expect_step 'bash tests/crew_install_test.sh'
+      no_tests ;;
+    tests/logger_check_test.sh)
+      expect_step 'bash tests/logger_check_test.sh'
+      no_tests ;;
   esac
   reset
 done
 case_name='clean tree'
 list --tier touched --base HEAD --list
 expect_step 'bash tests/ci_local_test.sh'
+expect_step 'bash scripts/logger-check.sh'
 short_base=$(git rev-parse --short HEAD)
 if ! grep -Fx "ci-local: no changed paths since $short_base, running only the repo-wide scans" "$tmp/err" >/dev/null; then
   echo 'ci_local_test: RED clean tree: missing no-changed-paths note' >&2
@@ -503,6 +513,7 @@ change .ai/ci-local-test.md
 touched
 {
   echo "$shellcheck_line"
+  echo 'bash scripts/logger-check.sh'
   echo 'bash tests/ci_local_test.sh'
   if [ -n "$real_cargo" ]; then
     echo 'cargo fmt --check'
