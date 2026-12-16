@@ -4970,6 +4970,49 @@ class Compartments(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("fenced", proc.stderr)
 
+    def holding_folder(self):
+        root = self.h.root / "docs"
+        (root / "private").mkdir(parents=True)
+        (root / "private/note.txt").write_text("plum harbor lantern\n")
+        (root / "open.txt").write_text("open words\n")
+        (root / "public").mkdir()
+        self.config["fenced"] = [str(root / "private")]
+        self.h.write("compartments.json", self.config)
+        return root
+
+    def test_alias_spelled_look_holding_a_fence_is_refused(self):
+        root = self.holding_folder()
+        # str(root) starts with "/", so "/" + str(root) has exactly two leading slashes: Python keeps "//" as its
+        # own anchor, while three or more fold to one.
+        data = "/System/Volumes/Data" + str(root.resolve())
+        try:
+            data_same = os.path.samefile(data, root)
+        except OSError:
+            data_same = False
+        for n, look in enumerate(("/" + str(root), data)):
+            with self.subTest(look=look):
+                if look == data and not data_same:
+                    self.skipTest("the folder has no /System/Volumes/Data spelling here")
+                proc = self.h.crew(self.member, "documents", "--dir", look, "--out-dir", f"out-{n}")
+                self.assertNotEqual(proc.returncode, 0, proc.stdout)
+                self.assertIn("fenced", proc.stderr)
+                out = self.h.root / f"out-{n}"
+                for path in (out.rglob("*") if out.exists() else ()):
+                    if path.is_file():
+                        self.assertNotIn("plum harbor lantern", path.read_text())
+
+    def test_overlaps_fenced_sees_every_spelling_of_a_holding_folder(self):
+        root = self.holding_folder()
+        m = self.c.load_member(self.c.read_member(self.member))
+        for look in ("/" + str(root), "//", "/System/Volumes/Data" + str(root.resolve()),
+                     "/System/Volumes/Data", "/System/Volumes", "/System"):
+            with self.subTest(look=look):
+                self.assertTrue(self.c.overlaps_fenced(m, Path(look)))
+        public = root / "public"
+        for look in (str(public), "/" + str(public), "/System/Volumes/Data" + str(public.resolve())):
+            with self.subTest(look=look):
+                self.assertFalse(self.c.overlaps_fenced(m, Path(look)))
+
     def test_alias_into_fenced_is_never_scanned(self):
         from unittest.mock import patch
         secret = self.h.root / "secret"
