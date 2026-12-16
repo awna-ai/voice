@@ -98,6 +98,47 @@ One record per slice, newest first. Paraphrase only; no real person.
   hold), another lane V land was queued ahead, and the run had about 1 h 25 m left. The branch is
   `lane-v1/VF68-rebased` on `origin`; the card stays In Review.
 
+## VF60: with nobody watching, Voice never pushes an existing-repo save (2026-12-16, lane: V9)
+
+- **Why:** since RU2.6d1 the weekly tick saved a kept approved change through the Save button's own flow, so an
+  assistant saved to an existing repo ran that repo's `pre-push` hook (or `core.hooksPath`) on a timer, with the
+  person's git setup, and pushed every commit on its branch the remote lacked. The answer to V-Q43 (A, 2026-12-07):
+  unattended, Voice never pushes an existing-repo save. **This supersedes RU2.6d1's line that the tick saves "through
+  an Existing-repo or GitHub save"**: it now saves through a GitHub save only.
+- **What:** `builder/api/src/save.rs`: `save_if_set_up(_in)` becomes `save_unattended(_in)`, returning
+  `UnattendedSave` (`Saved`, `NotSetUp`, `LeftForSavePage`); an `Existing` record returns `LeftForSavePage` with no
+  git call and no write, and a `Github` record still goes through `save_push_in`. `builder/api/src/weekly.rs`:
+  `AfterApply::LeftForSavePage`, and the tick prints `Voice kept an approved change. Open the assistant's Save page to
+  save it.` once per kept change (the real apply records the measurement, so a later tick does not apply it again).
+  Fix-up 1 (the Verifier's should-fix): `ApprovedNext::TestsHere` gains `savePage` (an existing repo), `saves` is a
+  GitHub save only, and the Assistants page says to open the assistant's Save page instead of promising a save. The
+  Save button is unchanged. Decision in `.ai/DECISIONS.md` (2026-12-16).
+- **Commits:** `3d2e4ff` (brief, tests, code, decision), `b2483b1` (fix-up 1), this record.
+- **Who built it:** Claude-direct (Codex's tool host timed out at start on this computer, `gRPC code-mode host timed
+  out`, so she changed nothing). The brief is `plans/briefs/VF60-unattended-existing-save.md`; its header names the
+  two departures in the tests.
+- **Tests first:** the new save, weekly and waiting cases were red on their assertions before the code (an Existing
+  save returned the push flow's error; the tick reported `NoSave`; `TestsHere` reported `saves: true`). The old
+  `save_if_set_up_uses_the_existing_and_github_save_flow` used an Existing record with branch `main`, which
+  `read_record` refuses, so its Existing case compared two errors; the new test uses `persona/ari` and a git stand-in
+  that leaves a marker if it runs.
+- **Verified (Teo, under load):** `cargo test --locked -p voice-api --test save` 37 passed, `--test weekly` 57,
+  `--test waiting` 18; `pnpm -C builder/ui exec vitest run src/screens/Assistants.test.ts` 49 passed; `vue-tsc`
+  clean; `cargo clippy -p voice-api --all-targets -D warnings` and `cargo fmt --check` clean. Mutations with
+  `mutate-check.sh`, all killed: the Existing arm routed back to `save_push_in`; the sentence removed; the outcome
+  reported as `NoSave`; `save_page` matched to `Local`; the `savePage` rename removed; the page ignoring `savePage`.
+- **Security review** (sub-task, Sonnet, on `3d2e4ff`): no critical, high or medium. One low, accepted: the record
+  is read in `save_unattended_in` and again inside `save_push_in`, so a person switching a GitHub save to an existing
+  repo in the microseconds between the two reads could still run git unattended; closing it means passing the
+  matched record down into the save flow, which is more change than the risk earns (it needs the person present and
+  changing the save at that instant).
+- **Verifier:** Fable on `3d2e4ff`, PASS-WITH-SHOULD-FIX, all six claims proven; should-fix 1 taken in `b2483b1`,
+  should-fix 2 is this record's supersede line. Opus delta Verifier on `b2483b1`: PASS, no should-fix. Nits left:
+  the test name `approved_next_tests_here_and_saves_only_repo_records` now saves GitHub records only, and an
+  unreadable existing-repo record still reads as "isn't saved anywhere yet" (as before).
+- **Not verified:** the sentence reaches stderr only, as `SAVE_FAILED` does; nothing durable tells the person until
+  they open the app (V-Q43's answer, not re-asked). Not run on Mimi or Linux.
+
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
 - **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server
