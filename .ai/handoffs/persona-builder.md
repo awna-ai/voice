@@ -2,6 +2,60 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PG3a: the hosted API provider (2026-12-16, lane: V2)
+
+- **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server
+  on the person's own machines, or their own command, but not to a hosted OpenAI-compatible API with a key.
+- **What:** `builder/agent/src/hosted.rs`, by PG3's settled shape. `hosted.json` (0600, `url`, `model`,
+  `consented_on`, unknown fields refused; a dated consent is required to build or load it). The URL is `https://`
+  to any host, or `http://` only to `localhost` or a loopback literal, checked at parse time and again by the
+  resolver; an optional base path (`/openai`), and no user info, query, fragment or `%`. The key is one Keychain
+  item per assistant (`voice.hosted-api.<slug>`), with the Keychain's own shape rule, read only for a check or a
+  call and sent only as `Authorization: Bearer` (Voice's own copy zeroized; ureq's is not). `GET /v1/models` checks the model;
+  `POST /v1/chat/completions` sends the tool-less brief with the same body and reply checks as the model server
+  (shared `chat_body`, `lists_model`, `judge`): no proxy, no redirects, 16 MiB and 1 MiB caps, tool calls and a
+  non-`stop` finish refused, 401 and 403 a plain "didn't accept the saved key". Reach third party; the seal is
+  re-checked in `call` before the key is read or anything is spent. One ledger line per call at cost 0
+  (`cost_from: "hosted"`). Shared code moved, with no behaviour change: `self_hosted::parse_authority` and the
+  `NetworkScope` resolver, `provider::valid_date`, and a `test-stubs` key file store (`test_store.rs`) used by
+  `console_key` too. Nothing chooses the provider yet (PG3b), and there is no CLI or app surface (PG3c, PG3d).
+- **Briefs:** `plans/briefs/PG3a-hosted-api-provider.md`, `PG3a-fixup-2.md`. Codex wrote both; her sandbox refused
+  git's index lock and loopback sockets, so I committed and ran the socket tests. Her "red" commit (`e0917cf0`)
+  holds `todo!()` placeholder tests, a placeholder red, not an assertion red; the assertions came with the code
+  (`4f91c88a`) and are pinned by mutants instead (below).
+- **Fix-up 1** (`e79eea00`, written by Claude directly): the hosted key's macOS words said "this Mac", which
+  `tests/text.rs` refuses outside the Console key's own lines; they now say "this computer's Keychain".
+- **Fix-up 2** (`aa0791b5`, Codex): the Verifier's should-fixes. Valid-JSON bodies just over and under each cap;
+  a unit test that calls `HostedProvider::call` directly with a seal it must refuse; resolver tests for both
+  hosted scopes and the hosted words for a resolver refusal; one chat body and one model-list check shared with
+  the model server; the security review's key-shape note (the shape check now matches the Keychain's `storable`)
+  and its zeroize note; the test-only `OwnNetworkOnly` shim removed; the hosted words moved above `text.rs`'s
+  test modules.
+- **Security review** (Agent sub-task, Opus, on `e79eea00`, `git diff origin/main...HEAD`, 12 files,
+  +1538/−259): no critical, high or medium finding. Low, accepted: ureq-proto 0.6.5 hex-dumps the request head,
+  the bearer header included, at `trace!` level; it is dormant because nothing in the workspace installs a logger
+  (no `env_logger`, `tracing` subscriber, `tauri-plugin-log` or `set_logger`). Owed: compile trace out of shipped
+  builds (`log`'s `release_max_level_*` feature) or a gate check that no logger is installed; it needs a direct
+  `log` dependency, so it goes through the dependency intake, not this slice. Low, partly fixed in fix-up 2: Voice's own
+  bearer string is zeroized, but ureq's `HeaderValue` copy can't be wiped, so one unwiped copy remains, as before. Info, fixed: the key shape. Info, by design: an
+  `https://` URL may name a private address; the person sets it.
+- **Verifier:** Fable on `e79eea00`, PASS-WITH-SHOULD-FIX (recorded). All seven claims held under 69 URL bypass
+  attempts and a raw-request probe; 10 of her 14 mutants were killed, and the four that survived (both caps, the
+  seal re-check, the hosted resolver arm) became fix-up 2's tests. Her duplication should-fix was taken; nits
+  taken: the shim, the scope helper, the words' place. Nits accepted: ureq's cap is exclusive (16 MiB exactly is
+  refused, as for the model server); a port with leading zeros is kept as typed (shared with the model server,
+  older); two unit tests repeat integration assertions. Repeat pass on `aa0791b5` (Opus): PASS, every should-fix closed, three more mutants killed (the hosted resolver arm,
+  `MODELS_CAP`, the old key rule). Her nits, accepted: the zeroized bearer string is a partial wipe, because ureq's
+  `HeaderValue` copies the bytes and is never wiped (one unwiped copy before, one now); `valid_key` is a one-line
+  pass-through; one test uses `create_dir` where its sibling uses `create_dir_all`; both files declare the same caps (older).
+- **Mutants (measured, `mutate-check.sh`):** Codex's three on `4f91c88a` (http to a non-loopback host, 401/403
+  accepted, consent dropped) killed; mine on `aa0791b5`, `.limit(BODY_CAP)` and `.limit(MODELS_CAP)` to
+  `u64::MAX` and `sealed.check` ignored in `call`, all killed; Codex's hosted-resolver-accepts-all mutant killed.
+- **Tests (measured, Mimi, load ~20):** `cargo test -j 2 --locked -p voice-agent -- --test-threads=2` on
+  `aa0791b5`: 361 passed, 0 failed. Codex ran `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D
+  warnings` clean on her tree. Not yet run: the full `scripts/ci-local.sh` (it runs at the land), and
+  `--features claude-subscription`.
+
 ## PG2d: the app shows and changes your command provider (2026-12-13, lane: V1)
 
 - **Why:** plan PG, step PG2 (split into PG2a to PG2d), the last part. PG2c let the terminal set up a command,
