@@ -2055,15 +2055,31 @@ def hub_compartment(c, folder_name, compartment, records):
     return "hub-mixed" if len(routes) > 1 else next(iter(routes), compartment)
 
 
+def look_spellings(path):
+    """path, and path with a leading "//" written as one "/": Python keeps "//" as its own anchor, but the Mac
+    and Linux open //a as /a."""
+    if path.anchor == "//":
+        return path, Path("/").joinpath(*path.parts[1:])
+    return (path,)
+
+
+def fence_spellings(fence):
+    """fence, and its /System/Volumes/Data spelling: on a Mac the data volume is a second name for every folder
+    on it, and it is a mount, not a link, so no resolve turns it back."""
+    if under(fence, DATA_VOLUME):
+        return (fence,)
+    return fence, DATA_VOLUME.joinpath(*fence.parts[1:])
+
+
 def overlaps_fenced(m, root):
     if m.compartments is None:
         return False
     c = m.compartments
     if safe_resolve(c, root, os.getcwd())[1]:
         return True
-    forms = path_forms(root, os.getcwd(), c)
-    return any(
-        under(fenced, form) for fenced in fenced_forms(c, os.getcwd()) for form in forms)
+    forms = [spelling for form in path_forms(root, os.getcwd(), c) for spelling in look_spellings(form)]
+    return any(under(spelling, form) for fenced in fenced_forms(c, os.getcwd())
+               for spelling in fence_spellings(fenced) for form in forms)
 
 
 def refuse_fenced_root(m, root):
