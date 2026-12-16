@@ -40,6 +40,17 @@ One record per slice, newest first. Paraphrase only; no real person.
   Fixed in `dacb279`; the Opus delta pass on it: PASS. Her should-fixes, recorded for PG3c and
   PG3d: a Keychain read error reads as damaged settings in the panel and app wording (the CLI keeps the right
   sentence), and the new CLI, panel and Vue arms have no test of their own.
+- **Mutation checks** (2026-12-16, lane: V9, run `awna-work/2026-12-16T050014-0500-r4`): four mutants on
+  `builder/agent/src/chosen.rs`, each through `mutate-check.sh` with
+  `cargo test --locked -j 2 -p voice-agent --lib -- --test-threads=2 chosen::` (baseline 12 passed), all killed on
+  test assertions, file restored: the key check dropped (`hosted_requires_a_saved_key_and_says_so`), no settings
+  read as no key (`hosted_requires_saved_settings_and_says_so`), the hosted provider never pushed into the route
+  (`hosted_is_the_only_provider…`, `hosted_takes_only_any_consented_sources`), and the hosted branch skipped (every
+  hosted test, on `no_claude`'s panic). Log `~/.local/state/flightdeck-lane-v/pg3b-mutants-V9r4.log` on Teo.
+- **Not landed yet:** Teo's resource gate was at throttle (`vm-pressure`, one heavy process at a time) with a
+  sibling's full `ci-local.sh` already running for 3.5 hours, so this run started no land it could not see through
+  (runner contract §7, *Built but not landed*). The land's full gate still owes the `voice-cli` and
+  `voice-panel-runner` tests, clippy and the UI typecheck and tests.
 
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
