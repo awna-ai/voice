@@ -947,6 +947,36 @@ class FenceLinks(unittest.TestCase):
                          "Voice can only fence a folder it can name without /System/Volumes/Data, so move the folder "
                          "into your home folder or fence the folder the link stands in for")
 
+    def test_two_slash_link_target_in_follow_folder_still_fences(self):
+        real = self.home.resolve() / "x/real"
+        (real / "private").mkdir(parents=True)
+        (self.home / "x/L").symlink_to("/" + str(real), target_is_directory=True)  # exactly two slashes
+        self.config["follow"] = ["~/x"]
+        self.config["fenced"] = ["~/x/L/private"]
+        c = self.load().compartments
+        for path in (real / "private/notes.md", real / "private", self.home / "x/L/private/notes.md"):
+            with self.subTest(path=path):
+                self.assertIs(self.c.safe_resolve(c, path, os.getcwd())[1], True)
+        resolved, _ = self.c.walk_resolve(self.home / "x/L/private", ())
+        self.assertEqual(resolved.anchor, "/")
+        self.assertEqual(resolved, real / "private")
+
+    def test_fence_through_two_slash_link_into_data_volume_refused(self):
+        outside = self.data_volume_folder()
+        (outside / "L").unlink()
+        (outside / "L").symlink_to(
+            "//System/Volumes/Data" + str(outside.resolve() / "real"), target_is_directory=True)
+        self.config["follow"] = [str(outside.resolve())]
+        self.config["fenced"] = [str(outside / "L/a/f")]
+        with self.assertRaises(self.c.CompartmentConfigError) as caught:
+            self.load()
+        self.assertNotIsInstance(caught.exception, self.c.FenceLinkError)
+        self.assertEqual(str(caught.exception),
+                         f"compartments: the fenced folder {outside / 'L/a/f'} is reached through a link "
+                         "into /System/Volumes/Data, a second name the Mac uses for other folders; "
+                         "Voice can only fence a folder it can name without /System/Volumes/Data, so move the folder "
+                         "into your home folder or fence the folder the link stands in for")
+
     def test_home_in_data_volume_spelling_refused_before_any_look(self):
         self.require_data_volume_spelling(self.home)
         self.config["fenced"] = ["~/real/inner"]

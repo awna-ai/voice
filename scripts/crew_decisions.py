@@ -736,7 +736,8 @@ def walk_resolve(path, roots, *, may_follow=None, looked=None):
                 return candidate, True
             target = Path(os.readlink(candidate))
             if target.is_absolute():
-                prefix = Path(target.anchor)
+                # pathlib keeps exactly two leading slashes as their own anchor; the system reads them as one.
+                prefix = Path("/" if target.anchor == "//" else target.anchor)
                 remaining = list(target.parts[1:]) + remaining
             else:
                 remaining = list(target.parts) + remaining
