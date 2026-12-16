@@ -2,6 +2,34 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF37: a folder that holds a fence is refused by every spelling, not only the plain one (2026-12-16, lane: V9)
+
+- **Why:** found by VF35's Verifier. `overlaps_fenced` asked "is a fence inside this look?" with path parts only,
+  so a look that holds a fence escaped when written `/System/Volumes/Data<path>` (the Mac's data volume, a mount
+  no resolve turns back) or with exactly two leading slashes (Python keeps `//` as its own anchor). `/System`,
+  `/System/Volumes` and `/System/Volumes/Data` escaped the same way. The new CLI test reproduced it before the
+  fix: both looks exit 0 and read the fenced file. `/.nofollow` and the other root dot folders are VF38's.
+- **What:** two helpers beside `overlaps_fenced`: `look_spellings` (a `//` look is also compared as `/`) and
+  `fence_spellings` (each fence is also compared in its `/System/Volumes/Data` spelling). No new filesystem
+  probe; `safe_resolve` still runs first. With any fence set, `/System`, `/System/Volumes` and
+  `/System/Volumes/Data` are refused (fails closed; harmless off macOS).
+- **Tests first** (`Compartments`): `documents --dir` refuses the `//` and Data spellings and writes no fenced
+  text (the Data case skips where the folder has no such spelling); `overlaps_fenced` is true for seven holding
+  spellings and false for a sibling folder in plain, `//` and Data spellings. Red on their assertions first
+  (8 failures).
+- **Built Claude-direct:** Codex's tool host timed out three times with nothing written. The brief is
+  `plans/briefs/VF37-alias-look-holds-fence.md`, with its one departure noted at the top.
+- **Verified (Teo):** the two new tests and `test_fenced_document_roots`, OK. Mutations: 2 of 2 killed (no `//`
+  spelling, no Data spelling).
+- **Security review** (sub-task, Opus): no critical, high or low finding. One medium that is the same on main
+  before this change: a fence reached through a link in a `follow` folder whose target starts with exactly `//`
+  resolves to a `//`-anchored form that no look matches. It sits on the fence side (`walk_resolve`,
+  `refuse_fence_links`), so it is filed as its own card, VF69, not taken here.
+- **Verifier** (Fable): PASS, no must-fix or should-fix. About 100 looks tried against a real fence with inode
+  identity as ground truth: zero misses, no new probe, no over-refusal. Her nits taken in fix-up 1: a lower-case
+  Data spelling pinned, and a comment on `fence_spellings`' "/" anchor. Not taken: a link-to-Data look pinned in
+  the tests (the link walk is shared with the looks the existing link tests pin).
+- **Not verified:** the full `ci-local.sh` (the land runs it); a fence on a second mounted volume (none on Teo).
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
 
 - **Why:** plan PG, step PG3 (split 2026-12-15 into PG3a to PG3d). Voice could send to Claude Code, a model server

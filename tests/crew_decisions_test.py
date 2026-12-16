@@ -4787,7 +4787,8 @@ class Compartments(unittest.TestCase):
         root = self.holding_folder()
         m = self.c.load_member(self.c.read_member(self.member))
         for look in ("/" + str(root), "//", "/System/Volumes/Data" + str(root.resolve()),
-                     "/System/Volumes/Data", "/System/Volumes", "/System"):
+                     "/system/volumes/data" + str(root.resolve()), "/System/Volumes/Data", "/System/Volumes",
+                     "/System"):
             with self.subTest(look=look):
                 self.assertTrue(self.c.overlaps_fenced(m, Path(look)))
         public = root / "public"
