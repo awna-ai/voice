@@ -38,7 +38,7 @@ says() { # <case> <line>
 dir=$(fixture clean)
 if run clean 0 "$dir"; then says clean 'logger-check: no logger installed'; fi
 
-for crate in env_logger tracing-subscriber tauri-plugin-log; do
+for crate in env_logger tracing-subscriber tauri-plugin-log tui-logger; do
   dir=$(fixture "lock-$crate")
   lock_crate "$dir" "$crate"
   if run "lock $crate" 1 "$dir"; then
@@ -85,6 +85,32 @@ dir=$(fixture src-untracked)
 printf 'fn start() {\n    log::set_logger(&THING).ok();\n}\n' > "$dir/src/new.rs"
 if run 'untracked set_logger' 1 "$dir"; then
   says 'untracked set_logger' 'logger-check: src/new.rs:2 calls set_logger, which installs a logger'
+fi
+
+dir=$(fixture src-racy)
+printf 'fn start() {\n    unsafe { log::set_logger_racy(&THING) }.ok();\n}\n' > "$dir/src/racy.rs"
+git -C "$dir" add src/racy.rs
+if run 'source set_logger_racy' 1 "$dir"; then
+  says 'source set_logger_racy' 'logger-check: src/racy.rs:2 calls set_logger_racy, which installs a logger'
+fi
+
+dir=$(fixture src-unreadable)
+printf 'fn start() {\n    log::set_logger(&THING).ok();\n}\n' > "$dir/src/locked.rs"
+git -C "$dir" add src/locked.rs
+chmod 000 "$dir/src/locked.rs"
+if run 'unreadable source' 1 "$dir"; then
+  says 'unreadable source' "logger-check: couldn't read $dir/src/locked.rs"
+fi
+chmod 600 "$dir/src/locked.rs"
+
+dir=$(fixture src-newline-name)
+printf 'fn start() {\n    log::set_logger(&THING).ok();\n}\n' > "$dir/src/a
+logger-check: no logger installed
+b.rs"
+if run 'file name with newlines' 1 "$dir"; then
+  if grep -Fx 'logger-check: no logger installed' "$tmp/out" >/dev/null; then
+    red 'file name with newlines: a file name printed a line of its own'
+  fi
 fi
 
 dir=$(fixture src-near-name)
