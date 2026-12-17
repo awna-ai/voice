@@ -6442,6 +6442,17 @@ class CompartmentFilterCommands(unittest.TestCase):
         self.merge_records(records[:1], out="legacy.jsonl")
         self.assertEqual(self.rows("legacy.jsonl"), [])
 
+    def test_merge_checks_an_unstamped_string_compartment_against_its_override(self):
+        records = [self.record("list", "keep this queue", project="p-elsewhere", compartment=[]),
+                   self.record("number", "keep this queue", project="p-elsewhere", compartment=7),
+                   self.record("bare", "keep this queue", project="p-elsewhere"),
+                   self.record("mismatch", "zzoverride", project="p-elsewhere", compartment="noor",
+                               filtered_as="fleet"),
+                   self.record("own", "zzoverride", project="p-elsewhere", compartment="noor")]
+        proc = self.merge_records(records)
+        self.assertEqual([r["id"] for r in self.rows("merged.jsonl")], ["bare", "list", "number"])
+        self.assertIn("dropped 2 personal records, 0 secret records", proc.stdout)
+
     def test_merge_only_reuses_override_for_own_mined_records(self):
         config = json.loads(Path(self.member).read_text())
         config["filters"]["personal"] = "zzunrelated"
