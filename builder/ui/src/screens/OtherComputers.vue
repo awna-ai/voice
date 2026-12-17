@@ -15,7 +15,7 @@ const props = defineProps<{ assistant: Assistant }>()
 const backend = useBackend()
 const options = ref<SaveOptions>()
 const loading = ref(true)
-const action = ref<'' | 'address' | 'saveAddress' | 'invite' | 'join' | 'copy' | 'send' | 'take'>('')
+const action = ref<'' | 'address' | 'saveAddress' | 'invite' | 'join' | 'copy' | 'send' | 'take' | 'status'>('')
 const busy = computed(() => loading.value || !!action.value)
 const error = ref('')
 const copied = ref(false)
@@ -66,6 +66,17 @@ function clearMessages() {
 }
 async function readHistory() {
   history.value = await backend.radioHistoryStatus({ slug: props.assistant.slug })
+  historyError.value = ''
+}
+async function retryHistory() {
+  if (busy.value) return
+  action.value = 'status'
+  clearMessages()
+  try {
+    await readHistory()
+  } catch (failure) {
+    historyError.value = failureMessage(failure, "Voice couldn't read the history status. Try again.")
+  } finally { action.value = '' }
 }
 async function load() {
   if (action.value) return
@@ -174,6 +185,7 @@ async function takeHistory() {
     else takenLine.value = `${took} Voice turned away ${taken.refused.toLocaleString()} it couldn't use.`
   } catch (failure) {
     error.value = failureMessage(failure, "Voice couldn't take the history your other computers sent. Try again.")
+    try { await readHistory() } catch { /* keep the list already shown */ }
   } finally { action.value = '' }
 }
 async function join() {
@@ -245,18 +257,26 @@ async function join() {
         </template>
         <div v-if="builder" class="mt-4" data-test="history">
           <h3 class="mb-2">History from your other computers</h3>
-          <div v-if="historyError" class="alert alert-warning" role="alert">{{ historyError }}</div>
-          <p v-if="!history?.computers.length">None of your other computers has sent its history yet.</p>
-          <ul v-else class="list-unstyled">
-            <li v-for="computer in history.computers" :key="computer.name">{{ deliveryLine(computer) }}</li>
-          </ul>
+          <template v-if="historyError">
+            <div class="alert alert-warning" role="alert">{{ historyError }}</div>
+            <button v-if="!history" type="button" class="btn btn-link p-0 mb-2" :disabled="busy" @click="retryHistory">{{ action === 'status' ? 'Checking…' : 'Try again' }}</button>
+          </template>
+          <template v-if="history">
+            <p v-if="!history.computers.length">Voice hasn't taken any history from your other computers yet.</p>
+            <ul v-else class="list-unstyled">
+              <li v-for="(computer, index) in history.computers" :key="index">{{ deliveryLine(computer) }}</li>
+            </ul>
+          </template>
           <p v-if="takenLine">{{ takenLine }}</p>
           <button type="button" class="btn btn-outline-primary" :disabled="busy" @click="takeHistory">{{ action === 'take' ? 'Taking it…' : 'Take what they sent' }}</button>
         </div>
         <div v-else class="mt-4" data-test="history">
           <h3 class="mb-2">This computer's history</h3>
-          <div v-if="historyError" class="alert alert-warning" role="alert">{{ historyError }}</div>
-          <p>{{ sentLine }}</p>
+          <template v-if="historyError">
+            <div class="alert alert-warning" role="alert">{{ historyError }}</div>
+            <button v-if="!history" type="button" class="btn btn-link p-0 mb-2" :disabled="busy" @click="retryHistory">{{ action === 'status' ? 'Checking…' : 'Try again' }}</button>
+          </template>
+          <p v-if="history">{{ sentLine }}</p>
           <button type="button" class="btn btn-primary" :disabled="busy" @click="sendHistory">{{ action === 'send' ? 'Sending…' : "Send this computer's history" }}</button>
           <span v-if="sentNotice" class="visually-hidden" role="status">{{ sentNotice }}</span>
         </div>
