@@ -3662,8 +3662,8 @@ def cmd_merge(m, args):
     """Every input's records once, re-split as one corpus. The privacy filters run again, so a
     filter tightened since another Mac mined its corpus still applies. Records from a --train input
     (the calibration interview) always train; --rounds keeps imported splits. Neither moves the cutoff.
-    Older mines without filtered_as use the member filter, failing closed. Live records carry no filtered_as, so a
-    compartment personal override tightened since the mine reaches them at the next sources mine, not here."""
+    A record without a matching filtered_as (live records, older mines) is dropped when the member filter or, for a
+    member with a map, its compartment's own personal override matches, failing closed."""
     inputs = ([(p, "history") for p in args.inputs] + [(p, "train") for p in args.train] +
               [(p, "round") for p in args.rounds])
     if not inputs:
@@ -3683,10 +3683,12 @@ def cmd_merge(m, args):
                 duplicates += 1
                 continue
             seen.add(r["id"])
-            personal = (mining_filter(m, r["compartment"], "personal")
-                        if m.compartments is not None and isinstance(r.get("filtered_as"), str)
-                        and r["filtered_as"] == r.get("compartment") else m.personal)
-            reason = privacy(m, r, personal=personal)
+            stamped = (m.compartments is not None and isinstance(r.get("filtered_as"), str)
+                       and r["filtered_as"] == r.get("compartment"))
+            reason = privacy(m, r, personal=mining_filter(m, r["compartment"], "personal") if stamped else m.personal)
+            if (reason is None and not stamped and m.compartments is not None
+                    and isinstance(r.get("compartment"), str)):
+                reason = privacy(m, r, personal=mining_filter(m, r["compartment"], "personal"))
             if reason:
                 dropped[reason] += 1
                 continue

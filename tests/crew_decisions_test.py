@@ -2913,6 +2913,44 @@ class Compartments(unittest.TestCase):
         self.assertIn("dropped 1 personal records", proc.stdout)
         self.assertEqual(corpus.read_bytes(), b"")
 
+    def test_merge_filters_an_unstamped_record_with_its_compartments_own_personal_filter(self):
+        self.h.write("private.json", {"sources": [{"name": "live", "kind": "live", "consent": "2026-10-20"}]})
+        state = self.h.root / "state"
+        state.mkdir()
+        client = self.live_line(compartment="client", work="~/projects/client/notes/x.md",
+                                question="Move the quarry visit?")
+        work = self.live_line(timestamp="2026-10-20T11:00:00Z", question="Move the quarry visit again?")
+        work.pop("compartment", None)
+        (state / "live.jsonl").write_text("".join(json.dumps(line) + "\n" for line in (client, work)))
+        proc = self.h.crew(self.member, "sources", "mine")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("kept 2 answers", proc.stdout)
+        mined = [json.loads(row) for row in (state / "decisions-live.jsonl").read_text().splitlines()]
+        self.assertEqual([r["question"] for r in mined], [client["question"], work["question"]])
+        self.assertEqual(mined[0]["compartment"], "client")
+        self.assertTrue(all("filtered_as" not in r for r in mined))
+
+        def merged(member, out):
+            proc = self.h.crew(member, "merge", "--in", "state/decisions-live.jsonl", "--out", out)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc, [json.loads(row) for row in self.h.read(out).splitlines()]
+
+        proc, loose = merged(self.member, "loose.jsonl")
+        self.assertIn("dropped 0 personal records", proc.stdout)
+        self.assertEqual([r["question"] for r in loose], [client["question"], work["question"]])
+
+        self.config["compartments"]["client"]["filters"] = {"personal": r"\bquarry\b"}
+        self.save_config()
+        proc, tight = merged(self.member, "tight.jsonl")
+        self.assertIn("dropped 1 personal records", proc.stdout)
+        self.assertEqual([r["question"] for r in tight], [work["question"]])
+        self.assertEqual(tight[0], loose[1])
+
+        no_map = self.h.member(ADA, "no-map.json")
+        proc, unmapped = merged(no_map, "unmapped.jsonl")
+        self.assertIn("dropped 0 personal records", proc.stdout)
+        self.assertEqual(unmapped, loose)
+
     def test_mine_live_line_without_a_folder_fails_closed_only_under_fences(self):
         line = {"timestamp": "2026-10-20T10:00:00Z", "work": "notes/x.md", "kind": "escalated",
                 "category": "scope", "tier": "medium", "question": "Keep the review queue?",
