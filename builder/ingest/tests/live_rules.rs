@@ -55,12 +55,15 @@ fn unreadable() {
             "[]".into(),
             " \n".into(),
             r#"{"robin_answer":"go"}"#.into(),
+            line(json!({"question":" "})),
+            line(json!({"question":3})),
+            r#"{"question":"Ship?","robin_answer":"Go","timestamp":"2026-01-01"}"#.into(),
             line(json!({"ari_pick":" "})),
             line(json!({"timestamp":2})),
             line(json!({"timestamp":"bad"}))
         ])
         .unreadable,
-        6
+        9
     );
 }
 #[test]
@@ -88,6 +91,28 @@ fn known() {
     );
 }
 #[test]
+fn known_before_privacy() {
+    let (s, m, f) = setup();
+    let history = br#"{"kind":"question","question":"my doctor said"}"#.to_vec();
+    let known = history_questions(&[("decisions-history.jsonl".into(), history)]).unwrap();
+    let log = line(json!({"question":"my doctor said"}));
+    let mined = mine_live(&m, &f, &s.0, log.as_bytes(), &known);
+    assert_eq!((mined.known, mined.personal), (1, 0));
+}
+#[test]
+fn history_newlines() {
+    for newline in ["\r", "\r\n"] {
+        let history = [
+            r#"{"kind":"question","question":"A?"}"#,
+            r#"{"kind":"question","question":"B?"}"#,
+        ]
+        .join(newline);
+        let known =
+            history_questions(&[("decisions-history.jsonl".into(), history.into_bytes())]).ok();
+        assert_eq!(known, Some(["a?".into(), "b?".into()].into()));
+    }
+}
+#[test]
 fn privacy() {
     let mined = run(&[
         line(json!({"question":"my doctor"})),
@@ -102,7 +127,7 @@ fn privacy() {
 fn folders() {
     let mined = run(&[
         line(
-            json!({"work":"/other","fence_folder":"-a","fence_folder_resolved":"-b2","compartment":"one"}),
+            json!({"work":"/other","fence_folder":"-a","fence_folder_resolved":"-b2","compartment":"Hidden 1234"}),
         ),
         line(
             json!({"work":"/Kit","fence_folder":"BAD","fence_folder_resolved":"bad","compartment":""}),
@@ -113,11 +138,10 @@ fn folders() {
     let r = &mined.records;
     assert_eq!(r[0]["fence_folder"], "-a");
     assert_eq!(r[0]["fence_folder_resolved"], "-b2");
-    assert_eq!(r[0]["compartment"], "one");
     assert_eq!(r[1]["fence_folder"], "-kit");
     assert!(!r[1].contains_key("fence_folder_resolved"));
     assert!(!r[2].contains_key("fence_folder"));
-    assert!(r[1..].iter().all(|row| !row.contains_key("compartment")));
+    assert!(r.iter().all(|row| !row.contains_key("compartment")));
 }
 #[test]
 fn sorted() {
@@ -140,6 +164,28 @@ fn missing() {
     let (s, m, f) = setup();
     assert_eq!(mine_live_state(&m, &f, &s.0, "live").unwrap(), None);
     assert!(!s.0.join(".claude/state/ari/decisions-live.jsonl").exists());
+}
+#[test]
+fn invalid_history() {
+    let (s, m, f) = setup();
+    let path = write_private(&s.0, "ari", "live.jsonl", line(json!({})).as_bytes()).unwrap();
+    write_private(&s.0, "ari", "decisions-history.jsonl", b"not json\n").unwrap();
+    assert_eq!(
+        mine_live_state(&m, &f, &s.0, "live")
+            .unwrap_err()
+            .to_string(),
+        "decisions-history.jsonl: line 1 is not JSON"
+    );
+    assert!(!path.with_file_name("decisions-live.jsonl").exists());
+}
+#[test]
+fn exact_limit() {
+    let (s, m, f) = setup();
+    let mut log = line(json!({})).into_bytes();
+    log.resize(MAX_LIVE_BYTES as usize, b' ');
+    write_private(&s.0, "ari", "live.jsonl", &log).unwrap();
+    let mined = mine_live_state(&m, &f, &s.0, "live").unwrap().unwrap();
+    assert_eq!(mined.records.len(), 1);
 }
 #[test]
 fn oversized() {

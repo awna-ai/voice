@@ -28,17 +28,23 @@ fn python_parity() {
         br#"{"kind":"question","question":"Old?"}"#,
     )
     .unwrap();
-    let log = [
+    let mut log = [
         line(json!({"question":"Wait?","robin_answer":" Later ","work":"/Kit"})),
         line(json!({"fence_folder":"-demo"})),
+        line(json!({"fence_folder_resolved":"-demo-real"})),
+        line(json!({"question":"Café ready?","robin_answer":"Oui, déjà"})),
+        line(json!({"work":"~/Kit/../Notes"})),
+        line(json!({"timestamp":"2026-01-02T03:04:05.678+02:00"})),
         "{}".into(),
         "bad".into(),
         line(json!({"question":"old?"})),
         line(json!({"question":"my doctor"})),
         line(json!({"question":"1234567"})),
     ]
-    .join("\n");
-    let path = write_private(&s.0, "ari", "live.jsonl", log.as_bytes())
+    .join("\n")
+    .into_bytes();
+    log.extend_from_slice(b"\n\xff\xfe");
+    let path = write_private(&s.0, "ari", "live.jsonl", &log)
         .unwrap()
         .with_file_name("decisions-live.jsonl");
     let py = Command::new("python3")

@@ -261,7 +261,8 @@ fn discover_and_duplicates_across_modes_and_empty_inputs() {
         "decisions-A.jsonl",
         "decisions-interview.jsonl",
         "decisions-live.jsonl",
-        "decisions-live-from-teo.jsonl",
+        "decisions-live-from-demo.jsonl",
+        "decisions-live-studio.jsonl",
         "decisions-lively.jsonl",
         "decisions-round-b.jsonl",
         "decisions-round-a.jsonl",
@@ -276,10 +277,11 @@ fn discover_and_duplicates_across_modes_and_empty_inputs() {
         corpus::discover(&names, "decisions-out.jsonl"),
         vec![
             ("decisions-A.jsonl".into(), Mode::History),
+            ("decisions-live-studio.jsonl".into(), Mode::History),
             ("decisions-lively.jsonl".into(), Mode::History),
             ("decisions-z.jsonl".into(), Mode::History),
             ("decisions-interview.jsonl".into(), Mode::Train),
-            ("decisions-live-from-teo.jsonl".into(), Mode::Train),
+            ("decisions-live-from-demo.jsonl".into(), Mode::Train),
             ("decisions-live.jsonl".into(), Mode::Train),
             ("decisions-round-a.jsonl".into(), Mode::Round),
             ("decisions-round-b.jsonl".into(), Mode::Round)

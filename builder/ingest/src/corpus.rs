@@ -198,11 +198,11 @@ pub fn discover(names: &[String], out: &str) -> Vec<(String, Mode)> {
         .iter()
         .filter(|s| s.starts_with("decisions-") && s.ends_with(".jsonl") && s.as_str() != out)
         .map(|s| {
-            // The interview and the assistant's live logs always train, like install.sh's step 6.
+            // The interview, the assistant's live log and the live logs other computers send always train.
             let mode = if s == "decisions-interview.jsonl"
                 || s == "decisions-interview-short.jsonl"
                 || s == "decisions-live.jsonl"
-                || s.starts_with("decisions-live-")
+                || s.starts_with("decisions-live-from-")
             {
                 Mode::Train
             } else if s.starts_with("decisions-round-") {

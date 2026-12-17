@@ -1,9 +1,22 @@
-use crate::filters::Filters;
-use serde_json::{Map, Value};
+use crate::{
+    claudeai::utc,
+    filters::{Filters, Kind},
+    mine::{fence_folder, outcome, record_id, to_jsonl},
+    privacy::privacy,
+    private::{list_private, read_private, read_private_optional_at_max, write_private},
+    python::py_space,
+};
+use serde_json::{Map, Value, json};
 use std::{collections::HashSet, path::Path};
-use voice_core::{error::Result, member::Member};
+use voice_core::{
+    error::{Error, Result},
+    member::Member,
+};
 
+/// Largest live log the state reader accepts, in bytes.
 pub const MAX_LIVE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Answers kept for training and counts of skipped and dropped lines.
 #[derive(Debug, Default, PartialEq)]
 pub struct LiveMined {
     pub records: Vec<Map<String, Value>>,
@@ -14,17 +27,7 @@ pub struct LiveMined {
     pub secret: usize,
 }
 
-use crate::{
-    claudeai::utc,
-    filters::Kind,
-    mine::{fence_folder, outcome, record_id, to_jsonl},
-    privacy::privacy,
-    private::{list_private, read_private, read_private_optional_at_max, write_private},
-    python::py_space,
-};
-use serde_json::json;
-use voice_core::error::Error;
-
+/// Normalizes spacing and case for question comparisons.
 pub fn asked(text: &str) -> String {
     // Lowercase differs from Python casefold for a few letters like ß, so some repeats go unrecognised.
     text.split(py_space)
@@ -38,13 +41,17 @@ fn history(name: &str) -> bool {
     name.starts_with("decisions-") && name.ends_with(".jsonl") && name != "decisions-live.jsonl"
 }
 
+/// Collects normalized questions from history files, excluding the local live output.
 pub fn history_questions(files: &[(String, Vec<u8>)]) -> Result<HashSet<String>> {
     let mut known = HashSet::new();
     for (name, data) in files {
         if !history(name) {
             continue;
         }
-        for (i, line) in String::from_utf8_lossy(data).split('\n').enumerate() {
+        let text = String::from_utf8_lossy(data)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        for (i, line) in text.split('\n').enumerate() {
             if line.trim_matches(py_space).is_empty() {
                 continue;
             }
@@ -112,9 +119,7 @@ fn live_record(
     if let Some(s) = folder("fence_folder_resolved") {
         r.insert("fence_folder_resolved".into(), s.into());
     }
-    if let Some(s) = string("compartment") {
-        r.insert("compartment".into(), s.into());
-    }
+    // We refuse compartment maps before reading, and no filter scans compartment text before training.
     r.insert("header".into(), "".into());
     r.insert("question".into(), question.into());
     r.insert("multiSelect".into(), false.into());
@@ -129,6 +134,7 @@ fn live_record(
     Ok(r)
 }
 
+/// Filters recorded answers and sorts the kept records by timestamp and ID.
 pub fn mine_live(
     member: &Member,
     filters: &Filters,
@@ -154,12 +160,19 @@ pub fn mine_live(
             {
                 m.known += 1
             }
-            Ok(r) => match privacy(filters, &Value::Object(r.clone())) {
-                Ok(Some(Kind::Secret)) => m.secret += 1,
-                Ok(Some(Kind::Personal)) => m.personal += 1,
-                Ok(None) => m.records.push(r),
-                Err(_) => m.unreadable += 1,
-            },
+            Ok(r) => {
+                let value = Value::Object(r);
+                match privacy(filters, &value) {
+                    Ok(Some(Kind::Secret)) => m.secret += 1,
+                    Ok(Some(Kind::Personal)) => m.personal += 1,
+                    Ok(None) => {
+                        if let Value::Object(r) = value {
+                            m.records.push(r);
+                        }
+                    }
+                    Err(_) => m.unreadable += 1,
+                }
+            }
         }
     }
     fn key(r: &Map<String, Value>) -> (Option<&str>, Option<&str>) {
@@ -169,6 +182,7 @@ pub fn mine_live(
     m
 }
 
+/// Formats the two lines of counts for a live source.
 pub fn live_summary(name: &str, m: &LiveMined) -> String {
     format!(
         "{name}: kept {} answers; skipped {} with no answer from you, {} already in the history, {} unreadable lines\n{name}: dropped {} personal records, {} secret records\n",
@@ -181,6 +195,10 @@ pub fn live_summary(name: &str, m: &LiveMined) -> String {
     )
 }
 
+/// Reads live answers only from the state folder's `live.jsonl` and refuses members with a compartment map.
+/// It checks no consent, takes no state lock and never deletes `decisions-live.jsonl`.
+/// The caller must check the live source's consent, hold the state lock and remove
+/// `decisions-live.jsonl` when consent is withdrawn, as Python's `withdraw` does.
 pub fn mine_live_state(
     member: &Member,
     filters: &Filters,

@@ -120,7 +120,7 @@ Then `crate::privacy::privacy(filters, &Value::Object(record.clone()))`: `Ok(Som
 
 ### 2. `corpus::discover` (`builder/ingest/src/corpus.rs`)
 
-Every `decisions-live-*.jsonl` (for example `decisions-live-from-teo.jsonl`, PB8.7d3 writes those) is
+Every `decisions-live-*.jsonl` (for example `decisions-live-from-demo.jsonl`, PB8.7d3 writes those) is
 `Mode::Train`, as well as `decisions-live.jsonl`. Change only the `Mode::Train` condition: add
 `|| s.starts_with("decisions-live-")`. Update the comment above it in the same words' style.
 
@@ -157,7 +157,7 @@ Rule tests, one `#[test]` each:
 12. `mine_live_state` writes `decisions-live.jsonl` with mode `0o600`, also when every line was skipped
     (empty file).
 13. `live_summary` returns the exact two lines.
-14. `corpus::discover` gives `Mode::Train` for `decisions-live-from-teo.jsonl`, and still `Mode::History`
+14. `corpus::discover` gives `Mode::Train` for `decisions-live-from-demo.jsonl`, and still `Mode::History`
     for `decisions-lively.jsonl`. Extend the existing discover test in `tests/corpus_rules.rs` rather than
     starting a new one, if one lists names and modes.
 
