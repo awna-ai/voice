@@ -2,6 +2,41 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF73: merge filters an unstamped record with its compartment's own personal filter too (2026-12-17, lane: V9)
+
+- **Who:** V9 (Teo), run `awna-work/2026-12-17T152739-0500-r1`. Brief `plans/briefs/VF73-merge-compartment-override.md`.
+- **The change (`73b9dd7`, Codex):** in `cmd_merge`, a record that is not stamped (`filtered_as` a string equal to
+  its `compartment`) and has a string `compartment`, for a member with a map, is checked against that compartment's
+  `personal` override after the member-wide check keeps it: the both-filters rule `mine_live` uses since VF32. Stamped
+  records keep the override-only rule; no compartment, a non-string compartment or no map is filtered as before. The
+  docstring replaces VF32's "at the next sources mine" sentence. One new test,
+  `Compartments.test_merge_filters_an_unstamped_record_with_its_compartments_own_personal_filter`: mine two live
+  records, merge keeps both; tighten the client override, merge drops the client record and keeps the other byte for
+  byte; a member with no map keeps both.
+- **Fix-up 1 (`bd7fcb7`, Claude; Codex at her usage limit):** a surviving mutant (the string guard loosened to
+  `is not None`) passed every test, because the existing `compartment=[]` record is dropped earlier by the member
+  filter. New test `CompartmentFilterCommands.test_merge_checks_an_unstamped_string_compartment_against_its_override`:
+  a list or number compartment is kept (no crash), and a mismatched stamp and an unstamped record are dropped by the
+  override alone.
+- **Fix-up 2 (`b6fcb28`, Claude):** the Verifier's should-fix, the module help line for `merge` (wording only).
+- **Verified (measured, Teo, load1 about 20 to 24):**
+  - Red on its assertion before the code change: `dropped 1 personal records` not found (`dropped 0`).
+  - `Compartments` and `CompartmentFilterCommands`: OK (1,163 s).
+  - The whole `tests.crew_decisions_test` suite: not finished. Stopped at 53 min (the run was ending) after about
+    240 tests, all passing, none failed or errored; the land's full gate runs it.
+  - `mutate-check.sh`, four mutants, all KILLED: the override check removed (twice, against each new test), the
+    string guard loosened, the condition flipped to stamped-only.
+- **Verifier (Fable, on `73b9dd7` and `bd7fcb7`):** PASS-WITH-SHOULD-FIX, no must-fix; no loosening and no new raise.
+  Should-fix taken (fix-up 2, 1 line, so the pass holds). Nits not taken: the older test name
+  `test_merge_only_reuses_override_for_own_mined_records` still holds for its assertions; and `mine` keeps an
+  out-of-compartment message that `merge` now drops under the session compartment's override, which is the
+  fail-closed direction the docstring states.
+- **Security review** (an Agent sub-task, on `git diff origin/main...HEAD` at `73b9dd7`: 3 files, +192/-6): no
+  findings. Its older note (a stamped record is held to its override alone, and a merge input can claim a stamp) is
+  unchanged by this slice.
+- **Not landed:** a full `ci-local.sh` takes 2 to 4 h on Teo, and this run had under 1 h left. Land from
+  `lane-v9-vf73` with `direct-to-main.sh land` (the full gate).
+
 ## VF32: a live record is filtered with its compartment's own personal filter too (2026-12-16, lane: V1)
 
 - **Who:** V9 (Teo) wrote the brief (`76675fe5`) and stopped on a gate hold. `job next` then handed the card to
