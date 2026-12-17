@@ -209,7 +209,7 @@ const MESSAGE_TEXT_CHARS: usize = 4000;
 /// A local project is a folder name, limited to 255 bytes.
 const PROJECT_FOLDER_NAME_BYTES: usize = 255;
 
-fn record_id(kind: &str, session: &str, when: &str, text: &str) -> String {
+pub(crate) fn record_id(kind: &str, session: &str, when: &str, text: &str) -> String {
     // SHA-1 is only a stable record id, never a security control.
     let digest = sha1_smol::Sha1::from(format!("{session}\n{when}\n{text}"))
         .digest()
