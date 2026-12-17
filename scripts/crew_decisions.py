@@ -381,11 +381,16 @@ def key_in(key, name, *, anchored=False, prefix=False):
 
 
 def fence_encodings(path):
+    return expanded_fence_encodings(str(Path(path).expanduser()))
+
+
+@functools.lru_cache(maxsize=4096)
+def expanded_fence_encodings(path):
     """fence_encode(path), and the same folded spelling not normalized again. NFC turns ǰ's fold (j plus U+030C)
     back into ǰ, while a cwd typed J̌ keeps two characters; without NFC, ΐ and Ϊ́ spell apart. Any two names APFS
     opens as one folder share at least one of the two (a scan of every cased letter, alone and with one mark)."""
     folded = "".join(c if c.isascii() else c.casefold()
-                     for c in unicodedata.normalize("NFC", str(Path(path).expanduser())))
+                     for c in unicodedata.normalize("NFC", path))
     return fence_encode(path), re.sub(r"[^A-Za-z0-9]", "-", folded)
 
 
@@ -490,6 +495,7 @@ def dashed_prefix(spelling, head, runs=FOLDS_TO_ASCII):
 class CompartmentMap(dict):
     """Validated config with lazily resolved fence roots, private to one member."""
     _fenced_roots = None
+    _resolved_classification_roots = None
     _name_spellings = None
     _folder_spellings = None
     _stored_spellings = None
@@ -1099,6 +1105,18 @@ def fallback_compartment(c, path, cwd):
     return "p:" + project_name(encode(path))
 
 
+def classification_root(c, path, cwd):
+    """Cache configured roots only; candidate paths must always be fence-checked afresh."""
+    if not isinstance(c, CompartmentMap):
+        return safe_resolve(c, path, cwd)[0]
+    if c._resolved_classification_roots is None:
+        c._resolved_classification_roots = {}
+    key = (str(cwd), str(path))
+    if key not in c._resolved_classification_roots:
+        c._resolved_classification_roots[key] = safe_resolve(c, path, cwd)[0]
+    return c._resolved_classification_roots[key]
+
+
 def path_compartment(c, path, cwd, *, resolve=True, follow_last=True):
     if resolve:
         if follow_last:
@@ -1120,16 +1138,16 @@ def path_compartment(c, path, cwd, *, resolve=True, follow_last=True):
     if hub:
         for hub_path in hub["paths"]:
             for form in forms:
-                hub_roots = (safe_resolve(c, hub_path, cwd)[0],) if resolve else (Path(hub_path).expanduser(),)
+                hub_roots = (classification_root(c, hub_path, cwd),) if resolve else (Path(hub_path).expanduser(),)
                 for root in hub_roots:
                     if under(form, root) and len(form.parts) > len(root.parts):
                         route = hub_project_compartment(c, hub_path, form.parts[len(root.parts)])
                         if route is not None:
                             return route
     matches = [(len(root.parts), compartment) for compartment, folder in declared_folders(c)
-               for root in (((safe_resolve(c, folder, cwd)[0],) if follow_last else
-                             (safe_resolve(c, folder, cwd)[0],
-                              safe_resolve(c, folder.parent, cwd)[0] / folder.name)) if resolve else (folder,))
+               for root in (((classification_root(c, folder, cwd),) if follow_last else
+                             (classification_root(c, folder, cwd),
+                              classification_root(c, folder.parent, cwd) / folder.name)) if resolve else (folder,))
                if any(under(form, root) for form in forms)]
     if matches:
         return max(matches)[1]

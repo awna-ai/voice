@@ -4304,6 +4304,45 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(proc.returncode, 2, proc.stderr)
                 self.assertIn("compartments.garden.filters" + suffix, proc.stderr)
 
+    def test_path_compartment_resolves_configured_roots_once_per_cwd(self):
+        c = self.c.load_member(self.c.read_member(self.member)).compartments
+        folders = list(self.c.declared_folders(c))
+        hubs = c["hub"]["paths"]
+        with patch.object(self.c, "safe_resolve", wraps=self.c.safe_resolve) as resolved:
+            for cwd in (self.h.root, self.h.root / "other"):
+                for follow_last in (True, False):
+                    for i in range(12):
+                        path = Path("~/projects/work/sub").expanduser() / str(i)
+                        self.assertEqual(self.c.path_compartment(c, path, cwd,
+                                                               follow_last=follow_last), "work")
+                for root in [*hubs, *(folder for _, folder in folders)]:
+                    calls = [call for call in resolved.call_args_list
+                             if call.args == (c, root, cwd)]
+                    self.assertEqual(len(calls), 1, str(root))
+                for parent in {folder.parent for _, folder in folders}:
+                    calls = [call for call in resolved.call_args_list
+                             if call.args == (c, parent, cwd)]
+                    self.assertEqual(len(calls), 1, str(parent))
+
+    def test_fence_encodings_cache_uses_expanded_home(self):
+        with patch.object(self.c, "fence_encode", wraps=self.c.fence_encode) as encoded:
+            for home in (self.h.root / "first", self.h.root / "second"):
+                with patch.dict(os.environ, {"HOME": str(home)}):
+                    expected = self.c.fence_encodings(home / "private")
+                    self.assertEqual(self.c.fence_encodings("~/private"), expected)
+                    self.assertEqual(self.c.fence_encodings("~/private"), expected)
+            self.assertEqual(encoded.call_count, 2)
+
+    def test_cached_roots_do_not_cache_candidate_symlink_fences(self):
+        c = self.c.load_member(self.c.read_member(self.member)).compartments
+        link = self.h.root / "candidate"
+        link.symlink_to(Path("~/projects/work").expanduser())
+        path = link / "queue.md"
+        self.assertEqual(self.c.path_compartment(c, path, self.h.root), "work")
+        link.unlink()
+        link.symlink_to(Path("~/garden-club").expanduser())
+        self.assertEqual(self.c.path_compartment(c, path, self.h.root), "fenced")
+
     def test_config_and_resolvers(self):
         m = self.c.load_member(self.c.read_member(self.member))
         c = m.compartments
