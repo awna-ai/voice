@@ -4,16 +4,18 @@ import { useBackend } from '../backend'
 import { failureMessage } from '../failure'
 import { recoveryPath, recoverySentence } from '../radio-words'
 import type { Assistant } from '../types/generated/Assistant'
+import type { HistoryStatus } from '../types/generated/HistoryStatus'
 import type { Invite } from '../types/generated/Invite'
 import type { Joined } from '../types/generated/Joined'
 import type { LinkAddress } from '../types/generated/LinkAddress'
 import type { SaveOptions } from '../types/generated/SaveOptions'
+import type { SentFrom } from '../types/generated/SentFrom'
 
 const props = defineProps<{ assistant: Assistant }>()
 const backend = useBackend()
 const options = ref<SaveOptions>()
 const loading = ref(true)
-const action = ref<'' | 'address' | 'saveAddress' | 'invite' | 'join' | 'copy'>('')
+const action = ref<'' | 'address' | 'saveAddress' | 'invite' | 'join' | 'copy' | 'send' | 'take'>('')
 const busy = computed(() => loading.value || !!action.value)
 const error = ref('')
 const copied = ref(false)
@@ -26,6 +28,10 @@ const code = ref('')
 const invitation = ref<Invite>()
 const recoveryFile = ref<string | null>(null)
 const joined = ref<Joined>()
+const history = ref<HistoryStatus>()
+const historyError = ref('')
+const sentNotice = ref('')
+const takenLine = ref('')
 const builder = computed(() => options.value?.memberComputer === null)
 const hasAddress = computed(() => !!address.value?.addresses.length)
 const expiry = computed(() => {
@@ -34,18 +40,49 @@ const expiry = computed(() => {
     ? `It works once, until ${new Date(expiresAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
     : 'It works once, for a short while.'
 })
+const sentLine = computed(() => {
+  if (history.value?.pending) return `This computer's history hasn't reached the computer that builds ${props.assistant.name} yet. Choose Send this computer's history to try again.`
+  const last = history.value?.lastSent
+  if (!last) return "This computer hasn't sent its history yet."
+  const time = when(last.at)
+  return time === null ? `Last sent to ${last.to}.` : `Last sent to ${last.to}: ${time}.`
+})
+function when(at: number): string | null {
+  return Number.isFinite(at) && at > 0 ? new Date(at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : null
+}
+function count(n: number, one: string, many: string) {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`
+}
+function deliveryLine(computer: SentFrom) {
+  const records = count(computer.records, 'record', 'records')
+  const time = when(computer.at)
+  return time === null ? `${computer.name}: ${records}.` : `${computer.name}: last sent ${time}, ${records}.`
+}
 function clearMessages() {
   error.value = ''
   copied.value = false
+  sentNotice.value = ''
+  takenLine.value = ''
+}
+async function readHistory() {
+  history.value = await backend.radioHistoryStatus({ slug: props.assistant.slug })
 }
 async function load() {
   if (action.value) return
   loading.value = true
   clearMessages()
+  historyError.value = ''
   try {
     options.value = await backend.saveOptions({ slug: props.assistant.slug })
   } catch (failure) {
     error.value = failureMessage(failure, `Voice couldn't check ${props.assistant.name}. Try again.`)
+    loading.value = false
+    return
+  }
+  try {
+    await readHistory()
+  } catch (failure) {
+    historyError.value = failureMessage(failure, "Voice couldn't read the history status. Try again.")
   } finally { loading.value = false }
 }
 onMounted(load)
@@ -108,6 +145,37 @@ async function copy() {
     error.value = "Voice couldn't copy the code. Select it and copy it yourself."
   } finally { action.value = '' }
 }
+async function sendHistory() {
+  if (busy.value || builder.value) return
+  action.value = 'send'
+  clearMessages()
+  try {
+    const sent = await backend.radioSendHistory({ slug: props.assistant.slug })
+    history.value = { pending: false, lastSent: sent, computers: history.value?.computers ?? [] }
+    historyError.value = ''
+    sentNotice.value = `Sent this computer's history to ${sent.to}.`
+  } catch (failure) {
+    error.value = failureMessage(failure, "Voice couldn't send this computer's history. Try again.")
+    try { await readHistory() } catch { /* keep the status already shown */ }
+  } finally { action.value = '' }
+}
+async function takeHistory() {
+  if (busy.value || !builder.value) return
+  action.value = 'take'
+  clearMessages()
+  try {
+    const taken = await backend.radioTakeDeliveries({ slug: props.assistant.slug })
+    history.value = { pending: history.value?.pending ?? false, lastSent: history.value?.lastSent ?? null, computers: taken.computers }
+    historyError.value = ''
+    const took = `Took ${count(taken.taken, 'new delivery', 'new deliveries')}.`
+    if (taken.taken === 0 && taken.refused === 0) takenLine.value = 'Nothing new has arrived.'
+    else if (taken.refused === 0) takenLine.value = took
+    else if (taken.taken === 0) takenLine.value = `Voice turned away ${count(taken.refused, 'delivery', 'deliveries')} it couldn't use.`
+    else takenLine.value = `${took} Voice turned away ${taken.refused.toLocaleString()} it couldn't use.`
+  } catch (failure) {
+    error.value = failureMessage(failure, "Voice couldn't take the history your other computers sent. Try again.")
+  } finally { action.value = '' }
+}
 async function join() {
   if (busy.value || !hasAddress.value || !computerName.value.trim() || !code.value.trim() || builder.value) return
   action.value = 'join'
@@ -131,8 +199,8 @@ async function join() {
         <button type="button" class="btn btn-primary" :disabled="busy" @click="load">Try again</button>
       </template>
       <template v-else>
-        <p v-if="builder">Link another computer to this one. For now this only links them: {{ assistant.name }} doesn't learn from the other computer yet. Both computers need to be on your VPN, and the other one needs {{ assistant.name }} first: there, choose Make a new assistant, then Open one you saved on GitHub.</p>
-        <p v-else>Link this computer to the one that builds {{ assistant.name }}. For now this only links them: {{ assistant.name }} doesn't learn from this computer yet. Both computers need to be on your VPN.</p>
+        <p v-if="builder">Link another computer to this one. Each computer you link can send its history here, so {{ assistant.name }} learns from it too. Both computers need to be on your VPN, and the other one needs {{ assistant.name }} first: there, choose Make a new assistant, then Open one you saved on GitHub.</p>
+        <p v-else>Link this computer to the one that builds {{ assistant.name }}, then send it this computer's history, so {{ assistant.name }} learns from it too. Both computers need to be on your VPN.</p>
         <div v-if="error" class="alert alert-warning" role="alert">{{ error }}</div>
         <button v-if="!address" type="button" class="btn btn-outline-primary" :disabled="busy" @click="readAddress">{{ action === 'address' ? 'Checking…' : builder ? 'Add another computer' : 'Link this computer' }}</button>
         <template v-else>
@@ -175,6 +243,23 @@ async function join() {
           </template>
           <div v-else class="alert alert-success" role="status">This computer joined as {{ joined.computerName }}.</div>
         </template>
+        <div v-if="builder" class="mt-4" data-test="history">
+          <h3 class="mb-2">History from your other computers</h3>
+          <div v-if="historyError" class="alert alert-warning" role="alert">{{ historyError }}</div>
+          <p v-if="!history?.computers.length">None of your other computers has sent its history yet.</p>
+          <ul v-else class="list-unstyled">
+            <li v-for="computer in history.computers" :key="computer.name">{{ deliveryLine(computer) }}</li>
+          </ul>
+          <p v-if="takenLine">{{ takenLine }}</p>
+          <button type="button" class="btn btn-outline-primary" :disabled="busy" @click="takeHistory">{{ action === 'take' ? 'Taking it…' : 'Take what they sent' }}</button>
+        </div>
+        <div v-else class="mt-4" data-test="history">
+          <h3 class="mb-2">This computer's history</h3>
+          <div v-if="historyError" class="alert alert-warning" role="alert">{{ historyError }}</div>
+          <p>{{ sentLine }}</p>
+          <button type="button" class="btn btn-primary" :disabled="busy" @click="sendHistory">{{ action === 'send' ? 'Sending…' : "Send this computer's history" }}</button>
+          <span v-if="sentNotice" class="visually-hidden" role="status">{{ sentNotice }}</span>
+        </div>
         <div v-if="recoveryFile !== null" class="alert alert-warning" role="alert">{{ recoverySentence(recoveryFile) }}</div>
       </template>
     </div>

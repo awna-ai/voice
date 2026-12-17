@@ -4,6 +4,9 @@ import { assistant, button, deferred, fakeBackend, saveOptions, screen } from '.
 import type { Backend } from '../backend'
 import type { Invite } from '../types/generated/Invite'
 import type { Joined } from '../types/generated/Joined'
+import type { HistoryStatus } from '../types/generated/HistoryStatus'
+import type { Sent } from '../types/generated/Sent'
+import type { Taken } from '../types/generated/Taken'
 import OtherComputers from './OtherComputers.vue'
 import * as radioWords from '../radio-words'
 
@@ -265,10 +268,152 @@ it('renders no empty button list without an address', async () => {
 it.each([false, true])('describes linking honestly with the complete steps (member: %s)', async member => {
   const { wrapper } = await linked({}, member)
   expect(wrapper.findAll('p')[0]?.text()).toBe(member
-    ? "Link this computer to the one that builds Example. For now this only links them: Example doesn't learn from this computer yet. Both computers need to be on your VPN."
-    : "Link another computer to this one. For now this only links them: Example doesn't learn from the other computer yet. Both computers need to be on your VPN, and the other one needs Example first: there, choose Make a new assistant, then Open one you saved on GitHub.")
+    ? "Link this computer to the one that builds Example, then send it this computer's history, so Example learns from it too. Both computers need to be on your VPN."
+    : "Link another computer to this one. Each computer you link can send its history here, so Example learns from it too. Both computers need to be on your VPN, and the other one needs Example first: there, choose Make a new assistant, then Open one you saved on GitHub.")
+  expect(wrapper.text()).not.toContain("doesn't learn")
   if (!member) {
     await button(wrapper, 'Make a join code').trigger('click'); await flushPromises()
     expect(wrapper.text()).toContain("On the other computer, open Example's Save step, choose Link this computer under Your other computers, paste this code, and choose Join.")
+  }
+})
+
+const shownAt = 1800000000
+const shownTime = new Date(shownAt * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+const noHistory: HistoryStatus = { pending: false, lastSent: null, computers: [] }
+function status(overrides: Partial<HistoryStatus> = {}) { return vi.fn().mockResolvedValue({ ...noHistory, ...overrides }) }
+function section(wrapper: Awaited<ReturnType<typeof ready>>['wrapper']) { return wrapper.get('[data-test="history"]') }
+
+it('reads the history status once after the role, and sends or takes nothing on load', async () => {
+  const role = deferred<typeof saveOptions>()
+  const history = deferred<HistoryStatus>()
+  const { wrapper, backend } = await ready({ saveOptions: vi.fn().mockReturnValue(role.promise), radioHistoryStatus: vi.fn().mockReturnValue(history.promise) })
+  expect(backend.radioHistoryStatus).not.toHaveBeenCalled()
+  role.resolve(saveOptions); await flushPromises()
+  expect(backend.radioHistoryStatus).toHaveBeenCalledExactlyOnceWith({ slug: 'example' })
+  expect(wrapper.get('[role="status"]').text()).toBe('Checking Example…')
+  history.resolve(noHistory); await flushPromises()
+  expect(button(wrapper, 'Add another computer').exists()).toBe(true)
+  expect(backend.radioSendHistory).not.toHaveBeenCalled()
+  expect(backend.radioTakeDeliveries).not.toHaveBeenCalled()
+})
+it('does not read the history status when the role fails', async () => {
+  const { backend } = await ready({ saveOptions: vi.fn().mockRejectedValue(new Error('private detail')) })
+  expect(backend.radioHistoryStatus).not.toHaveBeenCalled()
+})
+it.each([false, true])('screens a history status failure and keeps the card working (member: %s)', async member => {
+  for (const [failure, shown] of [[new Error('private detail'), "Voice couldn't read the history status. Try again."], [{ message: 'Plain sentence.' }, 'Plain sentence.']] as const) {
+    const { wrapper, backend } = await ready({ radioHistoryStatus: vi.fn().mockRejectedValue(failure) }, member)
+    expect(section(wrapper).get('[role="alert"]').text()).toBe(shown)
+    expect(wrapper.text()).not.toContain('private detail')
+    await button(wrapper, member ? 'Link this computer' : 'Add another computer').trigger('click'); await flushPromises()
+    expect(backend.radioLinkAddress).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  }
+})
+it.each([
+  ['a pending send, even with an earlier one', { pending: true, lastSent: { to: 'Studio desktop', at: shownAt, bytes: 9 } }, "This computer's history hasn't reached the computer that builds Example yet. Choose Send this computer's history to try again."],
+  ['the last send', { lastSent: { to: 'Studio desktop', at: shownAt, bytes: 9 } }, `Last sent to Studio desktop: ${shownTime}.`],
+  ['no send yet', {}, "This computer hasn't sent its history yet."],
+] as const)('tells a member computer about %s', async (_, overrides, line) => {
+  const { wrapper } = await ready({ radioHistoryStatus: status(overrides) }, true)
+  expect(section(wrapper).get('h3').text()).toBe("This computer's history")
+  expect(section(wrapper).get('p').text()).toBe(line)
+})
+it.each([0, -1, NaN, Infinity])('drops a send time it cannot show: %s', async at => {
+  const { wrapper } = await ready({ radioHistoryStatus: status({ lastSent: { to: 'Studio desktop', at, bytes: 9 } }) }, true)
+  expect(section(wrapper).get('p').text()).toBe('Last sent to Studio desktop.')
+})
+it("sends this computer's history, locking every control, and announces where it went", async () => {
+  const pending = deferred<Sent>()
+  const { wrapper, backend } = await ready({ radioSendHistory: vi.fn().mockReturnValue(pending.promise) }, true)
+  await button(wrapper, "Send this computer's history").trigger('click')
+  expect(backend.radioSendHistory).toHaveBeenCalledExactlyOnceWith({ slug: 'example' })
+  expect(button(wrapper, 'Sending…').exists()).toBe(true)
+  for (const control of wrapper.findAll('button, input')) expect(control.attributes('disabled'), control.text()).toBeDefined()
+  pending.resolve({ to: 'Studio desktop', at: shownAt, bytes: 12 }); await flushPromises()
+  expect(section(wrapper).get('p').text()).toBe(`Last sent to Studio desktop: ${shownTime}.`)
+  expect(wrapper.get('[role="status"]').text()).toBe("Sent this computer's history to Studio desktop.")
+  expect(backend.radioHistoryStatus).toHaveBeenCalledTimes(1)
+})
+it('shows a refused send, then re-reads the status so a pending send shows', async () => {
+  const radioHistoryStatus = vi.fn().mockResolvedValueOnce(noHistory).mockResolvedValue({ ...noHistory, pending: true })
+  const { wrapper } = await ready({ radioHistoryStatus, radioSendHistory: vi.fn().mockRejectedValue({ message: 'Plain refusal.' }) }, true)
+  await button(wrapper, "Send this computer's history").trigger('click'); await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Plain refusal.')
+  expect(radioHistoryStatus).toHaveBeenCalledTimes(2)
+  expect(section(wrapper).get('p').text()).toBe("This computer's history hasn't reached the computer that builds Example yet. Choose Send this computer's history to try again.")
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+})
+it('screens a raw send failure and keeps the old status when the re-read fails too', async () => {
+  const radioHistoryStatus = vi.fn().mockResolvedValueOnce({ ...noHistory, lastSent: { to: 'Studio desktop', at: shownAt, bytes: 9 } }).mockRejectedValue(new Error('private detail'))
+  const { wrapper } = await ready({ radioHistoryStatus, radioSendHistory: vi.fn().mockRejectedValue(new Error('private detail')) }, true)
+  await button(wrapper, "Send this computer's history").trigger('click'); await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe("Voice couldn't send this computer's history. Try again.")
+  expect(section(wrapper).get('p').text()).toBe(`Last sent to Studio desktop: ${shownTime}.`)
+  expect(wrapper.text()).not.toContain('private detail')
+})
+it("lists each computer's last delivery on the build computer", async () => {
+  const empty = await ready()
+  expect(section(empty.wrapper).get('h3').text()).toBe('History from your other computers')
+  expect(section(empty.wrapper).get('p').text()).toBe('None of your other computers has sent its history yet.')
+  const { wrapper } = await ready({ radioHistoryStatus: status({ computers: [{ name: 'Work laptop', at: shownAt, records: 1 }, { name: 'Studio desktop', at: 0, records: 2500 }] }) })
+  expect(section(wrapper).findAll('li').map(item => item.text())).toEqual([`Work laptop: last sent ${shownTime}, 1 record.`, `Studio desktop: ${(2500).toLocaleString()} records.`])
+  expect(section(wrapper).text()).not.toContain('None of your other computers')
+  const none = await ready({ radioHistoryStatus: status({ computers: [{ name: 'Work laptop', at: 0, records: 0 }] }) })
+  expect(section(none.wrapper).get('li').text()).toBe('Work laptop: 0 records.')
+})
+it.each([
+  [{ taken: 0, refused: 0 }, 'Nothing new has arrived.'],
+  [{ taken: 1, refused: 0 }, 'Took 1 new delivery.'],
+  [{ taken: 3, refused: 0 }, 'Took 3 new deliveries.'],
+  [{ taken: 0, refused: 1 }, "Voice turned away 1 delivery it couldn't use."],
+  [{ taken: 0, refused: 2 }, "Voice turned away 2 deliveries it couldn't use."],
+  [{ taken: 2, refused: 1 }, "Took 2 new deliveries. Voice turned away 1 it couldn't use."],
+  [{ taken: 1, refused: 4 }, "Took 1 new delivery. Voice turned away 4 it couldn't use."],
+] as const)('takes what the other computers sent: %o', async (counts, line) => {
+  const pending = deferred<Taken>()
+  const { wrapper, backend } = await ready({ radioTakeDeliveries: vi.fn().mockReturnValue(pending.promise) })
+  await button(wrapper, 'Take what they sent').trigger('click')
+  expect(backend.radioTakeDeliveries).toHaveBeenCalledExactlyOnceWith({ slug: 'example' })
+  expect(button(wrapper, 'Taking it…').exists()).toBe(true)
+  for (const control of wrapper.findAll('button, input')) expect(control.attributes('disabled'), control.text()).toBeDefined()
+  pending.resolve({ ...counts, computers: [{ name: 'Work laptop', at: shownAt, records: 4 }] }); await flushPromises()
+  expect(section(wrapper).findAll('li').map(item => item.text())).toEqual([`Work laptop: last sent ${shownTime}, 4 records.`])
+  expect(section(wrapper).findAll('p').map(item => item.text())).toEqual([line])
+})
+it('screens take failures', async () => {
+  for (const [failure, shown] of [[new Error('private detail'), "Voice couldn't take the history your other computers sent. Try again."], [{ message: 'Plain refusal.' }, 'Plain refusal.']] as const) {
+    const { wrapper } = await ready({ radioTakeDeliveries: vi.fn().mockRejectedValue(failure) })
+    await button(wrapper, 'Take what they sent').trigger('click'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(shown)
+    expect(wrapper.text()).not.toContain('private detail')
+    wrapper.unmount()
+  }
+})
+it('keeps each role to its own history controls', async () => {
+  const builder = await ready()
+  expect(builder.wrapper.findAll('button').some(b => b.text() === "Send this computer's history")).toBe(false)
+  const member = await ready({}, true)
+  expect(member.wrapper.findAll('button').some(b => b.text() === 'Take what they sent')).toBe(false)
+})
+it('guards send and take directly while busy', async () => {
+  const pending = deferred<Sent>()
+  const { wrapper, backend } = await ready({ radioSendHistory: vi.fn().mockReturnValue(pending.promise) }, true)
+  const actions = wrapper.vm as unknown as { sendHistory: () => Promise<void>; takeHistory: () => Promise<void> }
+  const first = actions.sendHistory()
+  void actions.sendHistory(); void actions.takeHistory()
+  await flushPromises()
+  expect(backend.radioSendHistory).toHaveBeenCalledTimes(1)
+  expect(backend.radioTakeDeliveries).not.toHaveBeenCalled()
+  pending.resolve({ to: 'Studio desktop', at: shownAt, bytes: 1 }); await first
+})
+it("shows other computers' names only as text", async () => {
+  const name = '<img src=x onerror=alert(1)>'
+  for (const member of [false, true]) {
+    const { wrapper } = await ready({ radioHistoryStatus: status({ lastSent: { to: name, at: shownAt, bytes: 1 }, computers: [{ name, at: shownAt, records: 1 }] }) }, member)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(section(wrapper).text()).toContain(name)
+    for (const element of wrapper.findAll('*')) expect(Object.values(element.attributes()).join(' ')).not.toContain(name)
+    wrapper.unmount()
   }
 })
