@@ -2,6 +2,53 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PB8.9e2: send this computer's history, the screens (2026-12-17, lane: V9)
+
+- **Status:** built and verified on `lane-v9/pb8.9e2`, **not landed** (In Review): `9d0f558` brief, `253ec43` the
+  change, `e425d9a` fix-up 1, then this record. A code slice lands with the full `scripts/ci-local.sh`, which runs
+  2 to 4 hours on Teo at today's load, longer than the rest of this run; the next V runner lands it.
+- **What it does:** the *Your other computers* card on the Save step now loads `radio_history_status` with the role
+  (Voice's own files only, never a Radio call). A member computer gets *Send this computer's history*
+  (`radio_send_history`) and "Last sent to <computer>: <time>", a plain sentence while a send is pending (pending
+  wins over an earlier send, as the engine writes the pending file before the send and removes it before
+  `last-sent.json`), or "This computer hasn't sent its history yet."; a refused send re-reads the status. The build
+  computer lists each computer's last delivery ("Work laptop: last sent <time>, 4 records.") and gets *Take what they
+  sent* (`radio_take_deliveries`), with one sentence for what the take did; a failed take re-reads the list, since
+  `take_one` keeps each delivery it took before the failure. A failed status read hides the history lines (they would
+  be guesses) and offers *Try again*. The card's words stop saying linking doesn't teach the assistant yet. Other
+  computers' names are already screened by `radio::shown` and reach the screen only as text.
+- **Decided at pickup** (reversible, for the walk): the build computer gets a *Take what they sent* button. Nothing in
+  the app took deliveries before (only `voice radio take`), so without it the list could never fill; the daily
+  `voice sync` helper (plan D-2) is a later step. The member's section shows whether or not this session has joined,
+  since the card has no saved "linked" state; a send before joining gets the engine's own "isn't linked yet"
+  sentence.
+- **Who built it:** Claude, directly. Codex was dispatched with the brief and hit its usage limit at once.
+- **Reviews:** security review (Opus) on `253ec43`: no critical, high or medium; one low (rows keyed by the name
+  each computer picks, so two computers with one name share a Vue key), fixed in fix-up 1. Verifier (Fable) on
+  `253ec43`: PASS-WITH-SHOULD-FIX, four should-fixes, all taken in fix-up 1: a failed status read still stated a
+  history fact and its "Try again." had no button; the read warning outlived a later good read; a failed take left
+  the list stale; "None of your other computers has sent its history yet." overclaimed before any take (now "Voice
+  hasn't taken any history from your other computers yet."). Her nits taken: index keys, tests for the role guards.
+  Not changed (engine, not this slice): if a send is delivered but saving its status fails, the screen says the
+  history hasn't reached the build computer, and a resend follows; a failed record read gives `memberComputer: null`,
+  so a member would see the build computer's section (the engine still refuses the take).
+  Repeat Verifier (Opus) on `e425d9a`: **PASS**, all four fixed, no must-fix or should-fix; nits accepted: no test
+  pins `retryHistory`'s busy guard (a click can't reach a disabled button), the index key, or the *Checking…* label.
+- **Verified:** red first on every rule (26 new tests red, then fix-up 1's 6 red); 15 mutations with
+  `mutate-check.sh`, 14 killed (each line case, the time guard, the plural, take on load, the re-reads, the busy and
+  role guards, the early return after a failed role, the clear on a good read, the retry); `:key="index"` back to the
+  name survives, as happy-dom renders the duplicate-key case right. `pnpm -C builder/ui typecheck`, `build`, and
+  `vitest run`: the card's 64 tests green; the whole UI suite at load about 2.5× Teo's cores: 926 of 927 on `253ec43`
+  and 933 of 934 on `e425d9a`, each time one different test in a screen this slice doesn't touch (`OpenSaved.test.ts`,
+  then `build/Interview.test.ts`), each green on its own (13 of 13 twice, 9 of 9). Flaky under load, not this slice.
+- **Not verified:** the full `ci-local.sh` (owed at the land); the look, light and dark (walk owed); a live send
+  between two computers (PB8.9's phase 4 is attended).
+- **Skills Review:** ✅ tdd-skill (red first, mutations killed, the survivor named) · ✅ frontend (one action lock,
+  every failure screened, the status loads with the role) · ✅ plain-language (each sentence says what is true and
+  what to do) · ✅ security-and-hardening (untrusted names as text only, no action without a click) · ⚠️ code-quality:
+  the first build showed a default line when the status was unknown; a screen of private state shows nothing it did
+  not read.
+
 ## VF32: a live record is filtered with its compartment's own personal filter too (2026-12-16, lane: V1)
 
 - **Who:** V9 (Teo) wrote the brief (`76675fe5`) and stopped on a gate hold. `job next` then handed the card to
