@@ -26,7 +26,7 @@ adds one open item, with the text as one argv element.
       of the reply it answered. Drops excluded folders, and records on a personal topic or holding a
       secret. The newest share of questions, and every message from that point on, is split
       "heldout" for the backtest.
-      compartments.<name>.filters applies to mine and folders; merge uses it only for records mine stamped filtered_as; private filters, secrets and fences still apply.
+      compartments.<name>.filters applies to mine and folders; merge uses it alone for records mine stamped filtered_as, and with the member filter for other records with a compartment; private filters, secrets and fences still apply.
   documents [--dir FOLDER] [--sources] --out-dir DIR [--size 6000] [--pdftotext PATH]
       Read the principal's documents into filtered private lens inputs and an inventory; with
       --sources, also each consented folder source's files marked y in its review.
