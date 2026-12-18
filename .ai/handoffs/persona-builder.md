@@ -48,6 +48,12 @@ One record per slice, newest first. Paraphrase only; no real person.
   Its caller must check the live source's consent, hold the state lock, and remove `decisions-live.jsonl` whenever no
   listed live source has consent, as the Python's `withdraw` does. The doc comment says so.
 - **Not verified:** the full `ci-local.sh` (the land runs it); Linux.
+- **Land 1, red on a flake, nothing pushed** (run `awna-work/2026-12-17T191121-0500-r1`, lane: V9): the full
+  `ci-local.sh` started 00:14Z on Teo and ended 01:57Z `EXIT 1`. Every Python and shell suite, fmt and clippy were
+  green; `cargo test --locked` went red in `voice-api`'s `claude_sign_in` suite,
+  `key_save_is_refused_while_signing_in` (`builder/api/tests/claude_sign_in.rs:690`, the stub had not touched
+  `status-started` inside the test's 3 s window, load about 25). This branch changes nothing under `builder/api`; on
+  the same tree that test passed 3 of 3 alone. Filed VF75 `ajceDafk`. No re-land: the run had about 2 h 10 min left.
 
 ## VF32: a live record is filtered with its compartment's own personal filter too (2026-12-16, lane: V1)
 
