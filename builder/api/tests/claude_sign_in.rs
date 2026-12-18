@@ -684,10 +684,13 @@ fn key_save_is_refused_while_signing_in() {
     thread::scope(|scope| {
         let pending = scope.spawn(|| stub.sign_in(&state));
         let begun = Instant::now();
-        while !stub.0.join("status-started").exists() && begun.elapsed() < Duration::from_secs(3) {
+        while !stub.0.join("status-started").exists() && begun.elapsed() < STUB_START {
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(stub.0.join("status-started").exists());
+        assert!(
+            stub.0.join("status-started").exists(),
+            "status did not start"
+        );
         let result = save_key(&stub, &state, "bad-shape");
         claude_sign_in_cancel_in(&state).unwrap();
         pending.join().unwrap();
