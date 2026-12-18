@@ -2,6 +2,30 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF75: the key-save sign-in test waits up to 30 s for its stub to start (2026-12-18, lane: V9)
+
+- **Who:** V9 (Teo), run `awna-work/2026-12-17T222015-0500-r3`. Codex built it from
+  `plans/briefs/VF75-sign-in-start-wait.md`; Claude reviewed and verified it.
+- **The change (`a8da604`, test-only):** `key_save_is_refused_while_signing_in` polled at most 3 s for its stub to
+  touch `status-started`. It now polls up to `STUB_START` (30 s), the ceiling every other stub-start wait in the file
+  has used since VF16, and its assertion says `status did not start`. The loop still returns as soon as the file
+  appears, so a passing run is no slower. The other short durations in the file were checked and left alone: the
+  `< Duration::from_secs(1)` checks assert that a call returned at once, and the stubs' own `sleep`s hold a step
+  open; neither waits for a stub to start.
+- **Verified:**
+  - `cargo test --locked -p voice-api --test claude_sign_in`: 29 of 29 pass, and 36 of 36 with
+    `--features claude-subscription` (2 test threads, gate at throttle). `cargo fmt --check` is clean.
+  - Red, then green: a temporary probe made the stub sleep 4 s before touching `status-started`, which is what a
+    loaded Mac did. With the fix the test passed (8 s); with the old 3 s wait put back, `mutate-check.sh`
+    reported KILLED (exit 101). The probe was removed and the tree matched the commit.
+  - 32 runs of the test, 8 at a time, all passed. Load was 11 to 16 then, lower than the load around 25 that
+    failed PB8.7d1's land, so the probe is the stronger proof.
+- **Not verified:** the full `ci-local.sh`. A test-only slice lands with the checks it touches (V-Q19).
+- **Security review:** sub-task on `git diff origin/main...HEAD` (2 files, +41 -2): no findings at any severity.
+  No Verifier trigger (test-only, not a PB2, PB3, PB5 to PB8 or VO slice).
+- **Author identity:** the commit is authored with Patrice's GitHub noreply address. Teo's voice checkout resolves
+  `user.email` to a personal address, so a commit with no override would have put it in this public repo.
+
 ## VF32: a live record is filtered with its compartment's own personal filter too (2026-12-16, lane: V1)
 
 - **Who:** V9 (Teo) wrote the brief (`76675fe5`) and stopped on a gate hold. `job next` then handed the card to
