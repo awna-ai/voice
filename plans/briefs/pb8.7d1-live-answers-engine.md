@@ -120,6 +120,9 @@ Then `crate::privacy::privacy(filters, &Value::Object(record.clone()))`: `Ok(Som
 
 ### 2. `corpus::discover` (`builder/ingest/src/corpus.rs`)
 
+> Superseded by fix-up 1: only `decisions-live-from-*.jsonl` trains (`starts_with("decisions-live-from-")`), so a Mac
+> named `live-<x>` keeps its history's holdout. Read `pb8.7d1-live-answers-engine-fixup-1.md` § 7.
+
 Every `decisions-live-*.jsonl` (for example `decisions-live-from-demo.jsonl`, PB8.7d3 writes those) is
 `Mode::Train`, as well as `decisions-live.jsonl`. Change only the `Mode::Train` condition: add
 `|| s.starts_with("decisions-live-")`. Update the comment above it in the same words' style.

@@ -2,6 +2,53 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## PB8.7d1: the recorded answers become training answers, the engine (2026-12-17, lane: V9)
+
+- **Status:** built and verified, not landed. Card `3ws4SLk8`. Branch `lane-v9/pb8.7d1`, off main `8d09c9f`:
+  `e2ef586` (brief, tests and code), `2c9af86` (fix-up 1, the reviews' findings), `62f8a5e` (fix-up 2, two tests the
+  mutation checks asked for), then this record. Code and tests written by Codex from the three briefs in
+  `plans/briefs/pb8.7d1-*`; committed by Claude, because Codex's sandbox cannot write a worktree's git index.
+- **What it does:** a new `voice_ingest::live` module ports `crew_decisions.py`'s `mine_live`, `live_record` and
+  `history_questions` for a member with no compartment map. `mine_live_state` reads the state folder's `live.jsonl`
+  (refused over 64 MiB, through `private.rs`'s bounded reader: no links, no FIFOs), keeps only answered lines, skips a
+  question already in another `decisions-*.jsonl`, runs the personal and secret filters, and writes
+  `decisions-live.jsonl` (0600, sorted by time then id, ids by `mine::record_id`) with the two summary lines the Python
+  prints. A member with a compartment map is refused before anything is read. `corpus::discover` reads every
+  `decisions-live-from-*.jsonl` (the logs other computers send, PB8.7d3) as training. No CLI and no screen (PB8.7d2).
+- **Departures from the Python, all decided:**
+  - A record never carries the line's `compartment` (the Python copies it). Members with a map are refused, and no
+    filter scans that text before training (security review, low).
+  - Rust drops more on odd input: `NaN`/`Infinity`, lone surrogates and nesting past 128 are unreadable lines, and
+    `claudeai::utc` accepts fewer timestamp shapes than `fromisoformat`. Never a record the Python would drop.
+  - `asked` lowercases where the Python casefolds (`ß`, final sigma): a repeat can go unrecognised and is then still
+    filtered.
+  - Only `decisions-live-from-*` trains, not every `decisions-live-*` as the card said: install.sh names a Mac's history
+    `decisions-<host>.jsonl`, so a Mac called `live-studio` would have had its whole history pinned to training
+    (Verifier should-fix).
+- **Tests (measured on Teo):** red first (15 cases failing on their assertions), then green. At `62f8a5e`:
+  `live_rules` 17/17, `live_parity` 1/1 (the real Python 3.15.2 `sources mine` and the port on one invented log, file
+  bytes and stdout equal, 11 lines covering kept, own words, no answer, unreadable, known, personal, secret, a resolved
+  spelling, non-ASCII, `~/` work, an offset timestamp and invalid UTF-8), `corpus_rules` 9/9; `cargo fmt --check` and
+  `cargo clippy -p voice-ingest --all-targets --locked -- -D warnings` clean. The whole `voice-ingest` suite was
+  stopped after 9 of its test binaries had passed (it runs over an hour here); the land's `ci-local.sh` runs it.
+- **Mutations** (`mutate-check.sh`, one per claim, on a detached copy of the branch): 15 run, 15 killed in the end.
+  Known check off, secret kept, personal kept, took_rec flipped, compartments not refused, the live output read as
+  history, no sort, `discover` without the peer rule: killed at `e2ef586`. The cap doubled and a fence spelling
+  allowed any ASCII survived there; fix-up 2's tests kill both at `62f8a5e`, as they do `compartment` copied again, a
+  lone `\r` not a line end, and `discover` back to `decisions-live-*`.
+- **Security review** (Opus, on `e2ef586`: 9 files, 723 insertions): no critical, high or medium.
+  Lows: `compartment` copied unscanned (fixed in `2c9af86`); a real machine name in a fixture (fixed); a hostile 64 MiB
+  log's memory peak (the per-record clone removed; the rest accepted: the Python has the same shape and the cap holds).
+- **Verifier:** Fable on `e2ef586`, PASS-WITH-SHOULD-FIX, no must-fix; every should-fix taken in fix-ups 1 and 2.
+  Repeat pass (Opus) on `e2ef586..62f8a5e`, PASS-WITH-SHOULD-FIX, no must-fix. Its should-fix is left to PB8.7d3:
+  install.sh's host guard (`src-*|round-*|live|…`) does not reserve `live-from-*`, so a Mac named `live-from-x` would
+  still write a file `discover` trains on; PB8.7d3 writes those files and owns the guard. Nits accepted: the CRLF unit
+  test does not pin the replace order (only an error's line number depends on it), and two comments could say more.
+- **For PB8.7d2:** `mine_live_state` checks no consent, takes no state lock and never deletes `decisions-live.jsonl`.
+  Its caller must check the live source's consent, hold the state lock, and remove `decisions-live.jsonl` whenever no
+  listed live source has consent, as the Python's `withdraw` does. The doc comment says so.
+- **Not verified:** the full `ci-local.sh` (the land runs it); Linux.
+
 ## VF32: a live record is filtered with its compartment's own personal filter too (2026-12-16, lane: V1)
 
 - **Who:** V9 (Teo) wrote the brief (`76675fe5`) and stopped on a gate hold. `job next` then handed the card to
