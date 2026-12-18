@@ -133,14 +133,17 @@ fn folders() {
             json!({"work":"/Kit","fence_folder":"BAD","fence_folder_resolved":"bad","compartment":""}),
         ),
         line(json!({"work":"kit","compartment":2})),
+        line(json!({"work":"/Kit","fence_folder":"-Demo","fence_folder_resolved":"-x_y"})),
     ]);
-    assert_eq!(mined.records.len(), 3);
+    assert_eq!(mined.records.len(), 4);
     let r = &mined.records;
     assert_eq!(r[0]["fence_folder"], "-a");
     assert_eq!(r[0]["fence_folder_resolved"], "-b2");
     assert_eq!(r[1]["fence_folder"], "-kit");
     assert!(!r[1].contains_key("fence_folder_resolved"));
     assert!(!r[2].contains_key("fence_folder"));
+    assert_eq!(r[3]["fence_folder"], "-kit");
+    assert!(!r[3].contains_key("fence_folder_resolved"));
     assert!(r.iter().all(|row| !row.contains_key("compartment")));
 }
 #[test]
@@ -180,21 +183,21 @@ fn invalid_history() {
 }
 #[test]
 fn exact_limit() {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    assert_eq!(MAX_LIVE_BYTES, LIMIT);
     let (s, m, f) = setup();
     let mut log = line(json!({})).into_bytes();
-    log.resize(MAX_LIVE_BYTES as usize, b' ');
+    log.resize(LIMIT as usize, b' ');
     write_private(&s.0, "ari", "live.jsonl", &log).unwrap();
     let mined = mine_live_state(&m, &f, &s.0, "live").unwrap().unwrap();
     assert_eq!(mined.records.len(), 1);
 }
 #[test]
 fn oversized() {
+    const LIMIT: u64 = 64 * 1024 * 1024;
     let (s, m, f) = setup();
     let path = write_private(&s.0, "ari", "live.jsonl", b"").unwrap();
-    fs::File::create(&path)
-        .unwrap()
-        .set_len(MAX_LIVE_BYTES + 1)
-        .unwrap();
+    fs::File::create(&path).unwrap().set_len(LIMIT + 1).unwrap();
     assert_eq!(
         mine_live_state(&m, &f, &s.0, "live")
             .err()
