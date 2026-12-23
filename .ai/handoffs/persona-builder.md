@@ -977,7 +977,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   `Compartments.test_filter_override_grid_only_adds_its_own_records` timed out its `crew_decisions.py mine` child
   at load1 about 20 (VF71). Filed as VF70 `nssABolm` (the lock flake) and VF71 `eripX4aj` (the timeout).
 
-## VF37: a folder that holds a fence is refused by every spelling, not only the plain one (2026-12-16, lane: V9)
+## VF37: a folder that holds a fence is refused by its `//` and data-volume spellings too (2026-12-16, lane: V9)
+
+- **Still open:** the dot folders at the root (`/.nofollow` and its kind) are VF38's, which has not landed.
 
 - **Why:** found by VF35's Verifier. `overlaps_fenced` asked "is a fence inside this look?" with path parts only,
   so a look that holds a fence escaped when written `/System/Volumes/Data<path>` (the Mac's data volume, a mount
