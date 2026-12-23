@@ -323,7 +323,7 @@ impl Radio {
         self.ask(Request::Register {
             app: APP.into(),
             app_version: env!("CARGO_PKG_VERSION").into(),
-            members,
+            members: members.into_iter().map(Into::into).collect(),
         })
         .map(drop)
     }
@@ -422,6 +422,7 @@ impl Radio {
                 computer: computer.into(),
                 name: name.into(),
                 file: plain_path(file)?,
+                network: None,
             })?
             .size
             .ok_or_else(no_answer)?)

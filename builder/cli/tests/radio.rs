@@ -43,6 +43,8 @@ fn radio_message_is_refused_printing_and_writing_nothing() {
         .env("RADIO_FROM_KEY", "a".repeat(64))
         .env("RADIO_FROM_NAME", "pebble")
         .env("RADIO_MESSAGE_ID", "0".repeat(32))
+        .env("RADIO_NETWORK", "f".repeat(64))
+        .env("RADIO_SCOPE", "internal")
         .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -443,7 +445,7 @@ impl HistoryRadio {
                 let request: serde_json::Value = serde_json::from_str(&line).unwrap();
                 let answer = match request["op"].as_str().unwrap() {
                     "hello" => {
-                        json!({"ok":true,"radio":"0.3.0","protocol":{"major":1,"minor":11},"majors":[1],"ops":["hello","register","fleet_init","code_create","join","resign","link_address_add","link_address_list","link_address_remove","computer_list","send","delivery_folder_set","deliveries"]})
+                        json!({"ok":true,"radio":"0.4.0","protocol":{"major":1,"minor":45},"majors":[1],"ops":["hello","register","fleet_init","code_create","join","resign","link_address_add","link_address_list","link_address_remove","computer_list","send","delivery_folder_set","deliveries"]})
                     }
                     "link_address_list" => json!({"ok":true,"port":7341,"addresses":["192.0.2.1"]}),
                     "register" => json!({"ok":true}),
@@ -503,7 +505,7 @@ fn history_radio_stand_in_waits_for_a_client_that_writes_late() {
     BufReader::new(&stream).read_line(&mut line).unwrap();
     let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(answer["ok"], true);
-    assert_eq!(answer["radio"], "0.3.0");
+    assert_eq!(answer["radio"], "0.4.0");
     drop(stream);
     radio.stop();
 }
@@ -547,8 +549,8 @@ fn radio_take_prints_totals_and_computers_without_history_or_keys() {
         &home,
         "take",
         json!([
-            {"id":1,"computer":"Work\u{1b}[31m laptop\u{202e}","key":&key,"name":"history-1-1.jsonl","size":100,"at":1800.0},
-            {"id":2,"computer":"Work\u{1b}[31m laptop\u{202e}","key":&key,"name":"other.txt","size":10,"at":1800.0}
+            {"id":1,"computer":"Work\u{1b}[31m laptop\u{202e}","key":&key,"name":"history-1-1.jsonl","size":100,"at":1800.0,"network":"f".repeat(64),"scope":"personal"},
+            {"id":2,"computer":"Work\u{1b}[31m laptop\u{202e}","key":&key,"name":"other.txt","size":10,"at":1800.0,"network":"f".repeat(64),"scope":"personal"}
         ]),
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");

@@ -477,7 +477,7 @@ fn no_or_multiple_founders_send_nothing() {
     }
 }
 fn delivery(id: i64, key: char, name: &str) -> Value {
-    json!({"id":id,"computer":format!("Laptop {key}"),"key":key.to_string().repeat(64),"name":name,"size":1,"at":100+id})
+    json!({"id":id,"computer":format!("Laptop {key}"),"key":key.to_string().repeat(64),"name":name,"size":1,"at":100+id,"network":"f".repeat(64),"scope":"personal"})
 }
 #[test]
 fn takes_two_peers_and_never_shrinks_then_pages_from_saved_cursor() {
@@ -880,6 +880,40 @@ fn invalid_delivery_names_nonregular_files_and_bad_shapes_are_refused() {
     let (_, answer) = process(&h, delivery(1, 'a', "history-1-1.jsonl"));
     assert_eq!(answer.refused, 1);
     assert!(s.join("deliveries/history-1-1.jsonl").is_dir());
+}
+
+#[test]
+fn history_from_another_network_is_refused_and_deleted() {
+    let name = "history-1-1.jsonl";
+    let imported = |s: &Path| s.join("decisions-from-aaaaaaaaaaaaaaaa.jsonl").exists();
+    for scope in [Some("internal"), Some(""), Some("Personal"), None] {
+        let (h, s) = prepare_delivery();
+        let file = s.join("deliveries").join(name);
+        fs::write(&file, lines(&[record("one", "Keep it small.")])).unwrap();
+        let mut arrival = delivery(1, 'a', name);
+        match scope {
+            Some(scope) => arrival["scope"] = json!(scope),
+            None => {
+                arrival.as_object_mut().unwrap().remove("scope");
+            }
+        }
+        let (saved, answer) = process(&h, arrival);
+        assert_eq!((answer.refused, answer.taken), (1, 0), "{scope:?}");
+        assert_eq!(saved.after, 1);
+        assert!(saved.computers.is_empty());
+        assert!(!file.exists());
+        assert!(!imported(&s));
+    }
+    // The same file from the person's own network is taken, so the file itself is good.
+    let (h, s) = prepare_delivery();
+    fs::write(
+        s.join("deliveries").join(name),
+        lines(&[record("one", "Keep it small.")]),
+    )
+    .unwrap();
+    let (_, answer) = process(&h, delivery(1, 'a', name));
+    assert_eq!((answer.refused, answer.taken), (0, 1));
+    assert!(imported(&s));
 }
 
 #[test]

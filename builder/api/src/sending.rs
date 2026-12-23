@@ -340,7 +340,9 @@ fn take_one(
         answer.refused += 1;
     } else {
         let file = peer_file(&delivery.key);
-        let incoming = if history_name(&delivery.name) && file.is_some() {
+        // An internal network's computers belong to other people; only the person's own may add history.
+        let own_history = delivery.scope == "personal" && history_name(&delivery.name);
+        let incoming = if own_history && file.is_some() {
             private::read_private_optional_at_max(
                 home,
                 slug,
@@ -380,7 +382,7 @@ fn take_one(
                 }
             }
             Err(error) => {
-                if !history_name(&delivery.name)
+                if !own_history
                     || file.is_none()
                     || delivery_content_error(home, slug, &delivery.name, &error)?
                 {

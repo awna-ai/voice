@@ -23,15 +23,15 @@ fn message(error: Error) -> String {
 fn hello_names_the_version_and_protocol() {
     let fake = one(link_hello());
     let hello = fake.radio().hello().unwrap();
-    assert_eq!(hello.radio, "0.3.0");
-    assert_eq!((hello.major, hello.minor), (1, 11));
+    assert_eq!(hello.radio, "0.4.0");
+    assert_eq!((hello.major, hello.minor), (1, 45));
     assert_eq!(fake.requests(), vec![json!({"op": "hello", "v": 1})]);
 }
 
 #[test]
 fn hello_refuses_a_radio_that_cannot_link() {
     let mut old = link_hello();
-    old["protocol"]["minor"] = 10.into();
+    old["protocol"]["minor"] = 44.into();
     let mut missing_op = link_hello();
     missing_op["ops"] = json!(
         radio_client::OPS
@@ -372,7 +372,7 @@ fn status_with_radio_names_its_version_and_computers() {
         lines,
         vec![
             "Voice's copy of Radio: /A/Voice.app/radio".to_owned(),
-            "Radio is running: version 0.3.0, protocol 1.11.".to_owned(),
+            "Radio is running: version 0.4.0, protocol 1.45.".to_owned(),
             "Linked computers: pebble (accepted), k3 (pending).".to_owned(),
         ]
     );
@@ -412,7 +412,7 @@ fn status_without_radio_still_shows_no_hidden_character() {
 #[test]
 fn status_never_prints_a_hidden_character() {
     let mut hello = link_hello();
-    hello["radio"] = json!("0.3.0\u{1b}[2J");
+    hello["radio"] = json!("0.4.0\u{1b}[2J");
     let fake = FakeRadio::answering(&[
         hello,
         json!({"ok": true, "computers": [
@@ -422,7 +422,7 @@ fn status_never_prints_a_hidden_character() {
     let (lines, _) = status_lines(Ok(PathBuf::from("/r")), &fake.radio());
     assert_eq!(
         lines[1],
-        "Radio is running: version 0.3.0?[2J, protocol 1.11."
+        "Radio is running: version 0.4.0?[2J, protocol 1.45."
     );
     assert_eq!(
         lines[2],

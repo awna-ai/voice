@@ -3033,8 +3033,8 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radio-client"
-version = "0.3.0"
-source = "git+https://github.com/awna-ai/radio?tag=v0.3.0#09f499a6519ea4c0e92340d861a7ad294849c689"
+version = "0.4.0"
+source = "git+https://github.com/awna-ai/radio?tag=v0.4.0#32d5891e9c6f0d5fa48be266c4bc65f513fd31c7"
 dependencies = [
  "serde",
  "serde_json",
@@ -3042,8 +3042,8 @@ dependencies = [
 
 [[package]]
 name = "radio-panels"
-version = "0.3.0"
-source = "git+https://github.com/awna-ai/radio?tag=v0.3.0#09f499a6519ea4c0e92340d861a7ad294849c689"
+version = "0.4.0"
+source = "git+https://github.com/awna-ai/radio?tag=v0.4.0#32d5891e9c6f0d5fa48be266c4bc65f513fd31c7"
 dependencies = [
  "regex",
  "serde",

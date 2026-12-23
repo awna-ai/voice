@@ -83,6 +83,6 @@ impl FakeRadio {
 }
 
 pub(crate) fn link_hello() -> Value {
-    json!({"ok": true, "radio": "0.3.0", "protocol": {"major": 1, "minor": 11}, "majors": [1],
+    json!({"ok": true, "radio": "0.4.0", "protocol": {"major": 1, "minor": 45}, "majors": [1],
         "ops": radio_client::OPS})
 }
