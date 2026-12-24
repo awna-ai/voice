@@ -336,3 +336,11 @@ it('does not claim a saved panel is still running when the reload fails', async 
   expect(wrapper.get('.alert-danger').text()).toBe("This panel couldn't be read. Try again.")
   expect(wrapper.find('.alert-info').exists()).toBe(false)
 })
+
+it('says how a finished panel with no result ended', async () => {
+  const loaded = detail('closed', { result: null })
+  loaded.summary.outcome = 'time_box'
+  const wrapper = screen(PanelRun, fakeBackend({ panel: vi.fn().mockResolvedValue(loaded) }), { id, start: null }); await flushPromises()
+  expect(wrapper.findComponent(PanelResult).exists()).toBe(false)
+  expect(wrapper.text()).toContain('Time ran out before they agreed.')
+})

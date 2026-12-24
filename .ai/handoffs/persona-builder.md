@@ -7,7 +7,8 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T040127-0500-r1`. Built by Claude directly from
   `plans/briefs/VO16.6b2b2-panels-run-as-radio-deliberations.md`: one probe showed Codex's tool host still fails every
   call. V-Q27, answered A.
-- **The change (`94fd72e3`, `c340f99d`, `39f373dc`, `c083768b`, fix-up 1 `3b624205`, and fix-up 2 with this record):** Radio holds a panel's posts, rounds, outcome and
+- **The change (`94fd72e3`, `c340f99d`, `39f373dc`, `c083768b`, fix-up 1 `3b624205`, fix-up 2 `56ea9518`, and fix-up 3 with
+  this record):** Radio holds a panel's posts, rounds, outcome and
   result; Voice keeps the background, directions, withheld and unreadable posts, usage, durations and how the last run
   ended. The runner reaches Radio through a trait, `Rooms`, which `voice_api::panels` carries to the socket. With Radio
   down a panel can't start, carry on or be read, and one sentence says so. A closed panel goes on in a new deliberation,
@@ -19,7 +20,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   the terminal, says that what an assistant wrote in panels stays in Radio.
 - **Dependency intake:** no new package. `radio-client` joins the runner, and both `radio-client` and `radio-panels` join the
   command's tests, all at the tag and commit already locked.
-- **Verified:** `voice-panel-runner` 171 tests, `voice-api` and `voice-cli` in full, the panel screens' 102, clippy. The API's
+- **Verified:** `voice-panel-runner` 172 tests, `voice-api` and `voice-cli` in full, the panel screens' 103, clippy. The API's
   and the command's tests run over a stand-in Radio on a socket that steps rounds with `radio-panels`. 31 mutants: 21
   killed at first, 8 more after new tests. The two that live change nothing a person could see go wrong: a counted turn by
   someone who isn't a seat is refused by the replay too, and the byte-order mark is already taken out by the scrub.
@@ -37,6 +38,11 @@ One record per slice, newest first. Paraphrase only; no real person.
   spaces after its fence; a round's costs are saved when Radio goes away between two posts; a reopening cut short no longer
   leaves the panel closed. Left as they are: the empty folder of a panel Radio refuses to open (the list skips it), and the
   stand-in's remaining differences, none of which changes a result.
+- **Verifier, delta pass** (Opus, `78a888e5..56ea9518`): PASS-WITH-SHOULD-FIX, one should-fix and four nits. Taken in fix-up 3:
+  a reopening cut short lost the person's direction, which is now saved before the new room is named; the screen says how a
+  finished panel with no result ended; the stand-in drops repeated items as the daemon does; the test of hidden characters
+  sends every one. Left: an answer Radio couldn't take twice in one round makes the next brief forget why an earlier one was
+  withheld.
 - **Not covered:** a real model's answers in a panel on Radio, and the panel screens in the app's own window. *Start Radio* and
   hiding *Carry on* for older panels are VO16.6b2c's.
 

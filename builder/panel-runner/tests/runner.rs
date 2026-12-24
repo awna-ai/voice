@@ -1721,8 +1721,8 @@ fn a_reopened_panel_forgets_the_old_question_about_time() {
 
 #[test]
 fn radio_keeps_the_very_body_and_block_voice_posts() {
-    // Every character Radio changes, in the prose and in the list itself.
-    let hidden: String = ('\u{1}'..='\u{e1000}')
+    // Every character Radio changes, in the prose; one of them in the list itself.
+    let hidden: String = ('\0'..='\u{e1000}')
         .filter(|c| !matches!(c, '\n' | '\t'))
         .filter(|c| support::radio_rooms::clean_body(&format!("a{c}b")) == "a b")
         .filter(|c| *c != ' ')
@@ -1795,4 +1795,38 @@ fn a_run_that_ends_while_a_panel_is_reopened_does_not_leave_it_closed() {
     let stop = AtomicBool::new(false);
     assert!(home.continue_with(request, &next, &stop).is_err());
     assert_eq!(ok(home.status(&ran.id)).status, "stopped");
+    // Carrying on needs no second telling: the direction is in the first brief.
+    fs::remove_dir(home.room(&ran.id).join("ask.json")).unwrap();
+    let ran = ok(home.continue_with(request_resume(&ran.id), &next, &stop));
+    assert_eq!(ran.status, "closed");
+    assert!(next.calls()[0].prompt.contains("Go smaller."));
+}
+
+#[test]
+fn a_direction_from_a_reopening_that_got_nowhere_is_not_shown_beside_the_next() {
+    let home = Home::new();
+    let first = Script::new(Mode::Agree);
+    let ran = ok(home.start(&first, &AtomicBool::new(false), &mut |_| {}));
+    let mut request = request_resume(&ran.id);
+    // The status can't be saved, so the new room is never named.
+    let status = home.room(&ran.id).join("status.json");
+    let saved = fs::read(&status).unwrap();
+    let blocked = status.clone();
+    home.1.after("convene", move |_| {
+        fs::remove_file(&blocked).unwrap();
+        fs::create_dir(&blocked).unwrap();
+    });
+    request.steer = Some("Go smaller.".into());
+    let next = Script::new(Mode::Agree);
+    let stop = AtomicBool::new(false);
+    assert!(home.continue_with(request.clone(), &next, &stop).is_err());
+    fs::remove_dir(&status).unwrap();
+    put(&status, &saved);
+    request.steer = Some("Go larger.".into());
+    assert_eq!(
+        ok(home.continue_with(request, &next, &stop)).status,
+        "closed"
+    );
+    let prompt = &next.calls()[0].prompt;
+    assert!(prompt.contains("Go larger.") && !prompt.contains("Go smaller."));
 }

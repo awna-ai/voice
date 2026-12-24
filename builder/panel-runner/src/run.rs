@@ -328,30 +328,19 @@ pub fn resume(
         }
         _ => {}
     }
-    match (&ended, &steer) {
+    match (&ended, steer.as_deref()) {
         // It ended while nothing was running here.
         (Some(outcome), None) => return panel.save("closed", Some(outcome.clone())),
-        (Some(_), Some(_)) => panel.reopen(&held)?,
-        (None, _) => {
+        (Some(_), Some(steer)) => panel.reopen(&held, steer)?,
+        (None, steer) => {
             if let Some(word) = &request.time_box {
                 run.rooms
                     .time_box(panel.deliberation(), &panel.metadata.input.seats[0], word)?;
             }
+            if let Some(steer) = steer {
+                panel.save_steer(panel.part(), held.view.round.saturating_add(1), steer)?;
+            }
         }
-    }
-    if let Some(text) = steer {
-        let round = if ended.is_some() {
-            1
-        } else {
-            held.view.round.saturating_add(1)
-        };
-        panel.notes.push(Note::Steer {
-            part: panel.part(),
-            round,
-            text,
-            at: run.clock.now_iso(),
-        });
-        panel.save_notes()?;
     }
     panel.go(progress)
 }
@@ -417,8 +406,18 @@ impl Panel<'_> {
         self.room.write_lines(crate::notes::FILE, &self.notes)
     }
 
+    fn save_steer(&mut self, part: usize, round: u32, text: &str) -> Result<(), String> {
+        self.notes.push(Note::Steer {
+            part,
+            round,
+            text: text.into(),
+            at: self.run.clock.now_iso(),
+        });
+        self.save_notes()
+    }
+
     // Radio can't reopen a deliberation, so a closed panel goes on in a new one.
-    fn reopen(&mut self, old: &Held) -> Result<(), String> {
+    fn reopen(&mut self, old: &Held, steer: &str) -> Result<(), String> {
         let id = crate::room::new_id()?;
         let time_box = old.view.time_box.as_deref();
         open_deliberation(
@@ -428,7 +427,12 @@ impl Panel<'_> {
             &self.state,
             time_box,
         )?;
-        // Should the run end here, it isn't left closed over an open deliberation.
+        // Should the run end here, the panel isn't left closed over an open deliberation, and carrying
+        // on finds the direction. One saved by a reopening that got no further is replaced.
+        let next = self.metadata.rooms.len();
+        self.notes
+            .retain(|note| !matches!(note, Note::Steer { part, .. } if *part == next));
+        self.save_steer(next, 1, steer)?;
         self.save("stopped", None)?;
         self.earlier = self.earlier.saturating_add(old.view.round);
         self.metadata.rooms.push(id);

@@ -6,7 +6,7 @@ import type { ConvenePanelRequest } from '../../types/generated/ConvenePanelRequ
 import type { PanelDetail } from '../../types/generated/PanelDetail'
 import type { PanelProgress } from '../../types/generated/PanelProgress'
 import type { PanelRan } from '../../types/generated/PanelRan'
-import { findingWords, statusWords, TIME_LIMITS } from './words'
+import { findingWords, outcomeWords, statusWords, TIME_LIMITS } from './words'
 import PanelResult from './PanelResult.vue'
 
 const props = defineProps<{ id: string | null, start: ConvenePanelRequest | null }>()
@@ -151,6 +151,7 @@ onMounted(() => {
           </template>
           <template v-if="detail.summary.status === 'closed'">
             <PanelResult v-if="detail.result" :result="detail.result" />
+            <p v-else-if="detail.summary.outcome">{{ outcomeWords(detail.summary.outcome) }}</p>
             <h3 class="mt-4">Ask them to reconsider</h3>
             <label for="panel-steer" class="form-label">What should they think about again?</label>
             <textarea id="panel-steer" v-model="steer" class="form-control mb-3" rows="4" />

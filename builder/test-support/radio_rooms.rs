@@ -2,10 +2,10 @@
 //! phrases as the daemon Voice pins, in the same order.
 use radio_client::{Deliberation, DeliberationResult, DeliberationRound, Member, Message};
 use radio_panels::{
-    Block, DeliberationState, Kind, Outcome, RoundReport, TimeBox, build_result, parse_block,
-    render_markdown, step_round,
+    Block, DeliberationState, Kind, Outcome, RoundReport, TimeBox, build_result, match_key,
+    parse_block, render_markdown, step_round,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const CLOSED: &str = "the deliberation is closed";
 pub const NOT_BLOCK: &str = "the turn holds no valid deliberation block";
@@ -264,5 +264,7 @@ fn clean_block(mut block: Block) -> Result<Block> {
             return Err(NOT_BLOCK.into());
         }
     }
+    let mut seen = BTreeSet::new();
+    block.items.retain(|item| seen.insert(match_key(item)));
     Ok(block)
 }
