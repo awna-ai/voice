@@ -1982,6 +1982,7 @@ fn a_rule_about_how_a_text_starts_finds_it_in_a_post_a_name_or_a_computer() {
         ("^the old pier", "Robin", "The old pier is shut."),
         ("^robin$", "Robin", "Mind the cost."),
         ("^stand-in$", "Robin", "Mind the cost."),
+        ("^robin, on stand-in", "Robin", "Mind the cost."),
     ] {
         let home = Home::new();
         let id = home.stopped();

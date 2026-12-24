@@ -2,6 +2,39 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.3: what the person posts in a panel's room reaches each seat (2026-12-24, lane: V1)
+
+- **Who:** V1 (Mimi), run `awna-work/2026-12-24T112800-0500-r1`. Built by Claude directly from
+  `plans/briefs/RU2.3-the-persons-interjection-reaches-each-seat.md`: one probe showed Codex's tool host still times out.
+- **The change (`3b1a48bf`, fix-up 1 `2c121279`, and fix-up 2 with this record):** a seat's next brief shows what the person
+  posted in the room since the brief its last turn answered, in the room's order, under their name and computer, in a
+  fence labelled *the person in the room*. `make_brief`'s `steers` now says whose words each one is. A post with a private
+  detail is left out with the reason, and so are older posts past 8 KiB, with how many. Nothing the person posts is a turn
+  or a vote.
+- **Departures and choices:** "since the seat's last turn" is counted from that turn's brief, not its number in the room: a
+  post that lands while the assistants answer is older than some of their turns and would be lost. `notes.jsonl` keeps the
+  number (`seen`) for turns Radio counted. A private detail leaves the post out and doesn't stop the panel, since Radio
+  keeps the post for good. Only author kind `human` counts, the person at this computer.
+- **Dependency intake:** none.
+- **Verified:** red first on the assertions, then green: `voice-panel-runner` 183 tests, clippy on every target. 29 mutants:
+  28 killed; the one that lives changes nothing (`take_while` has already stopped).
+- **Live, on the installed v0.4.0 daemon in a scratch home** (a throwaway harness, not committed, on `3b1a48bf`'s code; the
+  answers came from the tests' Claude substitute): two posts sent as the person while round 1 was being answered took
+  numbers 1 and 2, below both seats' turns. Both round 2 briefs held the first, under its name and computer, and said the
+  second, which held an address, was left out. The panel still ended agreed in two rounds.
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `3b1a48bf`, 12 files, +442 -13): nothing above low, four
+  lows. Taken in fix-up 1: a rule about how a text starts missed the body behind the name line; the guard ran once a seat
+  instead of once a round; the security model now says the 8 KiB leaves the fences out. Accepted: this computer's name in
+  Radio goes to the model provider, because the card asks for it; the security model says so.
+- **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, two should-fixes and three nits. Taken in fix-up 1: tests for an
+  answer that failed and one Radio can't read. Recorded as a limit: a post after a finished panel's last briefs reaches
+  nobody, even when the panel is opened again.
+- **Verifier, delta pass** (Opus, at `2c121279`): PASS, five nits, all taken in fix-up 2 (two tests and wording).
+- **Left:** the person isn't told when a post of theirs is left out: VF82 (`fQtWVmGw`).
+- **Not verified:** a post typed on Radio's screen in the installed app reaching a real model's brief. RU5.1's walk covers it.
+- **Skills:** ✅ tdd-skill; ✅ security-and-hardening; ✅ project-config; ⚠️ code-quality through the reviews only; the rest
+  don't apply.
+
 ## VF81: the gate finds what the screens read (2026-12-24, lane: V1)
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T095549-0500-r2`. Built by Claude directly from

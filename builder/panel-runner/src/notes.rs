@@ -177,6 +177,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_turn_that_did_not_count_leaves_what_the_one_before_it_took_in() {
+        let post = |round, seen| Note::Post {
+            part: 0,
+            round,
+            seat: "pebble".into(),
+            withheld: Vec::new(),
+            unread: None,
+            error: None,
+            seen,
+            usage: None,
+            at: String::new(),
+        };
+        assert_eq!(seen(&[post(1, Some(4)), post(2, None)], 0, "pebble"), 4);
+    }
+
+    #[test]
     fn a_seat_whose_second_try_was_shared_is_not_told_its_first_was_withheld() {
         let post = |seat: &str, withheld: &[&str]| Note::Post {
             part: 0,
