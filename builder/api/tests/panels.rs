@@ -1,7 +1,7 @@
 //! Panels through the app's public boundary, with invented assistants only.
 mod panel_support;
 use panel_support::Home;
-use std::fs;
+use std::{fs, path::Path};
 use voice_api::{dto::*, *};
 
 #[test]
@@ -105,7 +105,9 @@ fn list_and_detail_return_the_closed_panels_dtos() {
         .result(&ran.id)
         .unwrap();
     assert_eq!(result.markdown, markdown.trim_end());
+    assert_eq!(list_panels_in(&h.path).unwrap(), [detail.summary.clone()]);
     let json = serde_json::to_value(detail.summary).unwrap();
+    assert_eq!(json["readOnly"], false);
     assert!(json.get("updatedAt").is_some());
     assert!(json.get("updated_at").is_none());
 }
@@ -122,6 +124,7 @@ fn a_panel_from_before_radio_still_reads_with_radio_stopped() {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0], detail.summary);
         assert_eq!(detail.summary.question, "Which old trial?");
+        assert!(detail.summary.read_only);
         let result = detail.result.unwrap();
         assert_eq!(result.markdown, "They couldn't agree.\n");
         assert_eq!(
@@ -188,6 +191,23 @@ fn a_panel_needs_radio_and_says_so_plainly() {
             .count(),
         1
     );
+}
+
+#[test]
+fn the_panel_screen_pins_the_sentences_it_acts_on() {
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/src/screens/panels/words.ts"),
+    )
+    .unwrap();
+    for (name, sentence) in [
+        ("RADIO_DOWN", voice_panel_runner::text::RADIO_DOWN),
+        ("OLD_PANEL", voice_panel_runner::text::OLD_PANEL),
+    ] {
+        assert!(
+            source.contains(&format!("export const {name} = \"{sentence}\"\n")),
+            "{name}"
+        );
+    }
 }
 
 #[test]

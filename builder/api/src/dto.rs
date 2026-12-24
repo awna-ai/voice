@@ -1052,6 +1052,8 @@ pub struct PanelRan {
 pub struct PanelSummary {
     pub id: String,
     pub question: String,
+    /// A panel from before Radio, which can only be read.
+    pub read_only: bool,
     pub status: String,
     pub round: u32,
     pub outcome: Option<String>,

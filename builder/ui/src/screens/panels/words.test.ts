@@ -17,6 +17,16 @@ it.each([
   expect(statusWords(state, round)).toBe(words)
 })
 it.each([
+  ['running', 'Stopped after round 2.'],
+  ['paused', 'Stopped after round 2.'],
+  ['stopped', 'Stopped after round 2.'],
+  ['failed', 'It stopped on a problem after round 2.'],
+  ['closed', 'Finished after round 2.'],
+  ['unknown', "This panel's state couldn't be read."],
+])('statusWords(%s) offers nothing to do for a panel that can only be read', (state, words) => {
+  expect(statusWords(state!, 2, true)).toBe(words)
+})
+it.each([
   ['agreed', 'They agreed.'],
   ['deadlock', "They couldn't agree."],
   ['open', 'Time ran out before they agreed.'],

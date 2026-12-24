@@ -28,6 +28,8 @@ pub struct Status {
 pub struct Summary {
     pub id: String,
     pub question: String,
+    /// A panel from before Radio, which can only be read.
+    pub read_only: bool,
     #[serde(flatten)]
     pub status: Status,
 }
@@ -130,6 +132,7 @@ pub fn list(home: &Path, rooms: &dyn Rooms) -> Result<Vec<Summary>, String> {
         match status_of(&room, &metadata, rooms) {
             Ok(Ok(status)) => summaries.push(Summary {
                 id: id.into(),
+                read_only: metadata.rooms.is_empty(),
                 question: metadata.input.question,
                 status,
             }),
@@ -184,6 +187,7 @@ pub fn detail(home: &Path, id: &str, rooms: &dyn Rooms) -> Result<Detail, String
         summary: Summary {
             id: room.id.clone(),
             question: metadata.input.question.clone(),
+            read_only: false,
             status,
         },
         convene: metadata,

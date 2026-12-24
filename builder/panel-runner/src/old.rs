@@ -129,6 +129,7 @@ pub(crate) fn detail(room: &Room, metadata: Convened) -> Result<Detail, String> 
         summary: Summary {
             id: room.id.clone(),
             question: metadata.input.question.clone(),
+            read_only: true,
             status,
         },
         convene: metadata,

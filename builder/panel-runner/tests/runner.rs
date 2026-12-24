@@ -1059,7 +1059,9 @@ fn a_panel_from_before_radio_is_read_and_never_carried_on() {
         1,
         "it reads with Radio down"
     );
-    assert_eq!(ok(home.list())[0].status.status, "stopped");
+    let listed = &ok(home.list())[0];
+    assert_eq!(listed.status.status, "stopped");
+    assert!(listed.read_only);
     let turns = Script::new(Mode::Agree);
     let mut request = request_resume(ID);
     request.steer = Some("Try a smaller trial.".into());

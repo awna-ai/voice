@@ -344,3 +344,94 @@ it('says how a finished panel with no result ended', async () => {
   expect(wrapper.findComponent(PanelResult).exists()).toBe(false)
   expect(wrapper.text()).toContain('Time ran out before they agreed.')
 })
+
+const needsRadio = "Panels need Radio, and Radio isn't running on this computer."
+const radioDown = { message: `${needsRadio} To start it, run voice radio install in a terminal.` }
+const onlyRead = 'This panel is from an older Voice, so it can only be read. To ask again, start a new panel.'
+const buttons = (wrapper: VueWrapper) => wrapper.findAll('button').map(item => item.text())
+const alerts = (wrapper: VueWrapper) => wrapper.findAll('[role="alert"]').map(alert => alert.text())
+
+it('starts Radio for a panel that could not open, then asks the same question again', async () => {
+  const backend = fakeBackend({ convenePanel: vi.fn().mockRejectedValueOnce(radioDown).mockResolvedValue(done) })
+  const wrapper = screen(PanelRun, backend, { id: null, start }); await flushPromises()
+  expect(alerts(wrapper)).toEqual([needsRadio])
+  expect(wrapper.text()).not.toContain('terminal')
+  expect(backend.panel).not.toHaveBeenCalled()
+  await action(wrapper, 'Start Radio').trigger('click'); await flushPromises()
+  expect(backend.radioStart).toHaveBeenCalledExactlyOnceWith()
+  expect(backend.convenePanel).toHaveBeenCalledTimes(2)
+  expect(backend.convenePanel).toHaveBeenLastCalledWith(start, expect.any(Function))
+  expect(backend.panel).toHaveBeenCalledExactlyOnceWith({ id })
+  expect(alerts(wrapper)).toEqual([])
+  expect(wrapper.findComponent(PanelResult).exists()).toBe(true)
+  expect(wrapper.emitted('running')).toEqual([[true], [false], [true], [false]])
+})
+
+it('starts Radio for a saved panel that could not be read, then reads it', async () => {
+  const backend = fakeBackend({ panel: vi.fn().mockRejectedValueOnce(radioDown).mockResolvedValue(detail('stopped')) })
+  const wrapper = screen(PanelRun, backend, { id, start: null }); await flushPromises()
+  expect(alerts(wrapper)).toEqual([needsRadio])
+  await action(wrapper, 'Start Radio').trigger('click'); await flushPromises()
+  expect(backend.panel).toHaveBeenCalledTimes(2)
+  expect(alerts(wrapper)).toEqual([])
+  expect(buttons(wrapper)).toContain('Carry on')
+  expect(backend.resumePanel).not.toHaveBeenCalled()
+  expect(backend.convenePanel).not.toHaveBeenCalled()
+})
+
+it('says once that Radio stopped during a run, keeps the direction, and leaves carrying on to the person', async () => {
+  const backend = fakeBackend({
+    panel: vi.fn().mockResolvedValueOnce(detail('closed')).mockRejectedValueOnce(radioDown).mockResolvedValue(detail('closed')),
+    resumePanel: vi.fn().mockRejectedValue(radioDown),
+  })
+  const wrapper = screen(PanelRun, backend, { id, start: null }); await flushPromises()
+  await wrapper.get('textarea').setValue('Consider the smaller route.')
+  await action(wrapper, 'Reconsider').trigger('click'); await flushPromises()
+  expect(alerts(wrapper)).toEqual([needsRadio])
+  await action(wrapper, 'Start Radio').trigger('click'); await flushPromises()
+  expect(alerts(wrapper)).toEqual([])
+  expect(backend.panel).toHaveBeenCalledTimes(3)
+  expect(backend.resumePanel).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('textarea').element.value).toBe('Consider the smaller route.')
+})
+
+it('reads a panel again, and asks nothing twice, when its first run lost Radio halfway', async () => {
+  const backend = fakeBackend({
+    convenePanel: vi.fn().mockImplementation((_request, progress) => { progress({ id, round: 1, line: 'Round 1 is done.' }); return Promise.reject(radioDown) }),
+    panel: vi.fn().mockRejectedValueOnce(radioDown).mockResolvedValue(detail('failed')),
+  })
+  const wrapper = screen(PanelRun, backend, { id: null, start }); await flushPromises()
+  await action(wrapper, 'Start Radio').trigger('click'); await flushPromises()
+  expect(backend.convenePanel).toHaveBeenCalledTimes(1)
+  expect(backend.panel).toHaveBeenCalledTimes(2)
+  expect(buttons(wrapper)).toContain('Carry on')
+})
+
+it('keeps another failure beside its own words, with no Start Radio', async () => {
+  const backend = fakeBackend({ convenePanel: vi.fn().mockRejectedValue({ message: "Radio didn't answer. Try again in a moment." }) })
+  const wrapper = screen(PanelRun, backend, { id: null, start }); await flushPromises()
+  expect(alerts(wrapper)).toEqual(["Radio didn't answer. Try again in a moment."])
+  expect(buttons(wrapper)).toEqual(['Back to your panels'])
+})
+
+it.each([
+  { status: 'running', says: 'Stopped after round 2.' },
+  { status: 'stopped', says: 'Stopped after round 2.' },
+  { status: 'paused', says: 'Stopped after round 2.' },
+  { status: 'failed', says: 'It stopped on a problem after round 2.' },
+  { status: 'closed', says: 'Finished after round 2.' },
+])('opens an older $status panel to read only', async ({ status, says }) => {
+  const loaded = detail(status, { asked: true, seats: ['Pebble', 'Quill'], result: status === 'closed' ? panelDetail.result : null, rounds: [{ round: 1, d: 0.42, withheld: [], failed: [] }] })
+  loaded.summary.readOnly = true
+  const wrapper = screen(PanelRun, fakeBackend({ panel: vi.fn().mockResolvedValue(loaded) }), { id, start: null }); await flushPromises()
+  expect(buttons(wrapper)).toEqual(['Back to your panels'])
+  expect(wrapper.find('textarea').exists()).toBe(false)
+  for (const text of [onlyRead, says, loaded.summary.question, 'Pebble, Quill', 'Round 1:']) expect(wrapper.text()).toContain(text)
+  for (const text of ['carry on', 'try again', 'How long may they take?', 'reconsider']) expect(wrapper.text().toLowerCase()).not.toContain(text.toLowerCase())
+  expect(wrapper.findComponent(PanelResult).exists()).toBe(status === 'closed')
+})
+
+it('does not call a newer panel older', async () => {
+  const wrapper = screen(PanelRun, fakeBackend({ panel: vi.fn().mockResolvedValue(detail('closed')) }), { id, start: null }); await flushPromises()
+  expect(wrapper.text()).not.toContain(onlyRead)
+})

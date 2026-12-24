@@ -195,6 +195,7 @@ fn summary(summary: runner::Summary) -> PanelSummary {
     PanelSummary {
         id: summary.id,
         question: summary.question,
+        read_only: summary.read_only,
         status: summary.status.status,
         round: summary.status.round,
         outcome: summary.status.outcome,

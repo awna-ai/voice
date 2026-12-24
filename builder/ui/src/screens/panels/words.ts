@@ -1,5 +1,18 @@
-export function statusWords(status: string, round: number): string {
+// Rust's own sentences, held to them by a test in `api/tests/panels.rs`.
+/** What a panel call answers when Radio isn't running. */
+export const RADIO_DOWN = "Panels need Radio, and Radio isn't running on this computer. To start it, run voice radio install in a terminal."
+export const OLD_PANEL = "This panel is from an older Voice, so it can only be read. To ask again, start a new panel."
+
+export function statusWords(status: string, round: number, readOnly = false): string {
   const after = round === 0 ? 'before the first round' : `after round ${round}`
+  if (readOnly) {
+    switch (status) {
+      case 'running':
+      case 'paused':
+      case 'stopped': return `Stopped ${after}.`
+      case 'failed': return `It stopped on a problem ${after}.`
+    }
+  }
   switch (status) {
     case 'running': return `Running: ${round === 0 ? 'before the first round' : `round ${round}`}.`
     case 'paused': return 'Waiting for you: how long may they take?'

@@ -12,7 +12,7 @@ import type { SaveOptions } from './types/generated/SaveOptions'
 export const assistant: Assistant = { slug: 'example', name: 'Example', principal: 'Sample', consent: { agreed: false, agreedOn: null } }
 export const panelDetail: PanelDetail = {
   summary: {
-    id: 'dl-20261030T120000Z-0a1b2c3d', question: 'Which path should we take?',
+    id: 'dl-20261030T120000Z-0a1b2c3d', question: 'Which path should we take?', readOnly: false,
     status: 'closed', round: 2, outcome: 'agreed', updatedAt: '2026-10-30T12:00:00Z',
   },
   kind: 'text', seats: ['Pebble', 'Quill'], timeBox: null, asked: false, rounds: [],
