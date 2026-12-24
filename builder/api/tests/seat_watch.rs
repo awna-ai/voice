@@ -1,0 +1,516 @@
+//! Seats another app gives Voice's assistants, answered through the public boundary. The other app is a
+//! stand-in that speaks to the same Radio; every assistant is invented.
+mod panel_support;
+use panel_support::Home;
+use radio_client::{Deliberation, Member, Request, Response};
+use std::{fs, path::PathBuf};
+use voice_api::panels::{left_in_radio, watch::Watch};
+
+const ROOM: &str = "deck-lunch";
+const TITLE: &str = "Where should the team eat?";
+
+/// Keeps each prompt. Each file beside it changes one thing: `post` is its answer, `fail` ends it,
+/// `signed-out` says so, and `make` names a folder it makes when it is started.
+const CLAUDE: &str = r#"
+import json, os, re, sys
+here = os.path.dirname(os.path.abspath(sys.argv[0]))
+args = sys.argv[3:]
+if args[:1] == ["--version"]:
+    open(os.path.join(here, "looked"), "a").write("x")
+    if os.path.exists(os.path.join(here, "make")):
+        os.makedirs(open(os.path.join(here, "make")).read())
+    print("2.1.292 (Claude Code)")
+elif args[:1] == ["auth"]:
+    signed_in = not os.path.exists(os.path.join(here, "signed-out"))
+    print(json.dumps({"loggedIn": signed_in, "authMethod": "api_key"}))
+else:
+    prompt = sys.stdin.read()
+    name = "prompt-%03d" % len([f for f in os.listdir(here) if f.startswith("prompt-")])
+    open(os.path.join(here, name), "w").write(prompt)
+    if os.path.exists(os.path.join(here, "fail")):
+        sys.exit(1)
+    position = "propose" if re.match(r"Round 1\.", prompt) else "agree"
+    post = 'The square is close.\n```deliberation\nposition: "%s"\nitems: ["The square"]\nobjections: ""\n```' % position
+    if os.path.exists(os.path.join(here, "post")):
+        post = open(os.path.join(here, "post")).read()
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "",
+                      "total_cost_usd": 0.01, "usage": {"input_tokens": 80, "output_tokens": 40},
+                      "structured_output": {"post": post}}))
+"#;
+
+fn member(kind: &str, name: &str) -> Member {
+    Member {
+        kind: kind.into(),
+        name: name.into(),
+    }
+}
+fn juniper() -> Member {
+    member("crewmate", "Juniper Lane")
+}
+fn pebble() -> Member {
+    member("assistant", "pebble")
+}
+fn quill() -> Member {
+    member("assistant", "quill")
+}
+
+struct Desk {
+    home: Home,
+    watch: Watch,
+}
+
+impl Desk {
+    fn new(consent: bool) -> Self {
+        let home = Home::new(consent);
+        let stub = home.bin.join("claude");
+        let python = fs::read_to_string(&stub).unwrap();
+        let python = python.lines().next().unwrap();
+        fs::write(&stub, format!("{python}\n{CLAUDE}")).unwrap();
+        let desk = Self {
+            home,
+            watch: Watch::new(),
+        };
+        desk.register(&[juniper()]);
+        desk
+    }
+    /// A new panel of the other app's, once Voice has told Radio of its assistants.
+    fn convened(seats: Vec<Member>) -> Self {
+        let mut desk = Self::new(true);
+        desk.look().unwrap();
+        desk.convene(ROOM, TITLE, seats);
+        desk
+    }
+    fn ask(&self, request: Request) -> Response {
+        let socket = radio_client::socket_path(&self.home.path);
+        let answer = radio_client::request(&socket, &request).unwrap();
+        assert!(answer.ok, "{:?}", answer.error);
+        answer
+    }
+    fn register(&self, members: &[Member]) {
+        self.ask(Request::Register {
+            app: "deck".into(),
+            app_version: "1.0.0".into(),
+            members: members.iter().cloned().map(Into::into).collect(),
+        });
+    }
+    fn convene(&self, room: &str, title: &str, seats: Vec<Member>) {
+        self.ask(Request::DeliberationConvene {
+            network: None,
+            room: room.into(),
+            title: title.into(),
+            author: juniper(),
+            kind: "list".into(),
+            n: Some(1),
+            seats,
+            time_box: None,
+            drafted_from: None,
+            leak_check: None,
+        });
+    }
+    fn turn(&self, room: &str, position: &str, prose: &str) {
+        self.ask(Request::DeliberationTurn {
+            networks: false,
+            room: room.into(),
+            author: juniper(),
+            body: format!(
+                "{prose}\n```deliberation\nposition: \"{position}\"\nitems: [\"The square\"]\nobjections: \"\"\n```"
+            ),
+            drafted_from: None,
+            leak_check: None,
+        });
+    }
+    fn step(&self, room: &str) {
+        self.ask(Request::DeliberationStep {
+            room: room.into(),
+            author: juniper(),
+            networks: false,
+        });
+    }
+    fn state(&self, room: &str) -> Deliberation {
+        let mut rooms = self.home.radio.as_ref().unwrap().rooms.lock().unwrap();
+        rooms.state(room).unwrap()
+    }
+    fn say(&self, author: &Member, body: &str) {
+        let mut rooms = self.home.radio.as_ref().unwrap().rooms.lock().unwrap();
+        rooms.room(ROOM).unwrap().say(author, body);
+    }
+    fn look(&mut self) -> Result<(), String> {
+        let bin = self.home.bin.as_os_str().to_owned();
+        self.watch.look(&self.home.path, Some(&bin), &[])
+    }
+    /// Every prompt a model was given, in order.
+    fn prompts(&self) -> Vec<String> {
+        let mut paths: Vec<PathBuf> = fs::read_dir(&self.home.bin)
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                name.starts_with("prompt-")
+            })
+            .collect();
+        paths.sort();
+        paths
+            .iter()
+            .map(|path| fs::read_to_string(path).unwrap())
+            .collect()
+    }
+    /// How often Claude Code was started to answer, whether or not a prompt followed.
+    fn starts(&self) -> usize {
+        fs::read(self.home.bin.join("looked")).map_or(0, |runs| runs.len())
+    }
+    fn flag(&self, name: &str, text: &str) {
+        fs::write(self.home.bin.join(name), text).unwrap();
+    }
+    fn unflag(&self, name: &str) {
+        fs::remove_file(self.home.bin.join(name)).unwrap();
+    }
+    fn refuse(&self, refusal: Option<(&'static str, &'static str)>) {
+        *self.home.radio.as_ref().unwrap().refuses.lock().unwrap() = refusal;
+    }
+    fn asked(&self, op: &str) -> usize {
+        let asked = self.home.radio.as_ref().unwrap().asked.lock().unwrap();
+        asked.iter().filter(|made| *made == op).count()
+    }
+    fn left(&self, slug: &str) -> Option<String> {
+        let folder = self.home.path.join(".claude/crew").join(slug);
+        let member = voice_core::member::read_member(&folder.join("member.json")).unwrap();
+        left_in_radio(&self.home.path, &member)
+    }
+}
+
+#[test]
+fn an_assistant_answers_its_seat_in_another_apps_panel_to_the_end() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+    let first = &desk.prompts()[0];
+    assert!(first.starts_with("Round 1."), "{first}");
+    assert!(first.contains(TITLE), "{first}");
+    assert!(
+        first.contains("Prefer a short, reversible trial."),
+        "{first}"
+    );
+    // Its turn is taken, so another look asks nothing, nor does a Voice that was opened again.
+    desk.look().unwrap();
+    desk.watch = Watch::new();
+    desk.look().unwrap();
+    assert_eq!((desk.prompts().len(), desk.starts()), (1, 1));
+
+    desk.turn(ROOM, "propose", "The square has shade.");
+    assert_eq!(desk.state(ROOM).round, 1);
+    desk.look().unwrap();
+    let second = &desk.prompts()[1];
+    assert!(
+        second.contains("round 1 post from Juniper Lane"),
+        "{second}"
+    );
+    assert!(second.contains("The square has shade."), "{second}");
+    desk.turn(ROOM, "agree", "Still the square.");
+    assert_eq!(desk.state(ROOM).outcome, "agreed");
+    let read = desk.asked("deliberation_state");
+    desk.look().unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.asked("deliberation_state"), read + 1);
+    assert_eq!((desk.prompts().len(), desk.starts()), (2, 2));
+    // The panel is the other app's: Voice steps nothing and lists nothing.
+    assert_eq!(desk.asked("deliberation_step"), 0);
+    let own = voice_api::list_panels_in(&desk.home.path).unwrap();
+    assert!(own.is_empty());
+}
+
+#[test]
+fn forgetting_an_assistant_says_its_turns_elsewhere_stay_in_radio() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    assert_eq!(desk.left("pebble"), None);
+    desk.look().unwrap();
+    assert!(desk.left("pebble").unwrap().contains("stays in Radio"));
+    assert_eq!(desk.left("quill"), None);
+}
+
+#[test]
+fn two_assistants_in_one_panel_both_answer() {
+    let mut desk = Desk::convened(vec![juniper(), pebble(), quill()]);
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble(), quill()]);
+}
+
+#[test]
+fn a_failed_turn_is_left_to_the_conveners_step() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("fail", "");
+    desk.look().unwrap();
+    desk.unflag("fail");
+    desk.look().unwrap();
+    // A round is asked once, even when a second try would have worked.
+    assert_eq!(desk.prompts().len(), 1);
+    assert!(desk.state(ROOM).posted.is_empty());
+    assert_eq!(desk.left("pebble"), None);
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.step(ROOM);
+    desk.look().unwrap();
+    let next = &desk.prompts()[1];
+    assert!(next.starts_with("Round 2."), "{next}");
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+}
+
+#[test]
+fn an_assistant_whose_model_is_signed_out_is_tried_once_a_round() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("signed-out", "");
+    desk.look().unwrap();
+    desk.look().unwrap();
+    assert_eq!((desk.prompts().len(), desk.starts()), (0, 1));
+}
+
+#[test]
+fn a_withheld_answer_is_not_posted_and_the_next_brief_says_why() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag(
+        "post",
+        "Ask moss@example.com.\n```deliberation\nposition: \"propose\"\nitems: [\"The square\"]\nobjections: \"\"\n```",
+    );
+    desk.look().unwrap();
+    assert!(desk.state(ROOM).posted.is_empty());
+    desk.unflag("post");
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.step(ROOM);
+    desk.look().unwrap();
+    let told = "Your round 1 post was withheld from the others: it had email, secret.";
+    let second = &desk.prompts()[1];
+    assert!(second.contains(told), "{second}");
+    // The answer after it was shared, so it isn't told again.
+    desk.turn(ROOM, "object", "Not so sure now.");
+    desk.look().unwrap();
+    assert!(!desk.prompts()[2].contains(told));
+}
+
+#[test]
+fn an_answer_without_a_block_is_a_missed_turn() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("post", "The square, I think.");
+    desk.look().unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.prompts().len(), 1);
+    assert!(desk.state(ROOM).posted.is_empty());
+}
+
+#[test]
+fn an_assistant_without_permission_or_a_build_is_never_asked() {
+    let mut desk = Desk::new(false);
+    desk.look().unwrap();
+    desk.convene(ROOM, TITLE, vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    assert_eq!(desk.starts(), 0);
+    assert!(desk.state(ROOM).posted.is_empty());
+
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    fs::remove_file(desk.home.path.join(".claude/crew/pebble/decisions.md")).unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.starts(), 0);
+}
+
+#[test]
+fn another_apps_private_post_is_left_out_and_the_seat_still_answers() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    desk.turn(ROOM, "propose", "Ask moss@example.com first.");
+    desk.look().unwrap();
+    let brief = &desk.prompts()[1];
+    assert!(!brief.contains("moss@example.com"), "{brief}");
+    assert!(
+        brief.contains("(left out: it holds something private)"),
+        "{brief}"
+    );
+    assert!(brief.contains("The square is close."), "{brief}");
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+}
+
+#[test]
+fn a_seats_own_private_post_stops_its_turns() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    // A program of the person's own can post under any member's name.
+    {
+        let mut rooms = desk.home.radio.as_ref().unwrap().rooms.lock().unwrap();
+        let room = rooms.room(ROOM).unwrap();
+        let body = room.messages[0].body.replace("close", "at ~/desk/");
+        room.messages[0].body = body;
+    }
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.look().unwrap();
+    assert_eq!(desk.prompts().len(), 1);
+}
+
+#[test]
+fn a_private_question_or_name_is_never_sent_to_a_model() {
+    let mut desk = Desk::new(true);
+    desk.look().unwrap();
+    let title = "Should we write to moss@example.com?";
+    desk.convene(ROOM, title, vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    assert!(desk.prompts().is_empty());
+    let named = member("crewmate", "/Users/moss/desk");
+    desk.register(&[juniper(), named.clone()]);
+    desk.convene("deck-named", TITLE, vec![named, quill()]);
+    desk.look().unwrap();
+    assert!(desk.prompts().is_empty());
+}
+
+#[test]
+fn what_the_person_posts_reaches_the_seats_next_turn_once() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    let person = member("human", "Rowan");
+    desk.say(&person, "Somewhere with chairs.");
+    desk.look().unwrap();
+    assert!(desk.prompts()[0].contains("Somewhere with chairs."));
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.say(&person, "And no stairs.");
+    desk.look().unwrap();
+    let second = &desk.prompts()[1];
+    assert!(second.contains("And no stairs."), "{second}");
+    assert!(!second.contains("Somewhere with chairs."), "{second}");
+}
+
+#[test]
+fn a_panel_of_voices_own_is_left_alone() {
+    let mut desk = Desk::new(true);
+    desk.flag("fail", "");
+    let ran = voice_api::convene_panel_in(
+        &voice_api::Panels::new(),
+        &desk.home.path,
+        Some(desk.home.bin.as_os_str()),
+        &[],
+        desk.home.request(),
+        &|_| true,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(ran.status, "failed");
+    assert_eq!(desk.state(&ran.id).outcome, "open");
+    desk.unflag("fail");
+    let before = desk.starts();
+    desk.look().unwrap();
+    assert_eq!(desk.starts(), before);
+    // A room its panel was reopened in has another name than the panel's folder.
+    let folder = desk.home.path.join(".claude/voice/panels").join(&ran.id);
+    let saved = fs::read_to_string(folder.join("convene.json")).unwrap();
+    let next = "dl-20261224T200000Z-abc123";
+    let first = format!("\"rooms\":[\"{}\"", ran.id);
+    let saved = saved.replace(&first, &format!("{first},\"{next}\""));
+    assert!(saved.contains(next), "{saved}");
+    fs::write(folder.join("convene.json"), saved).unwrap();
+    desk.convene(next, TITLE, vec![pebble(), quill()]);
+    desk.look().unwrap();
+    assert_eq!(desk.starts(), before);
+}
+
+#[test]
+fn a_room_voice_names_as_its_own_after_the_look_is_left_alone() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    let folder = desk.home.path.join(".claude/voice/panels").join(ROOM);
+    desk.flag("make", folder.to_str().unwrap());
+    desk.look().unwrap();
+    assert_eq!((desk.starts(), desk.prompts().len()), (1, 0));
+}
+
+#[test]
+fn a_busy_assistant_is_asked_at_a_later_look() {
+    use voice_agent::ledger::{Cap, Session};
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    let cap = Cap::load(&desk.home.path, "pebble").unwrap();
+    let busy = Session::open_existing(&desk.home.path, "pebble", cap).unwrap();
+    desk.look().unwrap();
+    assert!(desk.prompts().is_empty());
+    drop(busy);
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+}
+
+#[test]
+fn an_assistant_answers_one_panel_at_a_time_the_least_advanced_first() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    desk.turn(ROOM, "propose", "The square has shade.");
+    // Later by name than the first room, and a round behind it.
+    desk.convene("deck-market", "Which market?", vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    assert_eq!(desk.state("deck-market").posted, [pebble()]);
+    assert!(desk.state(ROOM).posted.is_empty());
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+}
+
+#[test]
+fn a_room_with_no_turn_for_voice_is_read_once() {
+    let mut desk = Desk::new(true);
+    desk.look().unwrap();
+    // The same name under another kind is another member.
+    let (moss, other) = (member("crewmate", "Moss"), member("crewmate", "pebble"));
+    desk.register(&[juniper(), moss.clone(), other.clone()]);
+    desk.convene(ROOM, TITLE, vec![juniper(), moss]);
+    desk.convene("deck-other", TITLE, vec![juniper(), other]);
+    for _ in 0..3 {
+        desk.look().unwrap();
+    }
+    assert_eq!(desk.asked("deliberation_state"), 2);
+    // Twice the other app's, once Voice's.
+    assert_eq!(desk.asked("register"), 3);
+    assert!(desk.prompts().is_empty());
+}
+
+#[test]
+fn a_new_assistant_can_be_seated_without_a_restart() {
+    let mut desk = Desk::new(true);
+    let (crew, away) = (
+        desk.home.path.join(".claude/crew/quill"),
+        desk.home.path.join("away"),
+    );
+    fs::rename(&crew, &away).unwrap();
+    desk.look().unwrap();
+    fs::rename(&away, &crew).unwrap();
+    desk.look().unwrap();
+    desk.convene(ROOM, TITLE, vec![juniper(), quill()]);
+    // Gone when the room is first read, and back again.
+    fs::rename(&crew, &away).unwrap();
+    desk.look().unwrap();
+    assert!(desk.state(ROOM).posted.is_empty());
+    fs::rename(&away, &crew).unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [quill()]);
+}
+
+#[test]
+fn a_look_that_fails_says_why_and_a_later_one_carries_on() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.refuse(Some(("list_rooms", "the store is busy")));
+    assert_eq!(desk.look().unwrap_err(), "Radio said: the store is busy.");
+    // One room that can't be read now is read again later.
+    desk.refuse(Some(("deliberation_state", "the store is busy")));
+    desk.look().unwrap();
+    assert!(desk.prompts().is_empty());
+    desk.refuse(None);
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+    desk.home.radio = None;
+    assert_eq!(
+        desk.look().unwrap_err(),
+        "Radio isn't running on this computer."
+    );
+}
+
+#[test]
+fn a_plain_room_is_read_once() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.refuse(Some(("deliberation_state", "not a deliberation")));
+    desk.look().unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.asked("deliberation_state"), 1);
+}
+
+#[test]
+fn with_no_assistants_radio_is_not_asked() {
+    let mut desk = Desk::new(true);
+    fs::remove_dir_all(desk.home.path.join(".claude/crew")).unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.asked("list_rooms"), 0);
+}

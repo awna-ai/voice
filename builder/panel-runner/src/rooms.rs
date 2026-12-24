@@ -81,6 +81,8 @@ pub struct Held {
     pub reports: Vec<RoundReport>,
     /// The newest finished round's posts, by seat.
     pub posts: BTreeMap<String, String>,
+    /// Each seat's newest counted turn, whichever round it was in.
+    pub newest: BTreeMap<String, (String, Block)>,
     /// What the person posted beside the turns, in the room's order.
     pub interjections: Vec<Message>,
     /// The newest message's number when the room was read.
@@ -88,15 +90,45 @@ pub struct Held {
 }
 
 impl Held {
-    /// Reads a deliberation and replays the turns Radio counted.
+    /// Reads one of Voice's own panels, which stops at a post that isn't fit to share.
     pub fn read(
         rooms: &dyn Rooms,
         id: &str,
         new: &DeliberationState,
         filters: &[&Filters],
     ) -> Result<Self, String> {
+        let held = Self::replayed(rooms, id, &|view| {
+            check_seats(view, new)?;
+            Ok(new.clone())
+        })?;
+        if held
+            .newest
+            .values()
+            .any(|(body, block)| !guard::post_findings_refs(body, Some(block), filters).is_empty())
+        {
+            return Err(text::PRIVATE_POST.into());
+        }
+        Ok(held)
+    }
+
+    /// Reads a deliberation another app convened, whoever its seats are. Its posts are not checked yet:
+    /// `newest` and `posts` may hold anything.
+    pub fn read_unchecked(rooms: &dyn Rooms, id: &str) -> Result<Self, String> {
+        Self::replayed(rooms, id, &|view| {
+            let kind = Kind::parse(&view.kind).ok_or(text::READ_STATE)?;
+            let crew = view.seats.iter().map(|seat| seat.name.clone()).collect();
+            DeliberationState::new(kind, view.n, crew).map_err(|_| text::READ_STATE.into())
+        })
+    }
+
+    // Replays the turns Radio counted. `new` answers the state before the first round.
+    fn replayed(
+        rooms: &dyn Rooms,
+        id: &str,
+        new: &dyn Fn(&Deliberation) -> Result<DeliberationState, String>,
+    ) -> Result<Self, String> {
         for _ in 0..READS {
-            if let Some(held) = Self::read_once(rooms, id, new, filters)? {
+            if let Some(held) = Self::read_once(rooms, id, new)? {
                 return Ok(held);
             }
         }
@@ -116,13 +148,11 @@ impl Held {
     fn read_once(
         rooms: &dyn Rooms,
         id: &str,
-        new: &DeliberationState,
-        filters: &[&Filters],
+        new: &dyn Fn(&Deliberation) -> Result<DeliberationState, String>,
     ) -> Result<Option<Self>, String> {
         let view = rooms.state(id)?;
-        check_seats(&view, new)?;
+        let mut state = new(&view)?;
         let messages = rooms.messages(id)?;
-        let mut state = new.clone();
         let mut reports = Vec::new();
         let mut posts = BTreeMap::new();
         let mut newest: BTreeMap<String, (String, Block)> = BTreeMap::new();
@@ -142,12 +172,6 @@ impl Held {
             };
             reports.push(report);
         }
-        if newest
-            .values()
-            .any(|(body, block)| !guard::post_findings_refs(body, Some(block), filters).is_empty())
-        {
-            return Err(text::PRIVATE_POST.into());
-        }
         if view.outcome != outcome_word(state.closed) {
             return Ok(None);
         }
@@ -159,6 +183,7 @@ impl Held {
             state,
             reports,
             posts,
+            newest,
             seen: messages.last().map_or(0, |message| message.seq),
             interjections: messages.into_iter().filter(interjections::is_one).collect(),
         }))
@@ -200,7 +225,7 @@ fn counted(
             .ok_or(text::READ_STATE)?;
         let seat = &message.author.name;
         let block = Some(message)
-            .filter(|m| m.author.kind == SEAT_KIND && state.crew.contains(seat))
+            .filter(|m| view.seats.contains(&m.author))
             .and_then(|m| {
                 parse_block(
                     &m.body,

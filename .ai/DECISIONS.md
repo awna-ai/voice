@@ -894,3 +894,22 @@ This settles two limits of RU2.3: the person wasn't told, and only the panel's n
   what its counted turns could read there: at most 8 KiB, the ones sent last. So a post made in a finished panel's room is
   in the next round when a new direction opens the panel again, and one made in an older room meanwhile isn't lost. An
   answer that came after the end was not a turn.
+
+## 2026-12-24: Voice answers the seats other apps give its assistants (RU2.4)
+
+While Voice runs, an assistant with a seat in a panel another app convened takes its turn there, window open or not.
+
+- **Voice polls, and Radio needs no new op.** Every 5 s Voice lists this computer's rooms and reads the open deliberations
+  that seat one of its assistants. Measured on the v0.4.0 daemon with 302 rooms: 1.2 ms a look, and 1.7 ms with 10 of them
+  open. A room that can never have a turn for Voice (a plain one, a finished one, one without its assistants, its own) is
+  read once.
+- **The panel is the other app's.** Voice keeps no folder for it, lists it nowhere and never steps a round, so a turn that
+  fails or is withheld is left to the convener's `deliberation_step` (V-Q27). A round is asked once: asking again would
+  spend the person's money on another app's behalf. An assistant that is only busy elsewhere in Voice is asked again.
+- **Voice's own rooms are told apart by its panel folders,** read again once the assistant's spending session is held. A run
+  of Voice's own holds the same session from before it convenes until it ends, so the two can't cross.
+- **Another seat's private detail is left out, and the assistant still answers.** In Voice's own panel it stops the panel,
+  because Voice's guard should have caught it. Another app has no such guard, and its panel isn't Voice's to stop.
+- **What a seat remembers between turns lives in memory only.** After a restart its next brief shows all of the person's
+  posts again, and it may be asked once more in a round it had missed.
+- **The question is the room's title,** the only place Radio has for it: at most 120 characters, with no background.

@@ -781,3 +781,44 @@ fn a_page_that_does_not_move_on_ends_the_read() {
         assert_eq!(fake.requests().len(), 2);
     }
 }
+
+fn room(id: &str) -> Value {
+    json!({"id": id, "home": "mill", "title": "A room", "created": 1.0, "last_seq": 0})
+}
+
+#[test]
+fn rooms_reads_every_page_and_asks_for_no_networks_rooms() {
+    let fake = FakeRadio::answering(&[
+        json!({"ok": true, "rooms": [room("a"), room("b")]}),
+        json!({"ok": true, "rooms": [room("d")]}),
+        json!({"ok": true, "rooms": []}),
+    ]);
+    let rooms = fake.radio().rooms().unwrap();
+    let ids: Vec<_> = rooms.iter().map(|room| room.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "d"]);
+    assert_eq!(
+        used(fake),
+        vec![
+            json!({"op": "list_rooms", "v": 1}),
+            json!({"op": "list_rooms", "after": "b", "v": 1}),
+            json!({"op": "list_rooms", "after": "d", "v": 1}),
+        ]
+    );
+}
+
+#[test]
+fn a_page_of_rooms_that_does_not_move_on_ends_the_read() {
+    for second in [
+        json!([room("b")]),
+        json!([room("a"), room("c")]),
+        json!([room("d"), room("c")]),
+    ] {
+        let fake = FakeRadio::answering(&[
+            json!({"ok": true, "rooms": [room("a"), room("b")]}),
+            json!({"ok": true, "rooms": second}),
+        ]);
+        let error = fake.radio().rooms().unwrap_err();
+        assert_eq!(message(error.sentence()), text::NO_ANSWER);
+        assert_eq!(fake.requests().len(), 2);
+    }
+}

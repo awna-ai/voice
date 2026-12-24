@@ -1,5 +1,6 @@
 //! Panels at the app boundary, with progress and a way to stop.
 mod rooms;
+pub mod watch;
 
 use crate::dto::*;
 use rooms::RadioRooms;

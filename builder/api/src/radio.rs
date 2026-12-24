@@ -2,7 +2,7 @@
 //! and hold panels.
 //! Radio's contract is `CONTRACT.md` in `awna-ai/radio` at the tag `Cargo.toml` pins.
 pub use radio_client::{
-    Computer, Deliberation, DeliberationResult, Delivery, Fleet, Member, Message,
+    Computer, Deliberation, DeliberationResult, Delivery, Fleet, Member, Message, Room,
 };
 use radio_client::{PROTOCOL_MAJOR, PROTOCOL_MINOR, Request, Response};
 use std::{
@@ -40,6 +40,7 @@ const USED_OPS: &[&str] = &[
     "send",
     "delivery_folder_set",
     "deliveries",
+    "list_rooms",
     "read",
     "deliberation_convene",
     "deliberation_turn",
@@ -649,6 +650,31 @@ impl Radio {
             response.result.ok_or_else(no_answer)?,
             response.markdown.ok_or_else(no_answer)?,
         ))
+    }
+
+    /// Every room of this computer's own, by id; a network's are left out.
+    pub fn rooms(&self) -> std::result::Result<Vec<Room>, AskError> {
+        let mut rooms: Vec<Room> = Vec::new();
+        loop {
+            let after = rooms.last().map(|last| last.id.clone());
+            let page = self
+                .ask_phrase(Request::ListRooms {
+                    networks: false,
+                    after: after.clone(),
+                    limit: None,
+                })?
+                .rooms
+                .ok_or_else(no_answer)?;
+            if page.is_empty() {
+                return Ok(rooms);
+            }
+            // A page that doesn't move on would be read forever.
+            let ids = after.iter().chain(page.iter().map(|room| &room.id));
+            if !ids.is_sorted_by(|a, b| a < b) {
+                return Err(no_answer().into());
+            }
+            rooms.extend(page);
+        }
     }
 
     /// Every message of a room, oldest first. Any process of the person's own may have written one

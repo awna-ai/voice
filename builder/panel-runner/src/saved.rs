@@ -10,7 +10,10 @@ use crate::{
 };
 use radio_client::{DeliberationAnswer, DeliberationResult};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// Where a panel stands.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,8 +102,33 @@ fn status_of(
     }))
 }
 
-/// Whether this assistant has had a seat in a panel that Radio holds.
+/// Every room Voice convened, whether or not its panel can still be read.
+pub fn own_rooms(home: &Path) -> Result<BTreeSet<String>, String> {
+    let paths = match std::fs::read_dir(home.join(".claude/voice/panels")) {
+        Ok(paths) => paths,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(_) => return Err(text::READ_STATE.into()),
+    };
+    let mut rooms = BTreeSet::new();
+    for path in paths {
+        let path = path.map_err(|_| text::READ_STATE)?;
+        let Ok(id) = path.file_name().into_string() else {
+            continue;
+        };
+        if let Ok(metadata) = Room::open(home, &id, false).and_then(|room| room.metadata()) {
+            rooms.extend(metadata.rooms);
+        }
+        // A panel's folder has its first room's name, and is there before the room is.
+        rooms.insert(id);
+    }
+    Ok(rooms)
+}
+
+/// Whether this assistant has had a seat in a panel that Radio holds, Voice's own or another app's.
 pub fn has_sat(home: &Path, slug: &str) -> bool {
+    if crate::room::sat_elsewhere(home, slug) {
+        return true;
+    }
     std::fs::read_dir(home.join(".claude/voice/panels")).is_ok_and(|paths| {
         paths.flatten().any(|path| {
             path.file_name()

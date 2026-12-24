@@ -43,6 +43,8 @@ fn main() {
             drop(voice_api::radio::install_on_start());
             // Weekly learning runs while Voice runs; nothing waits on it.
             voice_api::weekly::start_on_launch();
+            // Other apps can give your assistants a seat in a panel; they answer while Voice runs.
+            voice_api::panels::watch::start_on_launch();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

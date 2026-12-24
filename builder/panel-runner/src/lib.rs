@@ -4,6 +4,7 @@
 
 pub mod brief;
 pub mod guard;
+pub mod guest;
 mod interjections;
 mod notes;
 mod old;
@@ -20,5 +21,5 @@ pub use notes::{PostsLeftOut, Withheld};
 pub use old::TimedRound;
 pub use rooms::{NewRoom, RoomError, Rooms};
 pub use run::*;
-pub use saved::{Detail, RoundDetail, Status, Summary, detail, has_sat, list, status};
+pub use saved::{Detail, RoundDetail, Status, Summary, detail, has_sat, list, own_rooms, status};
 pub use turns::{ClaudeTurns, Turn, TurnUsage, Turns};

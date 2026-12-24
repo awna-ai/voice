@@ -329,17 +329,31 @@ fn background_start_keeps_the_window_hidden() {
     assert!(source("../api/src/services.rs").contains(r#".args(["--args", BACKGROUND_ARG])"#));
 }
 
-#[test]
-fn app_start_installs_radio_once_off_the_window() {
+fn setup_hook() -> String {
     let main = source("src/main.rs");
-    let call = "drop(voice_api::radio::install_on_start());";
-    assert_eq!(main.matches("install_on_start").count(), 1);
     let setup = main
         .split_once(".setup(")
         .expect("main.rs has a setup hook")
-        .1
-        .split_once(".invoke_handler(")
-        .expect("setup comes before the command list")
-        .0;
+        .1;
+    let hook = setup.split_once(".invoke_handler(");
+    hook.expect("setup comes before the command list")
+        .0
+        .to_owned()
+}
+
+#[test]
+fn app_start_installs_radio_once_off_the_window() {
+    let main = source("src/main.rs");
+    assert_eq!(main.matches("install_on_start").count(), 1);
+    let setup = setup_hook();
+    let call = "drop(voice_api::radio::install_on_start());";
+    assert!(setup.contains(call), "{setup}");
+}
+
+#[test]
+fn app_start_answers_other_apps_panels_whether_or_not_it_shows_a_window() {
+    let setup = setup_hook();
+    // Not inside the block that runs only when the window is shown.
+    let call = "\n            voice_api::panels::watch::start_on_launch();";
     assert!(setup.contains(call), "{setup}");
 }

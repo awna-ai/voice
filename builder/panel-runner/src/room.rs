@@ -19,6 +19,7 @@ use std::{
 };
 
 const DIR_FLAGS: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+const SAT: &str = "sat";
 static CREATION: Mutex<()> = Mutex::new(());
 
 fn with_private_mask<T>(create: impl FnOnce() -> T) -> T {
@@ -132,17 +133,35 @@ pub fn new_id() -> Result<String, String> {
     Ok(id)
 }
 
+// The folders under home, each opened without following a link.
+fn voice_folder(home: &Path, create: bool) -> Result<File, String> {
+    let home = OpenOptions::new()
+        .read(true)
+        .custom_flags(DIR_FLAGS)
+        .open(home)
+        .map_err(|_| text::STORAGE)?;
+    let claude = directory_at(&home, ".claude", create, false)?;
+    directory_at(&claude, "voice", create, true)
+}
+
+/// Remembers that this assistant posted in another app's panel, as an empty folder of its name, so that
+/// forgetting the assistant can say what stays in Radio.
+pub fn remember_sat(home: &Path, slug: &str) -> Result<(), String> {
+    let sat = directory_at(&voice_folder(home, true)?, SAT, true, true)?;
+    directory_at(&sat, slug, true, true).map(drop)
+}
+pub(crate) fn sat_elsewhere(home: &Path, slug: &str) -> bool {
+    voice_folder(home, false)
+        .and_then(|voice| directory_at(&voice, SAT, false, true))
+        .and_then(|sat| directory_at(&sat, slug, false, true))
+        .is_ok()
+}
+
 impl Room {
     /// Open an existing room, or create a private room when requested.
     pub fn open(home: &Path, id: &str, create: bool) -> Result<Self, String> {
         validate_id(id)?;
-        let home_dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(DIR_FLAGS)
-            .open(home)
-            .map_err(|_| text::STORAGE)?;
-        let claude = directory_at(&home_dir, ".claude", create, false)?;
-        let voice = directory_at(&claude, "voice", create, true)?;
+        let voice = voice_folder(home, create)?;
         let panels = directory_at(&voice, "panels", create, true)?;
         if create {
             let name = cstring(id)?;

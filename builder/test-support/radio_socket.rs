@@ -101,8 +101,23 @@ fn respond(rooms: &mut RadioRooms, request: Request) -> Result<Response, String>
                 "majors": [PROTOCOL_MAJOR], "ops": OPS}))
             .unwrap());
         }
-        Request::Register { members, .. } => {
-            rooms.register(serde_json::from_value(serde_json::to_value(members).unwrap()).unwrap())
+        Request::Register { app, members, .. } => rooms.register(
+            &app,
+            serde_json::from_value(serde_json::to_value(members).unwrap()).unwrap(),
+        ),
+        Request::ListRooms { after, limit, .. } => {
+            let after = after.unwrap_or_default();
+            let listed = rooms.rooms.iter().filter(|(id, _)| **id > after);
+            let page = listed.map(|(id, room)| radio_client::Room {
+                network: None,
+                scope: None,
+                id: id.clone(),
+                home: "stand-in".into(),
+                title: room.title.clone(),
+                created: 0.0,
+                last_seq: room.messages.len() as u64,
+            });
+            answer.rooms = Some(page.take(limit.unwrap_or(500) as usize).collect());
         }
         Request::DeliberationConvene {
             room,

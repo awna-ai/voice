@@ -1599,7 +1599,7 @@ fn a_room_with_other_seats_or_another_kind_is_not_the_panel() {
             let mut rooms = home.1.rooms.lock().unwrap();
             rooms.rooms.remove(&id);
             let seats = vec![seat("pebble"), seat(other)];
-            rooms.register(seats.clone());
+            rooms.register("voice", seats.clone());
             let new = support::radio_rooms::Convening {
                 title: "Another question".into(),
                 kind: kind.into(),

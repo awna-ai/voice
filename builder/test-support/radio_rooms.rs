@@ -14,7 +14,8 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Default)]
 pub struct RadioRooms {
-    pub members: Vec<Member>,
+    /// Each app's own list, as `register` gives it.
+    pub members: BTreeMap<String, Vec<Member>>,
     pub rooms: BTreeMap<String, Room>,
     /// Seconds, as the daemon's clock.
     pub now: f64,
@@ -41,12 +42,16 @@ pub struct Convening {
 }
 
 impl RadioRooms {
-    pub fn register(&mut self, members: Vec<Member>) {
-        self.members = members;
+    pub fn register(&mut self, app: &str, members: Vec<Member>) {
+        self.members.insert(app.into(), members);
+    }
+
+    fn is_member(&self, member: &Member) -> bool {
+        self.members.values().any(|listed| listed.contains(member))
     }
 
     pub fn convene(&mut self, id: &str, new: Convening) -> Result<()> {
-        if !new.seats.iter().all(|seat| self.members.contains(seat)) {
+        if !new.seats.iter().all(|seat| self.is_member(seat)) {
             return Err("not a member".into());
         }
         if self.rooms.contains_key(id) {
@@ -75,7 +80,7 @@ impl RadioRooms {
     }
 
     pub fn turn(&mut self, id: &str, author: &Member, body: &str) -> Result<()> {
-        if !self.members.contains(author) {
+        if !self.is_member(author) {
             return Err("not a member".into());
         }
         if body.len() > 4096 {

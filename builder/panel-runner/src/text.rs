@@ -86,6 +86,20 @@ pub const DIFFERENT: &str =
     "Voice and Radio disagree about this panel's rounds, so Voice stopped it. Start a new panel.";
 /// A post read back from Radio fails the check Voice's own posts pass.
 pub const PRIVATE_POST: &str = "A post in this panel holds something private, so Voice won't show it to your assistants. Start a new panel.";
+/// Stands in for another app's post that the check would keep from an assistant.
+pub const POST_LEFT_OUT: &str = "(left out: it holds something private)";
+pub const GUEST_QUESTION: &str = "The question or a name in it holds something private.";
+pub fn guest_withheld(categories: &[&str]) -> String {
+    format!(
+        "The answer had {}, so Voice didn't share it.",
+        categories.join(", ")
+    )
+}
+/// Voice's log line for a turn its assistant didn't take in another app's panel.
+pub fn guest_missed(slug: &str, reason: &str) -> String {
+    let slug = one_line(slug);
+    format!("Voice missed {slug}'s turn in another app's panel. {reason}")
+}
 /// Panels need Radio.
 pub const RADIO_DOWN: &str = "Panels need Radio, and Radio isn't running on this computer. To start it, run voice radio install in a terminal.";
 pub const NEED_STEER: &str = "Give a new direction to reopen a closed panel.";

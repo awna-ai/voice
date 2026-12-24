@@ -99,7 +99,8 @@ impl FakeRadio {
 impl Rooms for FakeRadio {
     fn register(&self) -> Result<(), RoomError> {
         self.ask("register", "", |rooms| {
-            rooms.register(self.listed.iter().map(|name| seat(name)).collect());
+            let listed = self.listed.iter().map(|name| seat(name)).collect();
+            rooms.register("voice", listed);
             Ok(())
         })
     }

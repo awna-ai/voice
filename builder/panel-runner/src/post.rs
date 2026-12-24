@@ -1,6 +1,10 @@
 //! A model's answer made into the exact post Radio keeps.
-use crate::guard::scrub;
+use crate::{
+    guard::{post_findings_refs, scrub},
+    rooms::Held,
+};
 use radio_panels::Block;
+use voice_ingest::filters::Filters;
 
 /// Radio's longest turn, in bytes.
 pub const POST_MAX: usize = 4096;
@@ -51,6 +55,30 @@ pub fn fit(answer: &str, read: impl Fn(&str) -> Option<Block>) -> Option<(String
     [format!("{prose}\n\n{fence}"), fence.to_owned()]
         .into_iter()
         .find_map(|body| counted(body.trim_start()).map(|block| (body.trim_start().into(), block)))
+}
+
+/// A seat's answer to the open round as the post Radio would keep, and the kinds of private detail that
+/// keep it from the others. One with any must not be posted.
+pub(crate) fn checked(
+    answer: &str,
+    held: &Held,
+    seat: &str,
+    filters: &[&Filters],
+) -> (Option<(String, Block)>, Vec<&'static str>) {
+    let state = &held.state;
+    let known = state.drafts.keys().cloned().collect();
+    let round = held.view.round + 1;
+    let read = |text: &str| {
+        radio_panels::parse_block(text, state.kind, state.n, round, seat, &state.crew, &known)
+    };
+    let fitted = fit(answer, read);
+    let mut findings = post_findings_refs(answer, read(answer).as_ref(), filters);
+    if let Some((body, block)) = &fitted {
+        findings.extend(post_findings_refs(body, Some(block), filters));
+        findings.sort_unstable();
+        findings.dedup();
+    }
+    (fitted, findings)
 }
 
 // A value can still hide a character behind a JSON escape. Radio would read it as a space.

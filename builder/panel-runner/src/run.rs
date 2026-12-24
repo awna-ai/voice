@@ -663,37 +663,13 @@ impl Panel<'_> {
         round: u32,
     ) -> Result<Shared, String> {
         let filters: Vec<_> = self.seats.iter().map(|seat| &seat.filters).collect();
-        let known = held.state.drafts.keys().cloned().collect();
         let mut shared = Shared::default();
         let mut notes = Vec::new();
         let mut posting = Ok(());
         for (seat, turn) in asked.iter().zip(answers) {
             let name = &seat.member.slug;
             let answer = turn.post.unwrap_or_default();
-            let read = |text: &str| {
-                let state = &held.state;
-                radio_panels::parse_block(
-                    text,
-                    state.kind,
-                    state.n,
-                    round,
-                    name,
-                    &state.crew,
-                    &known,
-                )
-            };
-            let fitted = post::fit(&answer, read);
-            let mut findings =
-                crate::guard::post_findings_refs(&answer, read(&answer).as_ref(), &filters);
-            if let Some((body, block)) = &fitted {
-                findings.extend(crate::guard::post_findings_refs(
-                    body,
-                    Some(block),
-                    &filters,
-                ));
-                findings.sort_unstable();
-                findings.dedup();
-            }
+            let (fitted, findings) = post::checked(&answer, held, name, &filters);
             if turn.error.is_some() {
                 shared.failed.push(name.clone());
             }
