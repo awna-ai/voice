@@ -66,6 +66,6 @@ onMounted(load)
       </ul>
     </div>
   </section>
-  <NewPanel v-else-if="view === 'new'" @start="convene" @cancel="view = 'list'" />
+  <NewPanel v-else-if="view === 'new'" @start="convene" @cancel="back" />
   <PanelRun v-else :id="id" :start="start" @back="back" @running="emit('running', $event)" />
 </template>

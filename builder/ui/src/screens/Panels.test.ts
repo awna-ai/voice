@@ -168,3 +168,15 @@ it.each([true, false])('keeps waiting in the list for the Radio a panel was star
   expect(wrapper.text()).toContain(starts ? panelDetail.summary.question : 'Radio stopped before it finished installing. Try again.')
   expect(shown(wrapper, 'Start Radio')).toBe(!starts)
 })
+
+it('reads the list again after a cancelled new panel, when Radio started meanwhile', async () => {
+  const starting = deferred<void>()
+  const backend = fakeBackend({ listPanels: vi.fn().mockRejectedValueOnce(radioDown).mockResolvedValue([panelDetail.summary]), radioStart: vi.fn().mockReturnValue(starting.promise) })
+  const wrapper = screen(Panels, backend); await flushPromises()
+  await action(wrapper, 'Start Radio').trigger('click')
+  await action(wrapper, 'Ask a new panel').trigger('click')
+  starting.resolve(); await flushPromises()
+  wrapper.getComponent(NewPanel).vm.$emit('cancel'); await flushPromises()
+  expect(wrapper.text()).toContain(panelDetail.summary.question)
+  expect(wrapper.text()).not.toContain(needsRadio)
+})
