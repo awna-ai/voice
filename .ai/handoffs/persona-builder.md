@@ -19,6 +19,8 @@ One record per slice, newest first. Paraphrase only; no real person.
   both. The fix needs both, so it waits for an `awna-run` release (KT1.1f on the kit's board).
 - **Verified:** both builds green (29 and 36 tests); with the interposer the original assertion fails again and prints
   "Claude Code is on this computer but didn't start"; all 52 conditions compared before and after by a script, unchanged.
+- **Security review:** of the slice's whole diff (3 files, 115 lines added, 52 removed): no findings. A status can't hold a
+  key, an address or a real home path. No Verifier: tests only, and no trigger path.
 - **Not fixed yet:** the suite can still fail this way until VF78b, now with its reason. In the app, two assistants answering
   at once can lose an answer the same way.
 
