@@ -2,6 +2,35 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VO16.6b2b1: Voice's assistants are Radio members, and Voice can call the deliberation operations (2026-12-23, lane: V1)
+
+- **Who:** V1 (Mimi), run `awna-work/2026-12-23T215310-0500-r1`. Built by Claude directly from
+  `plans/briefs/VO16.6b2b1-radio-members-and-deliberation-calls.md`: one probe showed Codex's tool host still times out.
+  The card is the first of two split from VO16.6b2b, which does not fit one run.
+- **The change (`101e5bb`, `59eb2dd`, fix-up 1 `66d4eda5`):** Radio's `register` replaces an app's whole member list, and
+  Voice sent an empty one whenever it linked or named a computer, or sent or took history. Both callers now send every
+  assistant Voice can read (kind `assistant`, name the slug, at most 64 characters). A shared computer still registers
+  Voice with none; any other refusal is shown and leaves Radio's list alone. `voice_api::radio` gains
+  `deliberation_convene`, `_turn`, `_step`, `_time_box`, `_state`, `_result` and `room_messages`, which answer a public
+  `AskError`, so the runner can tell a closed deliberation from Radio being down. Nothing calls them yet: panels are
+  unchanged.
+- **Verified:** red first (the lists were empty; the operations were stubs), then green: `voice-api` `radio::`,
+  `pairing::` and `sending::` 119 tests, `voice-cli --test radio` 14, fmt, clippy. 17 mutants killed; one that first
+  survived (an op dropped from the list `hello` checks) now fails, because the tests check that list against the ops sent.
+- **Live, against the pinned `v0.4.0` daemon in a scratch home** (a throwaway test, not committed): three assistants
+  registered through `pairing::name`, a deliberation convened, a round stepped with two of its three seats, the time box
+  set in the middle, Voice registering again in the middle with every seat kept, and round 2 `agreed`. `radio
+  deliberation state` read the same back. Radio's refusals came through as phrases: not a member, the room exists, no
+  valid block, posted already, a box already set, closed.
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `59eb2dd`, 8 files, +494 -22): nothing above low, five
+  lows. **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, four should-fixes. Fix-up 1 takes the 64-character
+  boundary's missing test, a cap of 5,000 messages on a room read, `register` made private, and the SECURITY.md row's
+  wording: a member also stops Radio marking the computer shared, an assistant Voice can't read is left out, and
+  removing Voice leaves the list. Accepted: Radio's own limit of 256 members and 16 KiB a request, and that a crew
+  folder that can't be listed now stops a computer being named.
+- **Not verified:** two linked computers after this change (the live run had no link), and a real shared computer.
+- **Next:** VO16.6b2b2, the runner on these calls. Its spec entry holds what its brief must settle.
+
 ## VO16.6b2a: Voice pins Radio v0.4.0, and takes history only from the person's own computers (2026-12-23, lane: V1)
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-23T182711-0500-r2`. Built by Claude directly from
