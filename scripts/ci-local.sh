@@ -107,8 +107,8 @@ screens_steps() {
       if [[ "$pnpm_major" == *[!0-9]* || -z "$pnpm_major" ]]; then
         note "ci-local: couldn't read pnpm's version, skipping the app screens (update pnpm: https://pnpm.io/installation)"
         return
-      elif [ "$pnpm_major" -lt 10 ]; then
-        note "ci-local: pnpm $pnpm_version is older than 10, skipping the app screens (update pnpm: https://pnpm.io/installation)"
+      elif [ "$pnpm_major" -lt 11 ]; then
+        note "ci-local: pnpm $pnpm_version is older than 11, skipping the app screens (update pnpm: https://pnpm.io/installation)"
         return
       fi
     fi

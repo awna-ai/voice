@@ -173,7 +173,7 @@ mkdir "$tmp/os"
 cat > "$tmp/os/pnpm" <<'STUB'
 #!/bin/bash
 if [ "${1:-}" = --version ]; then
-  echo 10.0.0
+  echo 11.0.0
 else
   printf '%s\n' pnpm >> "$CI_LOCAL_MARKER"
 fi

@@ -9,7 +9,7 @@ Radio's screen is `radio-ui`, a package from `awna-ai/radio` pinned to a commit 
 that `github:` line, since the npm name `radio-ui` is someone else's. When you move the pin, compare the list of
 requests in Radio's README ("A screen for your app") with `SCREEN_OPS` in `builder/api/src/radio/screen.rs`.
 
-Node and pnpm 10 or later are needed. From the repo root, run the desktop app with:
+Node and pnpm 11 or later are needed (before 10.26, pnpm runs a git package's build script without asking). From the repo root, run the desktop app with:
 
 ```sh
 pnpm -C builder/ui tauri dev

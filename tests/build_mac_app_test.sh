@@ -79,7 +79,7 @@ CARGO
 cat > "$scratch/bin/pnpm" <<'PNPM'
 #!/usr/bin/env bash
 set -euo pipefail
-[ "$1" != --version ] || { echo 10.0.0; exit 0; }
+[ "$1" != --version ] || { echo 11.0.0; exit 0; }
 [ "$3" = tauri ] || exit 0
 case " $* " in
   *' --target universal-apple-darwin '*) bundle="$FAKE_TARGET/universal-apple-darwin/release/bundle/macos"; archs=(arm64 x86_64) ;;

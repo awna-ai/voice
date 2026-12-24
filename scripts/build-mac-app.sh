@@ -22,8 +22,8 @@ pnpm_version=$(pnpm --version)
 pnpm_major=${pnpm_version%%.*}
 if [[ "$pnpm_major" == *[!0-9]* || -z "$pnpm_major" ]]; then
   fail "couldn't read pnpm's version (update pnpm: https://pnpm.io/installation)"
-elif [ "$pnpm_major" -lt 10 ]; then
-  fail "pnpm $pnpm_version is older than 10 (update pnpm: https://pnpm.io/installation)"
+elif [ "$pnpm_major" -lt 11 ]; then
+  fail "pnpm $pnpm_version is older than 11 (update pnpm: https://pnpm.io/installation)"
 fi
 
 build_args=(build --bundles app)

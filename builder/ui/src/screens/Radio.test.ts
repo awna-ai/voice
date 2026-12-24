@@ -13,7 +13,7 @@ const answers: Record<string, unknown> = {
   read: { ok: true, messages: [{ seq: 1, kind: 'post', author_host: 'k1', author: member, body: 'Hold the land.', sent_at: 1700000001 }] },
   status: { ok: true, status: [] },
   deliberation_state: { ok: false, error: 'not a deliberation' },
-  log_read: { ok: true, log: { lines: [], next: 0 } },
+  log_read: { ok: true, log: { lines: ['2023-11-14T22:13:20Z serve start'], cursor: 1, more: false, reset: false } },
   post: { ok: true, seq: 2 },
 }
 const running = () => vi.fn(async ({ op }: RadioCallRequest): Promise<unknown> => answers[op])
@@ -33,13 +33,22 @@ it("shows Radio's rooms in Voice's words, through the bridge", async () => {
 it('posts as the person this computer names', async () => {
   const radioCall = running()
   const wrapper = screen(Radio, fakeBackend({ radioCall })); await flushPromises()
-  if (!wrapper.find('textarea').exists()) {
-    await wrapper.findAll('button, a').find(item => item.text().includes('Release planning'))!.trigger('click'); await flushPromises()
-  }
   await wrapper.get('textarea').setValue('Go ahead.')
   await button(wrapper, 'Send').trigger('click'); await flushPromises()
   expect(radioCall).toHaveBeenCalledWith({ op: 'post', request: { room: 'desk', author: member, body: 'Go ahead.' } })
-  expect(wrapper.text()).toContain('You')
+})
+
+it.each([
+  ['no readable answer', async () => null, "Radio's answer couldn't be read; check the room before sending again."],
+  ['a refusal', async () => ({ ok: false, error: 'not allowed' }), 'Radio refused it: not allowed'],
+  ['a stopped Radio', async () => { throw stopped }, "Radio isn't reachable, so nothing was sent."],
+])('says what became of a post after %s, and keeps its text', async (_, answer: () => Promise<unknown>, said) => {
+  const read = running()
+  const wrapper = screen(Radio, fakeBackend({ radioCall: vi.fn((request: RadioCallRequest) => request.op === 'post' ? answer() : read(request)) })); await flushPromises()
+  await wrapper.get('textarea').setValue('Go ahead.')
+  await button(wrapper, 'Send').trigger('click'); await flushPromises()
+  expect(wrapper.get('.invalid-feedback').text()).toBe(said)
+  expect(wrapper.get('textarea').element.value).toBe('Go ahead.')
 })
 
 it('waits for the name before it shows the screen, and says when there is none', async () => {
@@ -86,6 +95,7 @@ it('restarts Radio and shows its log from the status page, with no off switch', 
   const wrapper = screen(Radio, backend); await flushPromises()
   await wrapper.findAll('.nav-link').at(-1)!.trigger('click'); await flushPromises()
   expect(wrapper.text()).not.toContain('To turn Radio off')
+  expect(wrapper.get('pre').text()).toContain('serve start')
   await button(wrapper, 'Restart').trigger('click'); await flushPromises()
   expect(backend.radioRestart).toHaveBeenCalledOnce()
   await button(wrapper, 'Open the file').trigger('click'); await flushPromises()

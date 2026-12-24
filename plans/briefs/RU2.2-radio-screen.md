@@ -14,7 +14,8 @@ Card: RU2.2 (label `phase: RU`). Spec: plan RU § RU2.2 and the approved Voice m
   - No answer, or one that can't be read: `null`. The screen then says it can't read the answer and, after a post, to
     check the room before sending again. An `ok: false` there would read as "nothing was sent", which may be false.
 - **The person's name.** `radio_person` answers the name every assistant on this computer learns from, when it is one
-  name Radio takes (at most 64 bytes, no hidden character); otherwise "You". The bridge checks each post against it.
+  name Radio keeps as it is (its own rule: at most 64 bytes, trimmed, no invisible character); otherwise "You". The
+  bridge checks each post against it, and reads it only for a post.
 - **The buttons.** `radio_start` installs Voice's copy, which starts Radio; `radio_restart` runs that copy's
   `radio restart`; `radio_show_log` shows Radio's log in its folder. Voice's own copy is used, not the installed one:
   `radio restart` acts on the launch agent, so any copy restarts the running Radio, Voice already checks that

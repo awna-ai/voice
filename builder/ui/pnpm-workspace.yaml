@@ -1,3 +1,7 @@
+# Wait a day before installing a newly published release.
+minimumReleaseAge: 1440
+# Fail the install when a dependency's build script has not been reviewed.
+strictDepBuilds: true
 allowBuilds:
   esbuild: false
   # The component kit Radio's screen is made of builds itself when it is installed. It is allowed only

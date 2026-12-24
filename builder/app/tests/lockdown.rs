@@ -162,8 +162,8 @@ fn lockdown_1_command_lists_agree_in_order() {
     );
     assert_eq!(
         PARITY.iter().map(|row| row.app).collect::<Vec<_>>(),
-        // Flight's companion and Radio's own `radio` command own these operations; they have no
-        // Voice CLI equivalent.
+        // Flight's companion and Radio's own `radio` command own these operations, and the
+        // person's name is only for Radio's screen; they have no Voice CLI equivalent.
         expected
             .iter()
             .copied()

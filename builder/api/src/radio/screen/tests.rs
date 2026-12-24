@@ -14,6 +14,10 @@ fn request(op: &str, fields: Value) -> dto::RadioCallRequest {
     }
 }
 
+fn call(radio: &Radio, request: dto::RadioCallRequest) -> Result<Value> {
+    call_on(radio, || Ok(PERSON.into()), request)
+}
+
 /// Each op with every field the screen may send, as the screen fills them.
 fn full_requests() -> Vec<(&'static str, Value)> {
     vec![
@@ -77,7 +81,7 @@ fn each_op_of_the_screen_reaches_radio_as_sent() {
             "{op} is tested with every field it may carry"
         );
         let fake = FakeRadio::answering(&[json!({"ok": true})]);
-        let answer = call_on(&fake.radio(), PERSON, request(op, fields.clone())).unwrap();
+        let answer = call(&fake.radio(), request(op, fields.clone())).unwrap();
         assert_eq!(answer, json!({"ok": true}), "{op}");
         let mut sent = fields;
         sent["op"] = op.into();
@@ -98,7 +102,7 @@ fn every_other_op_radio_serves_is_refused_and_never_sent() {
         .into_iter()
         .chain([&"", &"POST", &"post ", &"nonsense"])
     {
-        let answer = call_on(&radio, PERSON, request(op, json!({}))).unwrap();
+        let answer = call(&radio, request(op, json!({}))).unwrap();
         assert_eq!(answer, not_allowed(), "{op}");
     }
 }
@@ -116,7 +120,7 @@ fn a_field_outside_the_table_is_refused_and_never_sent() {
         ] {
             let mut fields = fields.clone();
             fields[extra] = value;
-            let answer = call_on(&radio, PERSON, request(op, fields)).unwrap();
+            let answer = call(&radio, request(op, fields)).unwrap();
             assert_eq!(answer, not_allowed(), "{op} with {extra}");
         }
     }
@@ -134,18 +138,18 @@ fn only_the_person_may_post() {
         json!(null),
     ] {
         let post = json!({"room": "desk", "author": author, "body": "Hello"});
-        let answer = call_on(&radio, PERSON, request("post", post)).unwrap();
+        let answer = call(&radio, request("post", post)).unwrap();
         assert_eq!(answer, not_allowed(), "{author}");
     }
     let nobody = json!({"room": "desk", "body": "Hello"});
-    let answer = call_on(&radio, PERSON, request("post", nobody)).unwrap();
+    let answer = call(&radio, request("post", nobody)).unwrap();
     assert_eq!(answer, not_allowed());
 }
 
 #[test]
 fn a_request_radio_could_not_read_is_refused_here() {
     let (_scratch, radio) = unreached();
-    let answer = call_on(&radio, PERSON, request("read", json!({"room": 3}))).unwrap();
+    let answer = call(&radio, request("read", json!({"room": 3}))).unwrap();
     assert_eq!(
         answer,
         json!({"ok": false, "error": "not a request for read"})
@@ -159,7 +163,7 @@ fn radios_answer_reaches_the_screen() {
     let refused = json!({"ok": false, "error": "not in a fleet"});
     for answer in [rooms, refused] {
         let fake = FakeRadio::answering(std::slice::from_ref(&answer));
-        let got = call_on(&fake.radio(), PERSON, request("list_rooms", json!({}))).unwrap();
+        let got = call(&fake.radio(), request("list_rooms", json!({}))).unwrap();
         assert_eq!(got, answer);
         fake.requests();
     }
@@ -169,10 +173,10 @@ fn radios_answer_reaches_the_screen() {
 fn an_unsafe_refusal_phrase_is_replaced() {
     for phrase in ["", "bad\u{1b}[2J", "caf\u{e9}", &"x".repeat(201)] {
         let fake = FakeRadio::answering(&[json!({"ok": false, "error": phrase})]);
-        let got = call_on(&fake.radio(), PERSON, request("about", json!({}))).unwrap();
+        let got = call(&fake.radio(), request("about", json!({}))).unwrap();
         assert_eq!(
             got,
-            json!({"ok": false, "error": text::REFUSED}),
+            json!({"ok": false, "error": "no reason given"}),
             "{phrase:?}"
         );
         fake.requests();
@@ -182,7 +186,7 @@ fn an_unsafe_refusal_phrase_is_replaced() {
 #[test]
 fn a_stopped_radio_fails_the_call() {
     let (_scratch, radio) = unreached();
-    let failed = call_on(&radio, PERSON, request("about", json!({}))).unwrap_err();
+    let failed = call(&radio, request("about", json!({}))).unwrap_err();
     assert_eq!(failed.message, text::NOT_RUNNING);
 }
 
@@ -193,7 +197,7 @@ fn no_readable_answer_is_never_a_refusal() {
     let fake = FakeRadio::answering(&[json!("not an answer")]);
     let post =
         json!({"room": "desk", "author": {"kind": "human", "name": PERSON}, "body": "Hello"});
-    let got = call_on(&fake.radio(), PERSON, request("post", post)).unwrap();
+    let got = call(&fake.radio(), request("post", post)).unwrap();
     assert_eq!(got, Value::Null);
     assert_eq!(fake.requests().len(), 1);
 }
@@ -228,18 +232,59 @@ fn the_person_is_the_one_every_assistant_learns_from() {
     assert_eq!(person_in(&scratch.0).unwrap(), "You");
 }
 
+/// A `member.json` edited by hand can hold a name Voice would not give it.
+fn rename_principal(home: &Path, name: &str) {
+    let file = home.join(".claude/crew/wren/member.json");
+    let mut member: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    member["principal"] = name.into();
+    fs::write(file, member.to_string()).unwrap();
+}
+
+// Radio would refuse the name or store it changed, and the person's own posts would then show as
+// someone else's. 64 bytes is its limit; Voice counts characters.
 #[test]
-fn a_name_radio_would_not_take_is_not_used() {
-    // 64 bytes is Radio's limit; Voice counts characters.
+fn a_name_radio_would_not_keep_is_not_used() {
+    let scratch = Scratch::new();
+    assistant(&scratch.0, "Wren", PERSON);
     for (principal, expected) in [
         ("n".repeat(64), "n".repeat(64)),
+        (
+            "Zo\u{eb} O\u{2019}Neill".into(),
+            "Zo\u{eb} O\u{2019}Neill".into(),
+        ),
         (format!("a{}", "\u{e9}".repeat(32)), "You".into()),
         ("Ro\u{200B}bin".into(), "You".into()),
+        ("Robin \u{2764}\u{FE0F}".into(), "You".into()),
+        ("Robin\u{3164}".into(), "You".into()),
+        ("Robin\u{E0100}".into(), "You".into()),
+        (" Robin".into(), "You".into()),
+        ("Robin\u{1b}".into(), "You".into()),
+        ("  ".into(), "You".into()),
+        (String::new(), "You".into()),
     ] {
-        let scratch = Scratch::new();
-        assistant(&scratch.0, "Wren", &principal);
-        assert_eq!(person_in(&scratch.0).unwrap(), expected);
+        rename_principal(&scratch.0, &principal);
+        assert_eq!(person_in(&scratch.0).unwrap(), expected, "{principal:?}");
     }
+}
+
+#[test]
+fn only_a_post_needs_the_persons_name() {
+    let scratch = Scratch::new();
+    fs::create_dir_all(scratch.0.join(".claude")).unwrap();
+    fs::write(scratch.0.join(".claude/crew"), "not a folder").unwrap();
+    let unread = person_in(&scratch.0).unwrap_err().message;
+    let about = call_in(&scratch.0, request("about", json!({}))).unwrap_err();
+    assert_eq!(about.message, text::NOT_RUNNING);
+    let author = json!({"kind": "human", "name": PERSON});
+    let post = request(
+        "post",
+        json!({"room": "desk", "author": author, "body": "Hello"}),
+    );
+    // Said as a refusal: a failed call would say that Radio isn't running.
+    assert_eq!(
+        call_in(&scratch.0, post).unwrap(),
+        json!({"ok": false, "error": unread})
+    );
 }
 
 #[test]

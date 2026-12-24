@@ -1,6 +1,6 @@
 //! Radio's own screen in Voice (the `radio-ui` package): the only requests its page may send to
 //! Radio, and the buttons a page can't act on itself.
-use super::{Radio, hidden, plain_phrase, text};
+use super::{Radio, plain_phrase, text};
 use crate::{
     assistants::{failure, home, list_assistants_in, opener_args},
     dto,
@@ -40,17 +40,35 @@ const PERSON: &str = "You";
 /// Radio's longest member name, in bytes.
 const NAME_MAX_BYTES: usize = 64;
 
-/// Whether the screen may send this. The screen posts only as the person.
-fn allowed(op: &str, fields: &Map<String, Value>, person: &str) -> bool {
-    let Some((_, known)) = SCREEN_OPS.iter().find(|(have, _)| *have == op) else {
-        return false;
-    };
-    fields.keys().all(|field| known.contains(&field.as_str()))
-        && (op != "post" || fields.get("author") == Some(&json!({"kind": "human", "name": person})))
+/// Whether the screen may send this op with these fields.
+fn listed(op: &str, fields: &Map<String, Value>) -> bool {
+    SCREEN_OPS
+        .iter()
+        .find(|(have, _)| *have == op)
+        .is_some_and(|(_, known)| fields.keys().all(|field| known.contains(&field.as_str())))
+}
+
+/// Whether Radio stores this name as it is: it turns these characters into spaces, trims, and
+/// refuses an empty or longer name (`is_invisible` and `name` in its `radio-rooms`).
+fn radio_keeps(name: &str) -> bool {
+    !name.is_empty()
+        && name.trim() == name
+        && name.len() <= NAME_MAX_BYTES
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(c,
+                    '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}'..='\u{1160}'
+                    | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}'
+                    | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+                    | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
+                    | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+                    | '\u{E0000}'..='\u{E0FFF}')
+        })
 }
 
 /// The name the person's posts carry: the one name every assistant on this computer learns from,
-/// when Radio takes it.
+/// when Radio keeps it as it is.
 pub fn person_in(home: &Path) -> Result<String> {
     let mut names = list_assistants_in(home)?
         .into_iter()
@@ -58,23 +76,39 @@ pub fn person_in(home: &Path) -> Result<String> {
     Ok(names
         .next()
         .filter(|name| names.all(|other| other == *name))
-        .filter(|name| name.len() <= NAME_MAX_BYTES && !name.chars().any(hidden))
+        .filter(|name| radio_keeps(name))
         .unwrap_or_else(|| PERSON.into()))
 }
 
 /// Sends one request of the screen and answers Radio's own answer, `ok: false` included. It fails
 /// only when Radio isn't running, which the screen then says.
 pub fn call_in(home: &Path, request: dto::RadioCallRequest) -> Result<dto::RadioAnswer> {
-    call_on(&Radio::for_home(home), &person_in(home)?, request)
+    call_on(&Radio::for_home(home), || person_in(home), request)
 }
 
-fn call_on(radio: &Radio, person: &str, request: dto::RadioCallRequest) -> Result<Value> {
-    if !allowed(&request.op, &request.request, person) {
+fn call_on(
+    radio: &Radio,
+    person: impl FnOnce() -> Result<String>,
+    request: dto::RadioCallRequest,
+) -> Result<Value> {
+    if !listed(&request.op, &request.request) {
         return Ok(refused("not allowed"));
+    }
+    // The screen posts only as the person.
+    if request.op == "post" {
+        match person() {
+            Ok(name) => {
+                let author = json!({"kind": "human", "name": name});
+                if request.request.get("author") != Some(&author) {
+                    return Ok(refused("not allowed"));
+                }
+            }
+            Err(unread) => return Ok(refused(&unread.message)),
+        }
     }
     match radio_client::call_json(&radio.socket, &request.op, Value::Object(request.request)) {
         Ok(answer) => Ok(match answer.error.as_deref() {
-            Some(phrase) if !plain_phrase(phrase) => refused(text::REFUSED),
+            Some(phrase) if !answer.ok && !plain_phrase(phrase) => refused("no reason given"),
             _ => serde_json::to_value(answer).unwrap_or(Value::Null),
         }),
         Err(phrase) if phrase == radio_client::NOT_RUNNING => Err(failure(text::NOT_RUNNING)),
