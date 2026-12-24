@@ -2,6 +2,28 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF81: the gate finds what the screens read (2026-12-24, lane: V1)
+
+- **Who:** V1 (Mimi), run `awna-work/2026-12-24T095549-0500-r2`. Built by Claude directly from
+  `plans/briefs/VF81-gate-finds-the-screens-reads.md`: Codex was dispatched with it, and her tool host timed out on
+  all three calls, so she read and changed nothing.
+- **The change:** `ci-local.sh` now runs the screens' checks, as well as `voice-api`'s, when `builder/api/src/roles.rs`
+  changes, because the screens' role words test reads that file. The drift guard in `ci_local_test.sh` also scans the
+  screens' `.ts` and `.vue` files for paths that leave `builder/ui`, so the next such read fails until it is mapped. A path
+  is resolved from `src` (`join(source, …)`), from the file's own folder, and from `builder/ui`, where the tests run.
+- **Verified (measured):**
+  - Red with the finder and the map unchanged: `cross-crate read lost the screens: builder/api/src/roles.rs
+    (src/screens/roles/words.test.ts)`. Green after the map line: `screens=1`, the other counts unchanged (173, 118, 56).
+  - Three mutants, all killed: the map line without the screens; the map line without `voice-api` (it survived until the
+    file joined the mapping cases); and a finder that scans no file, which the count of 0 catches.
+  - Nine throwaway probes of the finder: `join` with one or many parts, a template string, `new URL`, a path from
+    `builder/ui`, a path after an apostrophe, two missing targets and a missing file in `src` (all reported), and plain
+    imports (ignored).
+  - `ci_local_test.sh` passes under Bash 3.2 too; shellcheck is clean.
+- **Left:** a path built from a variable alone is not seen, as in the Rust and Python scans.
+- **Skills:** ✅ tdd-skill; ✅ project-config (from the repo's own files); ⚠️ security-and-hardening through the review
+  sub-task only; the rest don't apply.
+
 ## VO16.6b2c: the panel screen starts Radio, and older panels are read only (2026-12-24, lane: V1)
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T064733-0500-r1`. Built by Claude directly from

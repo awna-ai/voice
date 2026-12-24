@@ -157,6 +157,8 @@ map_path() {
     builder/ui/*) screens=true ;;
     # voice-ingest includes voice-cli's anonymizer tests.
     builder/cli/tests/anonymize.rs) pick voice-cli; pick voice-ingest ;;
+    # The screens' role words test holds its taste-notes sentence to this file's.
+    builder/api/src/roles.rs) pick voice-api; screens=true ;;
     # The Python read-fence probe checks parity with core's deny list.
     builder/core/src/deny.rs) pick voice-core; python_picked+='read_fence_probe ' ;;
     # Both voice-grow and the Python spec suite read the golden files.

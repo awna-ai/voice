@@ -268,7 +268,7 @@ expect_crate() {
     regressions=$((regressions + 1))
   fi
 }
-for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bootstrap/install.sh builder/install/radio-release.txt; do
+for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bootstrap/install.sh builder/install/radio-release.txt builder/api/src/roles.rs; do
   case_name=$path
   change "$path"
   touched
@@ -277,6 +277,7 @@ for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bo
       expect_step 'python3 tests/claude_sandbox_probe_test.py'
       expect_step 'python3 tests/read_fence_probe_test.py'
       expect_crate voice-agent ;;
+    builder/api/src/roles.rs) expect_step 'pnpm -C builder/ui test'; expect_crate voice-api ;;
     bootstrap/*) expect_step 'bash tests/crew_install_test.sh'; expect_crate voice-core ;;
     builder/install/*) expect_step 'bash tests/mac_install_test.sh'; expect_step 'bash tests/fetch_radio_test.sh'; expect_step 'bash tests/build_mac_app_test.sh'; expect_step 'bash tests/voice_update_test.sh' ;;
   esac
@@ -468,10 +469,9 @@ def add(base, target, kind, reader):
     if root not in path.parents:
         unresolved.add((kind, reader, target))
         return
-    if kind == 'rust':
-        crate = crate_dirs[reader]
-        if path == crate or crate in path.parents:
-            return
+    own = {'rust': crate_dirs.get(reader), 'screens': ui}.get(kind)
+    if own and (path == own or own in path.parents):
+        return
     if not path.exists():
         unresolved.add((kind, reader, target))
         return
@@ -491,6 +491,7 @@ def add(base, target, kind, reader):
         return
     reads.add((str(path.relative_to(root)), kind, reader))
 
+ui = root / 'builder/ui'
 crate_dirs = {}
 for manifest in sorted((root / 'builder').glob('*/Cargo.toml')):
     match = re.search(r'\[package\]\s*name\s*=\s*"([^"]+)"', manifest.read_text())
@@ -525,6 +526,28 @@ for source in sorted((root / 'tests').glob('*.py')):
 for source in sorted((root / 'tests').glob('*_test.sh')):
     for target in re.findall(r'"\$(?:here|repo)/([^"$]+)', source.read_text()):
         add(root, target, 'shell', source.stem)
+screens = ui / 'src'
+quoted = r'''(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)'''
+for source in sorted([*ui.glob('*.ts'), *screens.rglob('*.ts'), *screens.rglob('*.vue')]):
+    reader = str(source.relative_to(ui))
+    text = source.read_text()
+    # `source` is the screens' src folder, exported by src/test-support.ts.
+    for parts in re.findall(r'\b(?:join|resolve)\(\s*source\s*((?:,\s*' + quoted + r'\s*)+)', text):
+        target = '/'.join(p[1:-1] for p in re.findall(quoted, parts)).split('${', 1)[0]
+        if not (screens / target).exists():
+            unresolved.add(('screens', reader, target))
+        else:
+            add(screens, target, 'screens', reader)
+    # An apostrophe in a comment must not pair with a path's quote, so match the path alone.
+    for literal in re.findall(r'''['"`](\.\./[^'"`\n]*)['"`]''', text):
+        target = literal.split('${', 1)[0]
+        if not re.search(r'\w', target):
+            continue
+        add(source.parent, target, 'screens', reader)
+        # The same words may be joined to src, or read from builder/ui, where the tests run.
+        for base in (screens, ui):
+            if (base / target).is_file():
+                add(base, target, 'screens', reader)
 for path, kind, reader in sorted(reads):
     print(path + '\t' + kind + '\t' + reader)
 for kind, reader, target in sorted(unresolved):
@@ -536,7 +559,7 @@ if unresolved - ALLOWED_UNRESOLVED or stale:
     sys.exit(1)
 print(f'ci_local_test: unresolved reads: {len(unresolved)}, all allowed', file=sys.stderr)
 PY
-rust_count=0 python_count=0 shell_count=0 full_count=0
+rust_count=0 python_count=0 shell_count=0 screens_count=0 full_count=0
 last_path=
 while IFS=$'\t' read -r path kind reader; do
   # One listing per target, even when several readers consume it.
@@ -565,14 +588,18 @@ while IFS=$'\t' read -r path kind reader; do
           has "python3 tests/$reader.py"
         fi ;;
       shell) has "bash tests/$reader.sh" ;;
+      screens)
+        grep -Fx 'pnpm -C builder/ui test' "$tmp/out" >/dev/null || fail "cross-crate read lost the screens: $path ($reader)" ;;
     esac
   fi
   case "$kind" in
     rust) rust_count=$((rust_count + 1)) ;;
     python) python_count=$((python_count + 1)) ;;
     shell) shell_count=$((shell_count + 1)) ;;
+    screens) screens_count=$((screens_count + 1)) ;;
   esac
   echo "ci_local_test: read $kind $reader <- $path: $result"
 done < "$tmp/reads"
-echo "ci_local_test: cross-crate reads checked: rust=$rust_count python=$python_count shell=$shell_count full=$full_count"
+[ "$screens_count" -gt 0 ] || fail 'drift guard: found no read by the screens (their reads moved, or the finder broke)'
+echo "ci_local_test: cross-crate reads checked: rust=$rust_count python=$python_count shell=$shell_count screens=$screens_count full=$full_count"
 echo 'ci_local_test: all passed'
