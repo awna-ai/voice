@@ -1549,3 +1549,63 @@ fn has_sat_names_only_the_seats_of_panels_in_radio() {
     assert!(voice_panel_runner::has_sat(&home.0, "pebble"));
     assert!(!voice_panel_runner::has_sat(&home.0, "moss"));
 }
+
+#[test]
+fn a_replay_that_ends_another_way_than_radio_stops_with_one_sentence() {
+    let home = Home::new();
+    let id = home.stopped();
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        for position in ["propose", "agree"] {
+            for name in ["pebble", "quill"] {
+                rooms
+                    .turn(&id, &seat(name), &post(position, "A small trial"))
+                    .unwrap();
+            }
+        }
+        // Radio closed it as agreed; the room now shows the same list, still being argued over.
+        rooms.room(&id).unwrap().messages[3].body = post("object", "A small trial");
+    }
+    let mut request = request_resume(&id);
+    request.steer = Some("Try a smaller trial.".into());
+    let turns = Script::new(Mode::Agree);
+    assert_eq!(
+        home.continue_with(request, &turns, &AtomicBool::new(false)),
+        Err(text::DIFFERENT.into())
+    );
+    assert!(turns.calls().is_empty());
+}
+
+#[test]
+fn a_room_with_other_seats_or_another_kind_is_not_the_panel() {
+    for (other, kind, n) in [
+        ("moss", "list", 1),
+        ("quill", "text", 0),
+        ("quill", "list", 2),
+    ] {
+        let home = Home::new();
+        let id = home.stopped();
+        {
+            let mut rooms = home.1.rooms.lock().unwrap();
+            rooms.rooms.remove(&id);
+            let seats = vec![seat("pebble"), seat(other)];
+            rooms.register(seats.clone());
+            let new = support::radio_rooms::Convening {
+                title: "Another question".into(),
+                kind: kind.into(),
+                n: (n > 0).then_some(n),
+                seats,
+                time_box: None,
+            };
+            rooms.convene(&id, new).unwrap();
+        }
+        let damaged = Err(text::READ_STATE.into());
+        assert_eq!(home.status(&id).map(|_| ()), damaged, "{other} {kind} {n}");
+        let turns = Script::new(Mode::Agree);
+        assert_eq!(
+            home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)),
+            Err(text::READ_STATE.into())
+        );
+        assert!(turns.calls().is_empty());
+    }
+}

@@ -103,6 +103,12 @@ fn a_character_hidden_behind_an_escape_makes_the_block_no_post() {
         let answer = block("Try it").replace("Try it", &format!("Try{escape} it"));
         assert!(read(&answer).is_some(), "{escape}");
         assert!(fit(&answer, read).is_none(), "{escape}");
+        let answer = block("Try it").replace(
+            "objections: \"\"",
+            &format!("objections: \"Too{escape} slow\""),
+        );
+        assert!(read(&answer).is_some(), "{escape}");
+        assert!(fit(&answer, read).is_none(), "{escape}");
     }
 }
 
