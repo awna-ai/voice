@@ -151,6 +151,8 @@ map_path() {
     builder/ui/src/screens/build/keepGoing.ts) pick voice-api; screens=true ;;
     # voice-api's provider test pins the card's tool-less warning to the CLI's words.
     builder/ui/src/screens/connect/ProviderChoice.vue) pick voice-api; screens=true ;;
+    # The panel screen's sentences, held to the runner's by voice-api's panels test.
+    builder/ui/src/screens/panels/words.ts) pick voice-api; screens=true ;;
     # The remaining UI files are consumed by the screens' checks.
     builder/ui/*) screens=true ;;
     # voice-ingest includes voice-cli's anonymizer tests.

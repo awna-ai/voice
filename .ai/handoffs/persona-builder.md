@@ -7,7 +7,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T064733-0500-r1`. Built by Claude directly from
   `plans/briefs/VO16.6b2c-start-radio-on-the-panel-screen.md`: one probe showed Codex's tool host still times out.
   V-Q27, answered A. The last of the three cards split from VO16.6b2.
-- **The change (`66ce9a1c`, fix-up 1 `2b2f6c6a`, fix-up 2 `6c4aebc5`):** with Radio down, the panel list and an open panel say so in one
+- **The change (`66ce9a1c`, fix-up 1 `2b2f6c6a`, fix-up 2 `6c4aebc5`, and the gate's map with this line):** with Radio down, the panel list and an open panel say so in one
   sentence and offer *Start Radio*, which runs the install Voice runs on each start. Then the list is read again, a panel
   that never opened is asked again (the screen says so first), and one that did is read again, with *Carry on* left to
   the person. A panel from before Radio carries `readOnly`: the list marks it, and it opens with its rounds and result and
@@ -33,7 +33,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   place is lost when the button goes.
 - **Verifier, delta pass** (Opus, on fix-up 1): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: *Cancel* on
   a new panel went back to a list that still said Radio was down. Left: a list read that fails just after Radio came up
-  shows the sentence until the next press.
+  shows the sentence until the next press. Radio's own screen still makes its own start; the panel screens share one.
+- **The first land was red:** `ci-local.sh` didn't know that a `voice-api` test now reads the panel screen's `words.ts`, so
+  the touched tier would have skipped that test. The file is now in its map.
 - **Not verified:** *Start Radio* in the installed app, which installs and starts the real daemon. Owed as a walk.
 - **Skills:** ✅ tdd-skill; ✅ frontend; ✅ security-and-hardening; ✅ plain-language; ✅ project-config; ⚠️ design-guide and
   tabler-ui not loaded: the screens reuse the alert and buttons already there.
