@@ -99,8 +99,8 @@ fn already_signed_in_never_starts_login_and_releases_the_slot() {
     let state = ClaudeSignIns::new();
     for _ in 0..2 {
         let answer = stub.sign_in(&state);
-        assert!(answer.ready);
-        assert!(!answer.can_sign_in);
+        assert!(answer.ready, "{answer:?}");
+        assert!(!answer.can_sign_in, "{answer:?}");
         assert_eq!(answer.message, text::ready("2.1.292"));
     }
     assert!(!stub.runs().contains("auth login"));
@@ -111,15 +111,16 @@ fn successful_login_is_checked_again_and_releases_the_slot() {
     let stub = Stub::new("touch \"$here/ready\"");
     let state = ClaudeSignIns::new();
     let answer = stub.sign_in(&state);
-    assert!(answer.ready);
-    assert!(!answer.can_sign_in);
+    assert!(answer.ready, "{answer:?}");
+    assert!(!answer.can_sign_in, "{answer:?}");
     let login = if cfg!(all(target_os = "macos", feature = "claude-subscription")) {
         "auth login --claudeai"
     } else {
         "auth login --console"
     };
     assert!(stub.runs().contains(login));
-    assert!(stub.sign_in(&state).ready);
+    let status = stub.sign_in(&state);
+    assert!(status.ready, "{status:?}");
 }
 #[cfg(feature = "claude-subscription")]
 #[test]
@@ -133,7 +134,7 @@ fn subscription_request_uses_subscription_login() {
         &ClaudeSignInRequest { subscription: true },
     )
     .unwrap();
-    assert!(answer.ready);
+    assert!(answer.ready, "{answer:?}");
     let runs = stub.runs();
     assert!(runs.contains("auth login --claudeai"), "{runs}");
     assert!(!runs.contains("--console"), "{runs}");
@@ -148,9 +149,9 @@ fn sign_in_reports_a_subscription_account_as_refused() {
     fs::write(&program, script.replace("api_key", "claude.ai")).unwrap();
     let answer = stub.sign_in(&ClaudeSignIns::new());
     assert_eq!(answer.message, text::SUBSCRIPTION_REFUSED);
-    assert!(!answer.ready);
-    assert!(answer.can_sign_in);
-    assert!(!answer.can_sign_in_with_subscription);
+    assert!(!answer.ready, "{answer:?}");
+    assert!(answer.can_sign_in, "{answer:?}");
+    assert!(!answer.can_sign_in_with_subscription, "{answer:?}");
     assert_eq!(answer.note, None);
     assert!(stub.runs().contains("auth login --console"));
 }
@@ -162,8 +163,8 @@ fn exit_zero_without_sign_in_is_failed_and_can_try_again() {
     let state = ClaudeSignIns::new();
     for _ in 0..2 {
         let answer = stub.sign_in(&state);
-        assert!(!answer.ready);
-        assert!(answer.can_sign_in);
+        assert!(!answer.ready, "{answer:?}");
+        assert!(answer.can_sign_in, "{answer:?}");
         assert_eq!(
             answer.can_sign_in_with_subscription,
             voice_agent::claude::SUBSCRIPTION_OFFERED
@@ -176,7 +177,8 @@ fn exit_zero_without_sign_in_is_failed_and_can_try_again() {
 #[test]
 fn failed_login_rechecks_status_and_accepts_a_completed_sign_in() {
     let stub = Stub::new("touch \"$here/ready\"; exit 1");
-    assert!(stub.sign_in(&ClaudeSignIns::new()).ready);
+    let answer = stub.sign_in(&ClaudeSignIns::new());
+    assert!(answer.ready, "{answer:?}");
 }
 #[cfg(any(not(target_os = "macos"), feature = "claude-subscription"))]
 #[test]
@@ -186,7 +188,7 @@ fn failed_login_uses_safe_text_and_releases_the_slot() {
     for _ in 0..2 {
         let answer = stub.sign_in(&state);
         assert_eq!(answer.message, text::SIGN_IN_FAILED);
-        assert!(answer.can_sign_in);
+        assert!(answer.can_sign_in, "{answer:?}");
     }
 }
 #[cfg(any(not(target_os = "macos"), feature = "claude-subscription"))]
@@ -223,12 +225,13 @@ fn busy_cancel_and_retry_never_check_status_after_cancel() {
         let answer = first.join().unwrap();
         assert!(begun.elapsed() < Duration::from_secs(1));
         assert_eq!(answer.message, text::SIGN_IN_STOPPED);
-        assert!(answer.can_sign_in);
-        assert!(!answer.ready);
+        assert!(answer.can_sign_in, "{answer:?}");
+        assert!(!answer.ready, "{answer:?}");
     });
     assert_eq!(stub.runs().matches("auth status").count(), 1);
     stub.program("touch \"$here/ready\"");
-    assert!(stub.sign_in(&state).ready);
+    let status = stub.sign_in(&state);
+    assert!(status.ready, "{status:?}");
     claude_sign_in_cancel_in(&state).unwrap();
 }
 #[test]
@@ -269,9 +272,9 @@ esac
         fs::remove_file(stub.0.join("claude")).unwrap();
         let answer = pending.join().unwrap();
         assert_eq!(answer.message, text::SIGN_IN_STOPPED);
-        assert!(!answer.ready);
+        assert!(!answer.ready, "{answer:?}");
         assert_eq!(answer.note, None);
-        assert!(answer.can_sign_in);
+        assert!(answer.can_sign_in, "{answer:?}");
     });
     assert!(
         !stub.0.join("calls").exists(),
@@ -293,7 +296,7 @@ fn unavailable_or_broken_program_does_not_offer_or_run_login() {
         },
     )
     .unwrap();
-    assert!(!missing.can_sign_in);
+    assert!(!missing.can_sign_in, "{missing:?}");
     assert_eq!(missing.message, text::NOT_INSTALLED);
     fs::write(
         stub.0.join("claude"),
@@ -301,11 +304,12 @@ fn unavailable_or_broken_program_does_not_offer_or_run_login() {
     )
     .unwrap();
     let broken = stub.sign_in(&state);
-    assert!(!broken.can_sign_in);
+    assert!(!broken.can_sign_in, "{broken:?}");
     assert_eq!(broken.message, text::DOES_NOT_RUN);
     assert!(!stub.runs().contains("auth login"));
     stub.program("touch \"$here/ready\"");
-    assert!(stub.sign_in(&state).ready);
+    let answer = stub.sign_in(&state);
+    assert!(answer.ready, "{answer:?}");
 }
 
 #[test]
@@ -324,14 +328,14 @@ esac
     .unwrap();
     let status = claude_check_in(&stub.0, None, &[stub.0.join("claude")]).unwrap();
     if voice_agent::claude::SUBSCRIPTION_OFFERED {
-        assert!(status.ready);
-        assert!(!status.can_sign_in);
-        assert!(!status.can_sign_in_with_subscription);
+        assert!(status.ready, "{status:?}");
+        assert!(!status.can_sign_in, "{status:?}");
+        assert!(!status.can_sign_in_with_subscription, "{status:?}");
         assert_eq!(status.message, text::ready("2.1.292"));
     } else {
-        assert!(!status.ready);
-        assert!(status.can_sign_in);
-        assert!(!status.can_sign_in_with_subscription);
+        assert!(!status.ready, "{status:?}");
+        assert!(status.can_sign_in, "{status:?}");
+        assert!(!status.can_sign_in_with_subscription, "{status:?}");
         assert_eq!(status.message, text::SUBSCRIPTION_REFUSED);
     }
 }
@@ -344,9 +348,9 @@ fn unavailable_subscription_never_finds_or_starts_claude() {
     let request = ClaudeSignInRequest { subscription: true };
     for fallbacks in [vec![], vec![stub.0.join("claude")]] {
         let status = claude_sign_in_in(&stub.0, None, &fallbacks, &state, &request).unwrap();
-        assert!(!status.ready);
-        assert!(status.can_sign_in);
-        assert!(!status.can_sign_in_with_subscription);
+        assert!(!status.ready, "{status:?}");
+        assert!(status.can_sign_in, "{status:?}");
+        assert!(!status.can_sign_in_with_subscription, "{status:?}");
         assert_eq!(status.note, None);
         assert_eq!(status.message, text::SUBSCRIPTION_NOT_OFFERED);
     }
@@ -358,8 +362,8 @@ fn unavailable_subscription_never_finds_or_starts_claude() {
 fn signed_out_status_offers_subscription_only_in_testers_builds() {
     let stub = Stub::new("exit 1");
     let status = claude_check_in(&stub.0, None, &[stub.0.join("claude")]).unwrap();
-    assert!(!status.ready);
-    assert!(status.can_sign_in);
+    assert!(!status.ready, "{status:?}");
+    assert!(status.can_sign_in, "{status:?}");
     assert_eq!(
         status.can_sign_in_with_subscription,
         voice_agent::claude::SUBSCRIPTION_OFFERED
@@ -401,8 +405,8 @@ fn console_sign_in_reports_the_mac_limitation_without_starting_login() {
     .unwrap();
     let expected = "On a Mac, Voice signs in with an Anthropic Console API key: paste it on Connect Claude, or run `voice claude sign-in`.";
     assert_eq!(answer.message, expected);
-    assert!(!answer.ready);
-    assert!(answer.can_sign_in);
+    assert!(!answer.ready, "{answer:?}");
+    assert!(answer.can_sign_in, "{answer:?}");
     assert!(!stub.runs().contains("auth login"));
 }
 
@@ -412,8 +416,8 @@ fn sign_out_returns_fresh_signed_out_status() {
     stub.ready();
     let state = ClaudeSignIns::new();
     let status = claude_sign_out_in(&stub.0, None, &[stub.0.join("claude")], &state).unwrap();
-    assert!(!status.ready);
-    assert!(status.can_sign_in);
+    assert!(!status.ready, "{status:?}");
+    assert!(status.can_sign_in, "{status:?}");
     assert_eq!(status.message, text::signed_out_at("2.1.292", "~/claude"));
     assert_eq!(
         status.note.as_deref(),
@@ -555,9 +559,11 @@ fn failed_sign_out_releases_the_marker_for_sign_in_and_sign_out() {
         text::SIGN_OUT_FAILED
     );
     stub.ready();
-    assert!(stub.sign_in(&state).ready);
+    let answer = stub.sign_in(&state);
+    assert!(answer.ready, "{answer:?}");
     stub.program("exit 1");
-    assert!(!stub.sign_out(&state).unwrap().ready);
+    let answer = stub.sign_out(&state).unwrap();
+    assert!(!answer.ready, "{answer:?}");
 }
 
 #[test]
@@ -580,7 +586,7 @@ fn subscription_status_is_only_true_for_ready_subscription() {
         );
         fs::remove_file(stub.0.join("ready")).unwrap();
         let status = claude_check_in(&stub.0, None, &[program]).unwrap();
-        assert!(!status.ready);
+        assert!(!status.ready, "{status:?}");
         assert!(!status.subscription);
     }
     let stub = Stub::new("");
@@ -642,9 +648,9 @@ fn pasted_key_signs_in_and_a_later_check_loads_it() {
     let answer = save_key(&stub, &ClaudeSignIns::new(), &key);
     assert!(answer.is_ok(), "saving a key should return its status");
     let status = answer.unwrap();
-    assert!(status.ready);
+    assert!(status.ready, "{status:?}");
     let later = claude_check_in(&stub.0, None, &[program]).unwrap();
-    assert!(later.ready);
+    assert!(later.ready, "{later:?}");
     assert!(!stub.runs().contains(&key));
 }
 
@@ -660,9 +666,9 @@ fn bad_key_shape_can_be_retried_and_releases_the_slot() {
             "a bad shape should return a retryable status"
         );
         let status = answer.unwrap();
-        assert!(!status.ready);
+        assert!(!status.ready, "{status:?}");
         assert_eq!(status.message, text::KEY_SHAPE);
-        assert!(status.can_sign_in);
+        assert!(status.can_sign_in, "{status:?}");
         assert!(status.console_takes_key);
     }
 }
@@ -757,7 +763,7 @@ fn sign_out_forgets_valid_or_malformed_keys_without_claude_installed() {
             "sign-out must forget before looking for Claude Code"
         );
         let status = answer.unwrap();
-        assert!(!status.ready);
+        assert!(!status.ready, "{status:?}");
         assert_eq!(status.note.as_deref(), Some(text::SIGN_OUT_SUCCESS));
     }
 }
@@ -799,9 +805,9 @@ fn badly_shaped_paste_preserves_an_unreadable_stored_key() {
     let store = stub.0.join(".voice-test-claude-console-key");
     fs::write(&store, "old-unreadable-value").unwrap();
     let status = save_key(&stub, &ClaudeSignIns::new(), "not-a-key").unwrap();
-    assert!(!status.ready);
+    assert!(!status.ready, "{status:?}");
     assert_eq!(status.message, text::KEY_SHAPE);
-    assert!(status.can_sign_in);
+    assert!(status.can_sign_in, "{status:?}");
     assert!(status.console_takes_key);
     assert_eq!(fs::read_to_string(store).unwrap(), "old-unreadable-value");
     assert!(stub.runs().is_empty());
@@ -815,9 +821,9 @@ fn unreadable_stored_key_can_be_checked_and_replaced() {
     fs::write(&store, "not-a-key").unwrap();
     let program = stub.0.join("claude");
     let status = claude_check_in(&stub.0, None, std::slice::from_ref(&program)).unwrap();
-    assert!(!status.ready);
+    assert!(!status.ready, "{status:?}");
     assert_eq!(status.message, text::KEY_UNREADABLE);
-    assert!(status.can_sign_in);
+    assert!(status.can_sign_in, "{status:?}");
     assert!(status.console_takes_key);
     let key = format!("sk-ant-api03-{}", "a".repeat(40));
     fs::write(
@@ -828,9 +834,11 @@ fn unreadable_stored_key_can_be_checked_and_replaced() {
         ),
     )
     .unwrap();
-    assert!(save_key(&stub, &ClaudeSignIns::new(), &key).unwrap().ready);
+    let answer = save_key(&stub, &ClaudeSignIns::new(), &key).unwrap();
+    assert!(answer.ready, "{answer:?}");
     assert_eq!(fs::read_to_string(store).unwrap(), key);
-    assert!(claude_check_in(&stub.0, None, &[program]).unwrap().ready);
+    let answer = claude_check_in(&stub.0, None, &[program]).unwrap();
+    assert!(answer.ready, "{answer:?}");
 }
 
 #[cfg(target_os = "macos")]
@@ -866,7 +874,7 @@ fn sign_out_still_logs_out_when_the_key_cannot_be_forgotten_or_read() {
 fn badly_shaped_paste_starts_no_child() {
     let stub = Stub::new("exit 1");
     let status = save_key(&stub, &ClaudeSignIns::new(), "not-a-key").unwrap();
-    assert!(!status.ready);
+    assert!(!status.ready, "{status:?}");
     assert_eq!(status.message, text::KEY_SHAPE);
     assert!(!stub.0.join(".voice-test-claude-console-key").exists());
     assert!(stub.runs().is_empty());
@@ -878,7 +886,7 @@ fn sign_out_fresh_ready_status_has_no_success_note() {
     stub.ready();
     stub.logout(":");
     let status = stub.sign_out(&ClaudeSignIns::new()).unwrap();
-    assert!(status.ready);
+    assert!(status.ready, "{status:?}");
     assert_eq!(status.note, None);
     assert!(stub.runs().contains("auth logout"));
 }
