@@ -36,6 +36,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   shows the sentence until the next press. Radio's own screen still makes its own start; the panel screens share one.
 - **The first land was red:** `ci-local.sh` didn't know that a `voice-api` test now reads the panel screen's `words.ts`, so
   the touched tier would have skipped that test. The file is now in its map.
+- **A later land was red too** (run `awna-work/2026-12-24T082552-0500-r1`): clippy's `cloned_ref_to_slice_refs` on one
+  line of the `panels` test. Fixed there (Claude-direct, for the same reason); all three clippy forms the full gate runs
+  and the 18 `panels` tests are green.
 - **Not verified:** *Start Radio* in the installed app, which installs and starts the real daemon. Owed as a walk.
 - **Skills:** ✅ tdd-skill; ✅ frontend; ✅ security-and-hardening; ✅ plain-language; ✅ project-config; ⚠️ design-guide and
   tabler-ui not loaded: the screens reuse the alert and buttons already there.

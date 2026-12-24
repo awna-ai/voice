@@ -105,7 +105,10 @@ fn list_and_detail_return_the_closed_panels_dtos() {
         .result(&ran.id)
         .unwrap();
     assert_eq!(result.markdown, markdown.trim_end());
-    assert_eq!(list_panels_in(&h.path).unwrap(), [detail.summary.clone()]);
+    assert_eq!(
+        list_panels_in(&h.path).unwrap(),
+        std::slice::from_ref(&detail.summary)
+    );
     let json = serde_json::to_value(detail.summary).unwrap();
     assert_eq!(json["readOnly"], false);
     assert!(json.get("updatedAt").is_some());
