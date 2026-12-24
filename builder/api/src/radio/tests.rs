@@ -36,7 +36,7 @@ fn hello_refuses_a_radio_that_cannot_link() {
     missing_op["ops"] = json!(
         radio_client::OPS
             .iter()
-            .filter(|have| **have != LINK_OPS[0])
+            .filter(|have| **have != USED_OPS[0])
             .collect::<Vec<_>>()
     );
     for answer in [old, missing_op] {
@@ -432,8 +432,8 @@ fn status_never_prints_a_hidden_character() {
 }
 
 #[test]
-fn hello_refuses_a_radio_missing_any_link_op() {
-    for op in LINK_OPS {
+fn hello_refuses_a_radio_missing_any_op_voice_uses() {
+    for op in USED_OPS {
         let mut answer = link_hello();
         answer["ops"] = json!(
             radio_client::OPS
@@ -558,4 +558,173 @@ fn install_hands_radio_only_home_and_a_fixed_path() {
         std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
         "the test runs with Cargo's environment"
     );
+}
+
+fn deliberation() -> Value {
+    json!({"kind": "text", "seats": [{"kind": "assistant", "name": "quill"},
+        {"kind": "assistant", "name": "moss"}], "round": 1,
+        "posted": [{"kind": "assistant", "name": "quill"}], "outcome": "open",
+        "turns": [{"round": 1, "seqs": [1, 2]}, {"round": 2, "seqs": [3]}]})
+}
+
+fn person() -> Member {
+    Member {
+        kind: "human".into(),
+        name: "Robin".into(),
+    }
+}
+
+#[test]
+fn each_deliberation_op_sends_only_its_own_fields() {
+    let view = json!({"ok": true, "deliberation": deliberation()});
+    let fake = FakeRadio::answering(&[
+        json!({"ok": true}),
+        json!({"ok": true}),
+        json!({"ok": true, "seq": 3, "deliberation": deliberation()}),
+        view.clone(),
+        view.clone(),
+        view,
+        json!({"ok": true, "markdown": "# Result", "result": {"label": "Proposal", "outcome": "agreed",
+            "kind": "text", "answer": "Ship it.",
+            "groups": [{"members": ["quill", "moss"], "weight": 1.0, "answer": "Ship it."}],
+            "dissent": [], "trajectory": {"D": [0.5, 0.0], "rounds": 2}}}),
+    ]);
+    let radio = fake.radio();
+    let seats = vec![seat("quill"), seat("moss")];
+    radio
+        .deliberation_convene(Convening {
+            room: "panel-1",
+            title: "Which?",
+            author: person(),
+            kind: "list",
+            n: Some(3),
+            seats: seats.clone(),
+            time_box: Some("15m"),
+        })
+        .unwrap();
+    radio
+        .deliberation_convene(Convening {
+            room: "panel-2",
+            title: "Which?",
+            author: person(),
+            kind: "text",
+            n: None,
+            seats,
+            time_box: None,
+        })
+        .unwrap();
+    let turned = radio
+        .deliberation_turn("panel-2", &seat("quill"), "a post")
+        .unwrap();
+    assert_eq!((turned.round, turned.outcome.as_str()), (1, "open"));
+    assert_eq!(turned.posted, vec![seat("quill")]);
+    assert_eq!(turned.turns[1].seqs, vec![3]);
+    assert_eq!(
+        radio.deliberation_step("panel-2", &seat("quill")).unwrap(),
+        turned
+    );
+    assert_eq!(
+        radio
+            .deliberation_time_box("panel-2", &person(), "1h")
+            .unwrap(),
+        turned
+    );
+    assert_eq!(radio.deliberation_state("panel-2").unwrap(), turned);
+    let (result, markdown) = radio.deliberation_result("panel-2").unwrap();
+    assert_eq!(
+        (result.outcome.as_str(), markdown.as_str()),
+        ("agreed", "# Result")
+    );
+    assert_eq!(result.trajectory.d, vec![0.5, 0.0]);
+    let robin = json!({"kind": "human", "name": "Robin"});
+    let quill = json!({"kind": "assistant", "name": "quill"});
+    let moss = json!({"kind": "assistant", "name": "moss"});
+    assert_eq!(
+        fake.requests(),
+        vec![
+            json!({"op": "deliberation_convene", "room": "panel-1", "title": "Which?", "author": robin,
+                "kind": "list", "n": 3, "seats": [quill, moss], "time_box": "15m", "v": 1}),
+            json!({"op": "deliberation_convene", "room": "panel-2", "title": "Which?", "author": robin,
+                "kind": "text", "seats": [quill, moss], "v": 1}),
+            json!({"op": "deliberation_turn", "room": "panel-2", "author": quill, "body": "a post",
+                "v": 1}),
+            json!({"op": "deliberation_step", "room": "panel-2", "author": quill, "v": 1}),
+            json!({"op": "deliberation_time_box", "room": "panel-2", "author": robin,
+                "time_box": "1h", "v": 1}),
+            json!({"op": "deliberation_state", "room": "panel-2", "v": 1}),
+            json!({"op": "deliberation_result", "room": "panel-2", "v": 1}),
+        ]
+    );
+}
+
+#[test]
+fn a_deliberation_refusal_keeps_radios_phrase_apart_from_a_failure() {
+    let fake = one(json!({"ok": false, "error": "the deliberation is closed", "refused": true}));
+    match fake
+        .radio()
+        .deliberation_turn("panel-1", &seat("quill"), "a post")
+    {
+        Err(AskError::Refused(phrase)) => assert_eq!(phrase, "the deliberation is closed"),
+        other => panic!("expected Radio's phrase, got {other:?}"),
+    }
+    fake.requests();
+    let scratch = Scratch::new();
+    match Radio::at(scratch.0.join("nobody.sock")).deliberation_state("panel-1") {
+        Err(AskError::Other(error)) => assert_eq!(message(error), text::NOT_RUNNING),
+        other => panic!("expected a sentence, got {other:?}"),
+    }
+    let bare = FakeRadio::answering(&vec![json!({"ok": true}); 2]);
+    for error in [
+        bare.radio().deliberation_state("panel-1").unwrap_err(),
+        bare.radio().deliberation_result("panel-1").unwrap_err(),
+    ] {
+        assert_eq!(message(error.sentence()), text::NO_ANSWER);
+    }
+    bare.requests();
+}
+
+fn room_message(seq: u64) -> Value {
+    json!({"seq": seq, "kind": "post", "author_host": "studio",
+        "author": {"kind": "assistant", "name": "quill"}, "body": format!("post {seq}"), "sent_at": 5.0})
+}
+
+#[test]
+fn a_rooms_messages_are_read_page_by_page_to_the_end() {
+    let fake = FakeRadio::answering(&[
+        json!({"ok": true, "messages": [room_message(1), room_message(2)]}),
+        json!({"ok": true, "messages": [room_message(5)]}),
+        json!({"ok": true, "messages": []}),
+    ]);
+    let read = fake.radio().room_messages("panel-1").unwrap();
+    assert_eq!(
+        read.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![1, 2, 5]
+    );
+    assert_eq!(read[2].body, "post 5");
+    assert_eq!(
+        fake.requests(),
+        vec![
+            json!({"op": "read", "room": "panel-1", "since": 0, "v": 1}),
+            json!({"op": "read", "room": "panel-1", "since": 2, "v": 1}),
+            json!({"op": "read", "room": "panel-1", "since": 5, "v": 1}),
+        ]
+    );
+}
+
+#[test]
+fn a_page_that_does_not_move_on_ends_the_read() {
+    // Two answers only: a third read would find nobody listening and say so instead.
+    for second in [
+        json!([room_message(2)]),
+        json!([room_message(1), room_message(3)]),
+        json!([room_message(4), room_message(3)]),
+    ] {
+        let fake = FakeRadio::answering(&[
+            json!({"ok": true, "messages": [room_message(1), room_message(2)]}),
+            json!({"ok": true, "messages": second}),
+        ]);
+        let error = fake.radio().room_messages("panel-1").unwrap_err();
+        assert_eq!(message(error.sentence()), text::NO_ANSWER);
+        assert_eq!(fake.requests().len(), 2);
+    }
 }

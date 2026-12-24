@@ -1,6 +1,9 @@
-//! Voice and its Radio: the copy Voice.app carries, its install, and the socket ops that link computers.
+//! Voice and its Radio: the copy Voice.app carries, its install, and the socket ops that link computers
+//! and hold panels.
 //! Radio's contract is `CONTRACT.md` in `awna-ai/radio` at the tag `Cargo.toml` pins.
-pub use radio_client::{Computer, Delivery, Fleet, Member};
+pub use radio_client::{
+    Computer, Deliberation, DeliberationResult, Delivery, Fleet, Member, Message,
+};
 use radio_client::{PROTOCOL_MAJOR, PROTOCOL_MINOR, Request, Response};
 use std::{
     os::unix::process::CommandExt,
@@ -12,11 +15,15 @@ use voice_core::error::{Error, Result};
 
 /// Voice's app name in Radio.
 pub const APP: &str = "voice";
+/// The kind of member each of Voice's assistants is in Radio.
+const SEAT_KIND: &str = "assistant";
+/// Radio's longest member name, in characters.
+const SEAT_NAME_MAX: usize = 64;
 // Radio's install waits up to 120 s for another install's lock; leave it room to finish.
 const INSTALL_WAIT: Duration = Duration::from_secs(180);
 const PHRASE_MAX: usize = 200;
-/// The ops Voice uses to link computers; `hello` refuses a Radio that lacks one.
-const LINK_OPS: &[&str] = &[
+/// The ops Voice uses, to link computers and to hold panels; `hello` refuses a Radio that lacks one.
+const USED_OPS: &[&str] = &[
     "hello",
     "register",
     "fleet_init",
@@ -30,6 +37,13 @@ const LINK_OPS: &[&str] = &[
     "send",
     "delivery_folder_set",
     "deliveries",
+    "read",
+    "deliberation_convene",
+    "deliberation_turn",
+    "deliberation_step",
+    "deliberation_time_box",
+    "deliberation_state",
+    "deliberation_result",
 ];
 
 pub mod text {
@@ -238,19 +252,43 @@ pub struct LinkAddresses {
     pub addresses: Vec<String>,
 }
 
-/// Radio's socket, spoken through the link ops only.
+/// Radio's socket, spoken through the ops Voice uses only.
 #[derive(Debug, Clone)]
 pub struct Radio {
     socket: PathBuf,
 }
 
-// Raw refusal phrases stay inside the engine; only the existing refusal rule renders them.
-pub(crate) enum AskError {
+/// An assistant as a member of this computer's Radio.
+pub fn seat(slug: &str) -> Member {
+    Member {
+        kind: SEAT_KIND.into(),
+        name: slug.into(),
+    }
+}
+
+/// A new deliberation, in a room of this computer only.
+#[derive(Debug, Clone)]
+pub struct Convening<'a> {
+    pub room: &'a str,
+    pub title: &'a str,
+    pub author: Member,
+    /// `list` or `text`.
+    pub kind: &'a str,
+    /// The length of a `list`; a `text` has none.
+    pub n: Option<i64>,
+    pub seats: Vec<Member>,
+    pub time_box: Option<&'a str>,
+}
+
+/// Why an ask failed. A refusal keeps Radio's raw phrase for the engine to act on; only `sentence`
+/// may show it.
+#[derive(Debug)]
+pub enum AskError {
     Refused(String),
     Other(Error),
 }
 impl AskError {
-    pub(crate) fn sentence(self) -> Error {
+    pub fn sentence(self) -> Error {
         match self {
             Self::Refused(phrase) => Error::Invalid(refusal(Some(&phrase))),
             Self::Other(error) => error,
@@ -307,7 +345,7 @@ impl Radio {
             return Err(Error::Invalid(text::OTHER_MAJOR.into()));
         }
         if protocol.minor < PROTOCOL_MINOR
-            || !LINK_OPS.iter().all(|op| ops.iter().any(|have| have == op))
+            || !USED_OPS.iter().all(|op| ops.iter().any(|have| have == op))
         {
             return Err(Error::Invalid(text::TOO_OLD.into()));
         }
@@ -320,12 +358,38 @@ impl Radio {
 
     /// Replaces Voice's whole member list in Radio.
     pub fn register(&self, members: Vec<Member>) -> Result<()> {
-        self.ask(Request::Register {
+        self.register_phrase(members).map_err(AskError::sentence)
+    }
+
+    fn register_phrase(&self, members: Vec<Member>) -> std::result::Result<(), AskError> {
+        self.ask_phrase(Request::Register {
             app: APP.into(),
             app_version: env!("CARGO_PKG_VERSION").into(),
             members: members.into_iter().map(Into::into).collect(),
         })
         .map(drop)
+    }
+
+    /// Registers Voice with these assistants. Always send all of them: Radio replaces the list, so
+    /// one left out loses its seat in a running panel. A shared computer may hold no members, so
+    /// there Voice registers with none.
+    pub(crate) fn register_assistants<'a>(
+        &self,
+        slugs: impl Iterator<Item = &'a str>,
+    ) -> std::result::Result<(), AskError> {
+        // A folder copied by hand can have a longer name, and one of those refuses the whole list.
+        let seats = slugs
+            .filter(|slug| slug.len() <= SEAT_NAME_MAX)
+            .map(seat)
+            .collect();
+        match self.register_phrase(seats) {
+            Err(AskError::Refused(phrase))
+                if phrase == "a shared computer has no members of its own" =>
+            {
+                self.register_phrase(vec![])
+            }
+            answer => answer,
+        }
     }
 
     /// Makes a fleet with this computer as its founder; also answers the recovery key's file.
@@ -453,6 +517,126 @@ impl Radio {
         })?
         .deliveries
         .ok_or_else(no_answer)
+    }
+
+    /// Opens a room whose seats, all registered members, work one question out in rounds.
+    pub fn deliberation_convene(&self, new: Convening<'_>) -> std::result::Result<(), AskError> {
+        self.ask_phrase(Request::DeliberationConvene {
+            network: None,
+            room: new.room.into(),
+            title: new.title.into(),
+            author: new.author,
+            kind: new.kind.into(),
+            n: new.n,
+            seats: new.seats,
+            time_box: new.time_box.map(str::to_owned),
+            drafted_from: None,
+            leak_check: None,
+        })
+        .map(drop)
+    }
+
+    /// Posts a seat's turn; the last seat's turn steps the round.
+    pub fn deliberation_turn(
+        &self,
+        room: &str,
+        author: &Member,
+        body: &str,
+    ) -> std::result::Result<Deliberation, AskError> {
+        self.deliberation(Request::DeliberationTurn {
+            networks: false,
+            room: room.into(),
+            author: author.clone(),
+            body: body.into(),
+            drafted_from: None,
+            leak_check: None,
+        })
+    }
+
+    /// Steps the open round with the seats that have posted. `author` is one of the seats.
+    pub fn deliberation_step(
+        &self,
+        room: &str,
+        author: &Member,
+    ) -> std::result::Result<Deliberation, AskError> {
+        self.deliberation(Request::DeliberationStep {
+            room: room.into(),
+            author: author.clone(),
+            networks: false,
+        })
+    }
+
+    /// Sets the time box of an open deliberation convened without one, counted from now.
+    pub fn deliberation_time_box(
+        &self,
+        room: &str,
+        author: &Member,
+        time_box: &str,
+    ) -> std::result::Result<Deliberation, AskError> {
+        self.deliberation(Request::DeliberationTimeBox {
+            networks: false,
+            room: room.into(),
+            author: author.clone(),
+            time_box: time_box.into(),
+        })
+    }
+
+    pub fn deliberation_state(&self, room: &str) -> std::result::Result<Deliberation, AskError> {
+        self.deliberation(Request::DeliberationState {
+            room: room.into(),
+            networks: false,
+        })
+    }
+
+    fn deliberation(&self, request: Request) -> std::result::Result<Deliberation, AskError> {
+        Ok(self
+            .ask_phrase(request)?
+            .deliberation
+            .ok_or_else(no_answer)?)
+    }
+
+    /// The proposal after the newest round, and the same as markdown.
+    pub fn deliberation_result(
+        &self,
+        room: &str,
+    ) -> std::result::Result<(DeliberationResult, String), AskError> {
+        let response = self.ask_phrase(Request::DeliberationResult {
+            room: room.into(),
+            networks: false,
+        })?;
+        Ok((
+            response.result.ok_or_else(no_answer)?,
+            response.markdown.ok_or_else(no_answer)?,
+        ))
+    }
+
+    /// Every message of a room, oldest first.
+    pub fn room_messages(&self, room: &str) -> std::result::Result<Vec<Message>, AskError> {
+        let mut messages: Vec<Message> = Vec::new();
+        loop {
+            let after = messages.last().map_or(0, |last| last.seq);
+            let page = self
+                .ask_phrase(Request::Read {
+                    networks: false,
+                    room: room.into(),
+                    since: Some(after),
+                    limit: None,
+                })?
+                .messages
+                .ok_or_else(no_answer)?;
+            if page.is_empty() {
+                return Ok(messages);
+            }
+            // A page that doesn't move on would be read forever.
+            let mut newest = after;
+            for message in &page {
+                if message.seq <= newest {
+                    return Err(no_answer().into());
+                }
+                newest = message.seq;
+            }
+            messages.extend(page);
+        }
     }
 }
 

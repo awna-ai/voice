@@ -109,6 +109,14 @@ pub(crate) fn ready(home: &Path, radio: &Radio) -> Result<()> {
         Err(error) => Err(radio_error(error)),
     }
 }
+/// Registers Voice in Radio with every assistant on this computer.
+fn register_assistants(home: &Path, radio: &Radio) -> Result<()> {
+    let listed =
+        voice_core::assistants::list(home).map_err(|_| failure(crate::assistants::FIND))?;
+    radio
+        .register_assistants(listed.iter().map(|one| one.member.slug.as_str()))
+        .map_err(phrase_error)
+}
 pub(crate) fn register(home: &Path, radio: &Radio) -> Result<dto::LinkAddress> {
     ready(home, radio)?;
     let address = radio
@@ -118,8 +126,7 @@ pub(crate) fn register(home: &Path, radio: &Radio) -> Result<dto::LinkAddress> {
     if address.addresses.is_empty() {
         return Err(failure(text::NEEDS_ADDRESS));
     }
-    // VO16.6b2 (panels on Radio) owns this list and must keep calling with every member.
-    radio.register(vec![]).map_err(radio_error)?;
+    register_assistants(home, radio)?;
     Ok(address)
 }
 pub fn invite(home: &Path, slug: &str) -> Result<dto::Invite> {
@@ -265,8 +272,7 @@ pub fn name(home: &Path, name: &str) -> Result<()> {
 fn name_in(home: &Path, radio: &Radio, name: &str) -> Result<()> {
     valid_name(name)?;
     ready(home, radio)?;
-    // VO16.6b2 (panels on Radio) owns this list and must keep calling with every member.
-    radio.register(vec![]).map_err(radio_error)?;
+    register_assistants(home, radio)?;
     let section = serde_json::json!({"computer_name": name}).to_string();
     radio.resign_section_phrase(&section).map_err(|error| {
         if let AskError::Refused(phrase) = &error

@@ -79,7 +79,7 @@ fn invite_orders_requests_and_answers_fields() {
         vec![
             json!({"op":"hello","v":1}),
             json!({"op":"link_address_list","v":1}),
-            json!({"op":"register","v":1,"app":"voice","app_version":env!("CARGO_PKG_VERSION"),"members":[]}),
+            json!({"op":"register","v":1,"app":"voice","app_version":env!("CARGO_PKG_VERSION"),"members":[{"kind":"assistant","name":"wren"}]}),
             json!({"op":"delivery_folder_set","v":1,"app":"voice","folder":state.join("deliveries")}),
             json!({"op":"fleet_init","v":1,"name":"voice"}),
             json!({"op":"code_create","v":1})
@@ -198,6 +198,68 @@ fn naming_registers_before_resigning_only_the_name() {
             json!({"op":"resign","v":1,"app":"voice","section":"{\"computer_name\":\"Work laptop\"}"}),
         ]
     );
+}
+#[test]
+fn naming_and_linking_register_every_assistant() {
+    let h = Scratch::new();
+    assistant(&h.0, "wren", "Wren", false);
+    assistant(&h.0, "lark", "Lark", true);
+    // Radio's names stop at 64 characters, and one it can't hold would refuse the whole list.
+    let long = "a".repeat(65);
+    let folder = h.0.join(".claude/crew").join(&long);
+    fs::create_dir_all(&folder).unwrap();
+    let member = fs::read_to_string(h.0.join(".claude/crew/wren/member.json")).unwrap();
+    fs::write(folder.join("member.json"), member.replace("wren", &long)).unwrap();
+    assert_eq!(voice_core::assistants::list(&h.0).unwrap().len(), 3);
+    let members = json!([{"kind":"assistant","name":"lark"},{"kind":"assistant","name":"wren"}]);
+    let fake = FakeRadio::answering(&[
+        link_hello(),
+        json!({"ok":true}),
+        json!({"ok":true}),
+        link_hello(),
+        addresses(),
+        json!({"ok":true}),
+    ]);
+    name_in(&h.0, &fake.radio(), "Work laptop").unwrap();
+    register(&h.0, &fake.radio()).unwrap();
+    let requests = fake.requests();
+    assert_eq!(requests[1]["members"], members);
+    assert_eq!(requests[5]["members"], members);
+}
+#[test]
+fn a_shared_computer_registers_voice_with_no_members() {
+    let h = Scratch::new();
+    assistant(&h.0, "wren", "Wren", false);
+    let fake = FakeRadio::answering(&[
+        link_hello(),
+        json!({"ok":false,"error":"a shared computer has no members of its own","refused":true}),
+        json!({"ok":true}),
+        json!({"ok":true}),
+    ]);
+    name_in(&h.0, &fake.radio(), "Work laptop").unwrap();
+    let requests = fake.requests();
+    assert_eq!(
+        requests[1]["members"],
+        json!([{"kind":"assistant","name":"wren"}])
+    );
+    assert_eq!(requests[2]["op"], "register");
+    assert_eq!(requests[2]["members"], json!([]));
+}
+#[test]
+fn any_other_refused_registration_keeps_the_members_radio_has() {
+    let h = Scratch::new();
+    assistant(&h.0, "wren", "Wren", false);
+    let fake = FakeRadio::answering(&[
+        link_hello(),
+        json!({"ok":false,"error":"not a name","refused":true}),
+    ]);
+    assert_eq!(
+        name_in(&h.0, &fake.radio(), "Work laptop")
+            .unwrap_err()
+            .message,
+        "Radio said: not a name."
+    );
+    assert_eq!(fake.requests().len(), 2);
 }
 #[test]
 fn naming_without_a_fleet_explains_how_to_link() {
