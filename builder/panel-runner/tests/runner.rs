@@ -554,6 +554,11 @@ withheld_tests! {
     withholds_localhost_email: "me@localhost" => "email",
     withholds_obfuscated_personal_filter: "orchid\u{200b}house" => "private",
     withholds_secret_filter: "copperkey" => "secret",
+    withholds_what_only_the_cleaned_body_spells: "rowan\u{fff9}@\u{fff9}example.org" => "email",
+    withholds_an_escaped_email: r"rowan\u0040example.org" => "email",
+    withholds_an_escaped_personal_filter: r"\u006frchidhouse" => "private",
+    withholds_an_escaped_path: r"C:\\x" => "path",
+    withholds_an_escaped_home_path: r"~rowan\/x" => "path",
 }
 
 #[test]
@@ -1608,4 +1613,108 @@ fn a_room_with_other_seats_or_another_kind_is_not_the_panel() {
         );
         assert!(turns.calls().is_empty());
     }
+}
+
+#[test]
+fn an_escape_in_a_block_radio_cannot_read_is_withheld_too() {
+    let home = Home::new();
+    let broken = "```deliberation\nposition: maybe\nitems: [\"rowan\\u0040example.org\"]\n```";
+    let turns = Script::new(Mode::First(broken.into()));
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    let first = &home.posts(&ran.id)[0];
+    assert_eq!(first["withheld"], json!(["email"]));
+    assert!(first.get("unread").is_none(), "{first}");
+    assert!(
+        turns
+            .calls()
+            .iter()
+            .all(|call| !call.prompt.contains("0040"))
+    );
+}
+
+#[test]
+fn an_unread_post_is_checked_again_when_a_stopped_panel_goes_on() {
+    let home = Home::new();
+    let stop = AtomicBool::new(false);
+    let turns = Script::new(Mode::First("Let's visit the old pier.".into()));
+    let ran = ok(home.start(&turns, &stop, &mut |event| {
+        if matches!(event, Progress::RoundDone { .. }) {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }));
+    assert_eq!(ran.status, "stopped");
+    assert_eq!(
+        home.posts(&ran.id)[0]["unread"],
+        "Let's visit the old pier."
+    );
+    // The person's own filter grew while the panel was stopped.
+    let member = home.0.join(".claude/crew/quill/member.json");
+    let mut value = read(&member);
+    value["filters"]["personal"] = json!("old pier");
+    fs::write(member, serde_json::to_vec(&value).unwrap()).unwrap();
+    let next = Script::new(Mode::Agree);
+    assert_eq!(
+        home.continue_with(request_resume(&ran.id), &next, &AtomicBool::new(false)),
+        Err(text::PRIVATE_POST.into())
+    );
+    assert!(next.calls().is_empty());
+}
+
+#[test]
+fn an_old_result_written_by_another_program_is_checked_before_a_brief_holds_it() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Agree);
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    *home.1.markdown.lock().unwrap() = Some("See orchidhouse.".into());
+    let mut request = request_resume(&ran.id);
+    request.steer = Some("Go smaller.".into());
+    let next = Script::new(Mode::Agree);
+    assert_eq!(
+        home.continue_with(request, &next, &AtomicBool::new(false)),
+        Err(text::PRIVATE_POST.into())
+    );
+    assert!(next.calls().is_empty());
+}
+
+#[test]
+fn a_box_that_runs_out_just_before_voice_ends_a_round_closes_the_panel() {
+    let home = Home::new();
+    let turns = Script::new(Mode::First("Only words.".into()));
+    let mut request = home.request();
+    request.time_box = Some("15m".into());
+    // The first read opens the run, and the second finds the round one post short.
+    let clock = turns.clock.clone();
+    home.1.after_nth("messages", 2, move |_| {
+        clock.0.fetch_add(15 * 60, Ordering::SeqCst);
+    });
+    let ran = ok(home.convene(&request, &turns));
+    assert_eq!(home.1.count("step"), 1);
+    assert_eq!(
+        (ran.status.as_str(), ran.outcome.as_deref()),
+        ("closed", Some("time_box"))
+    );
+    assert_eq!(ok(home.detail(&ran.id)).rounds.len(), 1);
+}
+
+#[test]
+fn a_reopened_panel_forgets_the_old_question_about_time() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Agree);
+    let mut request = home.request();
+    request.time_box = None;
+    let ran = ok(home.convene(&request, &turns));
+    let ask = json!({"asked_at": "", "question": "", "options": []});
+    put(
+        &home.room(&ran.id).join("ask.json"),
+        ask.to_string().as_bytes(),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut request = request_resume(&ran.id);
+    request.steer = Some("Go smaller.".into());
+    let next = Script::new(Mode::Stop(Arc::clone(&stop)));
+    assert_eq!(
+        ok(home.continue_with(request, &next, &stop)).status,
+        "stopped"
+    );
+    assert!(!ok(home.detail(&ran.id)).asked);
 }

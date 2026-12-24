@@ -14,8 +14,8 @@ pub fn seat(name: &str) -> Member {
     }
 }
 
-/// Runs once, right after Radio answers the call it is named for.
-type After = Box<dyn FnMut(&mut RadioRooms) + Send>;
+/// Runs once, right after Radio answers the numbered call of its name.
+type After = Box<dyn FnOnce(&mut RadioRooms) + Send>;
 
 #[derive(Default)]
 pub struct FakeRadio {
@@ -29,7 +29,7 @@ pub struct FakeRadio {
     pub clock: Mutex<Option<Arc<dyn Clock + Send + Sync>>>,
     /// Answered as every result's markdown when set.
     pub markdown: Mutex<Option<String>>,
-    after: Mutex<Option<(&'static str, After)>>,
+    after: Mutex<Option<(&'static str, usize, After)>>,
 }
 
 impl FakeRadio {
@@ -39,15 +39,26 @@ impl FakeRadio {
             ..Self::default()
         }
     }
-    pub fn after(&self, call: &'static str, act: impl FnMut(&mut RadioRooms) + Send + 'static) {
-        *self.after.lock().unwrap() = Some((call, Box::new(act)));
+    /// Acts after the next such call.
+    pub fn after(&self, call: &'static str, act: impl FnOnce(&mut RadioRooms) + Send + 'static) {
+        self.after_nth(call, self.count(call) + 1, act);
+    }
+    /// Acts after the call that is the `nth` of its name, from 1.
+    pub fn after_nth(
+        &self,
+        call: &'static str,
+        nth: usize,
+        act: impl FnOnce(&mut RadioRooms) + Send + 'static,
+    ) {
+        *self.after.lock().unwrap() = Some((call, nth, Box::new(act)));
     }
     pub fn stop(&self) {
         *self.down.lock().unwrap() = true;
     }
     pub fn count(&self, call: &str) -> usize {
         let calls = self.calls.lock().unwrap();
-        calls.iter().filter(|made| made.starts_with(call)).count()
+        let name = |made: &str| made.split(' ').next() == Some(call);
+        calls.iter().filter(|made| name(made)).count()
     }
     pub fn bodies(&self, room: &str) -> Vec<String> {
         let mut rooms = self.rooms.lock().unwrap();
@@ -77,8 +88,9 @@ impl FakeRadio {
             _ => RoomError::Refused(format!("Radio said: {phrase}.")),
         });
         let mut after = self.after.lock().unwrap();
-        if after.as_ref().is_some_and(|(on, _)| *on == call) {
-            after.take().unwrap().1(&mut rooms);
+        let due = |(on, nth, _): &mut (_, usize, _)| *on == call && *nth == self.count(call);
+        if let Some((_, _, act)) = after.take_if(due) {
+            act(&mut rooms);
         }
         answer
     }

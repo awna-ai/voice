@@ -483,7 +483,7 @@ impl Panel<'_> {
                 .iter()
                 .filter(|seat| !held.posted(&seat.member.slug))
                 .collect();
-            let briefs = self.briefs(&asked, &held, &brief);
+            let briefs = self.briefs(&asked, &held, &brief)?;
             let turn_start = self.run.clock.seconds();
             let answers = parallel_turns(&asked, &briefs, self.run.turns);
             let duration_s = self.run.clock.seconds() - turn_start;
@@ -543,12 +543,26 @@ impl Panel<'_> {
         }
     }
 
-    fn briefs(&self, asked: &[&Seat], held: &Held, brief: &Convened) -> Vec<(String, String)> {
+    fn briefs(
+        &self,
+        asked: &[&Seat],
+        held: &Held,
+        brief: &Convened,
+    ) -> Result<Vec<(String, String)>, String> {
         let told = crate::notes::told(&self.notes, self.part(), held.view.round);
         // Radio keeps no post without a block it can read, so Voice kept its text.
+        // Checked again, as Radio's posts are: a filter may have been added since.
+        let filters: Vec<_> = self.seats.iter().map(|seat| &seat.filters).collect();
+        if told
+            .unread
+            .values()
+            .any(|text| !crate::guard::post_findings_refs(text, None, &filters).is_empty())
+        {
+            return Err(crate::text::PRIVATE_POST.into());
+        }
         let mut previous = told.unread;
         previous.extend(held.posts.clone());
-        asked
+        Ok(asked
             .iter()
             .map(|seat| {
                 crate::brief::make_brief(
@@ -563,7 +577,7 @@ impl Panel<'_> {
                     &told.withheld,
                 )
             })
-            .collect()
+            .collect())
     }
 
     // Checks each answer and posts what may be shared. Only a checked post leaves for Radio.

@@ -68,8 +68,9 @@ pub fn post_findings_refs(
         decoded.push(&block.objections);
     }
     let decoded = decoded.join("\n");
+    let unescaped = unescaped(text);
     let mut found = BTreeSet::new();
-    for value in [text, decoded.as_str()] {
+    for value in [text, decoded.as_str(), unescaped.as_str()] {
         found.extend(text_findings(value));
         let scrubbed = scrub(value);
         let forwarded = forwarded(value);
@@ -88,6 +89,32 @@ pub fn post_findings_refs(
         }
     }
     found.into_iter().collect()
+}
+
+// The text with its JSON escapes read as characters: a model reads them so in any block or prose, and
+// only the last block is decoded.
+fn unescaped(text: &str) -> String {
+    let mut units = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('\\') {
+        units.extend(rest[..start].encode_utf16());
+        rest = &rest[start + 1..];
+        let code = rest
+            .strip_prefix('u')
+            .and_then(|hex| hex.get(..4))
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u16::from_str_radix(hex, 16).ok());
+        let (unit, length) = match (code, rest.as_bytes().first()) {
+            (Some(code), _) => (code, 5),
+            (None, Some(b'n' | b'r' | b't')) => (u16::from(b' '), 1),
+            (None, Some(&c @ (b'\\' | b'/' | b'"'))) => (u16::from(c), 1),
+            _ => (u16::from(b'\\'), 0),
+        };
+        units.push(unit);
+        rest = &rest[length..];
+    }
+    units.extend(rest.encode_utf16());
+    String::from_utf16_lossy(&units)
 }
 
 /// Refuse private details in a question, background or steer.
