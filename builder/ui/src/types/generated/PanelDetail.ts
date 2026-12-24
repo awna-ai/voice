@@ -3,4 +3,8 @@ import type { PanelResultView } from "./PanelResultView";
 import type { PanelRound } from "./PanelRound";
 import type { PanelSummary } from "./PanelSummary";
 
-export type PanelDetail = { summary: PanelSummary, kind: string, seats: Array<string>, timeBox: string | null, asked: boolean, rounds: Array<PanelRound>, result: PanelResultView | null, };
+export type PanelDetail = { summary: PanelSummary, kind: string, seats: Array<string>, timeBox: string | null, asked: boolean, rounds: Array<PanelRound>, 
+/**
+ * What the person is told of their own posts that no brief held, over the whole panel.
+ */
+leftOut: string | null, result: PanelResultView | null, };

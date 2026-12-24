@@ -174,6 +174,46 @@ fn convene(h: &Home) -> Result<PanelRan, Failure> {
 }
 
 #[test]
+fn a_panel_says_which_of_the_persons_posts_no_brief_held() {
+    let h = Home::new(true);
+    let id = convene(&h).unwrap().id;
+    let detail = |id: &str| panel_in(&h.path, PanelIdRequest { id: id.into() }).unwrap();
+    assert_eq!(detail(&id).left_out, None);
+    let person = radio_client::Member {
+        kind: "human".into(),
+        name: "Robin".into(),
+    };
+    let mut rooms = h.radio.as_ref().unwrap().rooms.lock().unwrap();
+    rooms
+        .room(&id)
+        .unwrap()
+        .say(&person, "Look in ~/notes/plan.");
+    drop(rooms);
+    let mut progress = Vec::new();
+    resume_panel_in(
+        &Panels::new(),
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        ResumePanelRequest {
+            id: id.clone(),
+            steer: Some("Try a smaller trial.".into()),
+            time_box: None,
+        },
+        &|_| true,
+        &mut |p| progress.push(p),
+    )
+    .unwrap();
+    let line = "1 of your posts in the room was left out of what the assistants read: it has a file or folder location.";
+    let told: Vec<_> = progress.iter().filter(|p| p.line == line).collect();
+    assert_eq!(told.len(), 1, "{progress:?}");
+    assert_eq!((&told[0].id, told[0].round), (&id, progress[0].round));
+    assert_eq!(detail(&id).left_out.as_deref(), Some(line));
+    let json = serde_json::to_value(detail(&id)).unwrap();
+    assert_eq!(json["leftOut"], line);
+}
+
+#[test]
 fn a_panel_needs_radio_and_says_so_plainly() {
     let mut h = Home::new(true);
     let ran = convene(&h).unwrap();
@@ -222,6 +262,15 @@ fn the_panel_screen_pins_the_sentences_it_acts_on() {
             "{name}"
         );
     }
+    for kind in ["email", "path", "term", "private", "secret"] {
+        let words = voice_panel_runner::text::finding(kind);
+        assert!(
+            source.contains(&format!("case '{kind}': return '{words}'\n")),
+            "{kind}"
+        );
+    }
+    let other = voice_panel_runner::text::finding("unknown");
+    assert!(source.contains(&format!("default: return '{other}'\n")));
 }
 
 #[test]

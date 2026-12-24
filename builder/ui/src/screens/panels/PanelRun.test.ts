@@ -143,6 +143,27 @@ it('shows the question, seats, status, round distance, withheld findings and fai
   for (const text of ['Stopped after round 2. You can carry on from here.', 'Pebble, Quill', 'Round 2: how far apart they were, 0.42 (0 means they all agree).', "Pebble's post was kept from the others: it had an email address, a private word.", "Couldn't answer this round: Quill, Moss."]) expect(wrapper.text()).toContain(text)
 })
 
+const leftOut = '2 of your posts in the room were left out of what the assistants read: they have an email address.'
+it("says in one sentence that posts of the person's were left out", async () => {
+  const loaded = detail('stopped', { leftOut })
+  const wrapper = screen(PanelRun, fakeBackend({ panel: vi.fn().mockResolvedValue(loaded) }), { id, start: null }); await flushPromises()
+  expect(wrapper.text().split(leftOut)).toHaveLength(2)
+})
+
+it.each([
+  leftOut,
+  '1 of your posts in the room was left out of what the assistants read: it has an email address.',
+])('says what was left out of the whole panel once, whatever the run above said: %s', async live => {
+  const backend = fakeBackend({
+    panel: vi.fn().mockResolvedValue(detail('stopped', { leftOut })),
+    resumePanel: vi.fn().mockImplementation(async (_request, progress) => { progress({ id, round: 3, line: live }); return done }),
+  })
+  const wrapper = screen(PanelRun, backend, { id, start: null }); await flushPromises()
+  await action(wrapper, 'Carry on').trigger('click'); await flushPromises()
+  expect(wrapper.get('ul[aria-live="polite"]').text()).toBe(live)
+  expect(wrapper.text().split(leftOut)).toHaveLength(2)
+})
+
 it.each([{ value: '15m', label: '15 minutes' }, { value: '1h', label: 'An hour' }, { value: 'deadlock', label: 'No limit: until they agree or get stuck' }])('answers the paused time question with $value', async ({ value, label }) => {
   const call = deferred<PanelRan>()
   const backend = fakeBackend({ panel: vi.fn().mockResolvedValue(detail('paused', { asked: true })), resumePanel: vi.fn().mockReturnValue(call.promise) })

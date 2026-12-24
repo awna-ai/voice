@@ -134,6 +134,7 @@ pub(crate) fn detail(room: &Room, metadata: Convened) -> Result<Detail, String> 
         },
         convene: metadata,
         rounds,
+        left_out: None,
         asked: asked(room)? && answer(room)?.is_none(),
         result,
         markdown,

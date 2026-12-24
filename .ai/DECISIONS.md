@@ -880,3 +880,17 @@ The person can post in a panel's room while it runs, and each seat's next brief 
   a new direction opens the panel again: that direction is where the person says it.
 - **Only `human` counts:** the person at this computer. A person on another computer has another kind, and rooms of a
   network aren't read here yet.
+
+## 2026-12-24: the person is told once of each post that was left out, and a new direction carries over the late ones (VF82)
+
+This settles two limits of RU2.3: the person wasn't told, and only the panel's newest room was read.
+
+- **Told when the round starts, once for each post.** `notes.jsonl` keeps the number and kinds of each post left out, so
+  a later round, or carrying the panel on, doesn't say it again. The panel screen and `voice panel status` show one
+  sentence over the whole panel.
+- **Left out of one brief is left out.** When an answer didn't count, a post that seat had been shown may no longer fit
+  beside newer ones; the person is told although another seat read it.
+- **A post's place is its room, then its number there.** A seat's brief holds what came after the place its last turn
+  could read, in whichever of the panel's rooms that turn was. So a post made after a finished panel's last briefs is in
+  the next round when a new direction opens the panel again. An answer that came after the end was not a turn.
+- **Still lost:** a post made in the old room once the new room has had its first turn.

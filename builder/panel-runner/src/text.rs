@@ -31,6 +31,7 @@ pub fn progress(progress: &crate::Progress) -> String {
     match progress {
         crate::Progress::SkillsNotRefreshed { seat, .. } => skills_not_refreshed(seat),
         crate::Progress::RoundStarted { round } => format!("Round {round} is starting."),
+        crate::Progress::PostsLeftOut { posts, .. } => your_posts_left_out(posts),
         crate::Progress::RoundDone {
             round,
             withheld,
@@ -145,6 +146,45 @@ pub fn private_left_out(count: usize, categories: &[&str]) -> String {
 pub fn earlier_left_out(count: usize) -> String {
     let line = posts_left_out(count, "earlier ");
     format!("{line} only the newest fit.")
+}
+/// A kind of private detail, as the person reads it. The screens' `words.ts` says the same.
+pub fn finding(kind: &str) -> &'static str {
+    match kind {
+        "email" => "an email address",
+        "path" => "a file or folder location",
+        "term" => "a private word",
+        "private" => "something personal",
+        "secret" => "something that looks like a password or key",
+        _ => "something private",
+    }
+}
+/// What the person is told of their own posts that briefs left out, never with the detail itself.
+pub fn your_posts_left_out(posts: &crate::PostsLeftOut) -> String {
+    let crate::PostsLeftOut {
+        private,
+        kinds,
+        earlier,
+    } = posts;
+    let have = |count: usize| if count == 1 { "has" } else { "have" };
+    let kinds: Vec<_> = kinds.iter().map(|kind| finding(kind)).collect();
+    // One post has every kind named; among several, each has at least one of them.
+    let kinds = kinds.join(if *private == 1 { " and " } else { " or " });
+    let unfit = "didn't fit beside your newer ones";
+    let count = private + earlier;
+    let (were, they) = if count == 1 {
+        ("was", "it")
+    } else {
+        ("were", "they")
+    };
+    let why = match (private, earlier) {
+        (_, 0) => format!("{they} {} {kinds}", have(*private)),
+        (0, _) => format!("{they} {unfit}"),
+        _ => format!(
+            "{private} {} {kinds}, and {earlier} {unfit}",
+            have(*private)
+        ),
+    };
+    format!("{count} of your posts in the room {were} left out of what the assistants read: {why}.")
 }
 pub fn post_label(round: u32, name: &str) -> String {
     format!("round {round} post from {name}")
@@ -292,6 +332,34 @@ mod tests {
         assert_eq!(
             super::earlier_left_out(1),
             "1 earlier post from the person in the room is left out: only the newest fit."
+        );
+    }
+
+    #[test]
+    fn the_person_reads_how_many_posts_were_left_out_and_every_kind_of_detail() {
+        let said = |private, kinds: &[&str], earlier| {
+            super::your_posts_left_out(&crate::PostsLeftOut {
+                private,
+                kinds: kinds.iter().map(|kind| (*kind).into()).collect(),
+                earlier,
+            })
+        };
+        let left = "left out of what the assistants read:";
+        assert_eq!(
+            said(1, &["email", "secret"], 0),
+            format!(
+                "1 of your posts in the room was {left} it has an email address and something that looks like a password or key."
+            )
+        );
+        assert_eq!(
+            said(2, &["path"], 3),
+            format!(
+                "5 of your posts in the room were {left} 2 have a file or folder location, and 3 didn't fit beside your newer ones."
+            )
+        );
+        assert_eq!(
+            said(0, &[], 1),
+            format!("1 of your posts in the room was {left} it didn't fit beside your newer ones.")
         );
     }
 

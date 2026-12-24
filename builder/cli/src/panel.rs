@@ -156,6 +156,9 @@ fn execute(command: PanelCommand) -> Result<std::process::ExitCode> {
                     "{}",
                     text::cli_status(&row.status, row.round, row.outcome.as_deref())
                 );
+                if let Some(left_out) = detail.left_out {
+                    println!("{left_out}");
+                }
             }
             return Ok(std::process::ExitCode::SUCCESS);
         }

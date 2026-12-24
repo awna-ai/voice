@@ -98,6 +98,7 @@ fn send(id: &str, progress: runner::Progress, callback: &mut dyn FnMut(PanelProg
     let round = match &progress {
         runner::Progress::SkillsNotRefreshed { round, .. }
         | runner::Progress::RoundStarted { round }
+        | runner::Progress::PostsLeftOut { round, .. }
         | runner::Progress::RoundDone { round, .. } => *round,
     };
     callback(PanelProgress {
@@ -300,6 +301,7 @@ pub fn panel_in(home: &Path, request: PanelIdRequest) -> Result<PanelDetail> {
                 failed: round.failed,
             })
             .collect(),
+        left_out: detail.left_out,
         result: detail
             .result
             .map(|value| result(value, detail.markdown.unwrap_or_default()))

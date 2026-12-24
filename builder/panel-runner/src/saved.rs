@@ -51,6 +51,8 @@ pub struct Detail {
     pub summary: Summary,
     pub convene: Convened,
     pub rounds: Vec<RoundDetail>,
+    /// What the person is told of their posts no brief held.
+    pub left_out: Option<String>,
     pub asked: bool,
     pub result: Option<serde_json::Value>,
     pub markdown: Option<String>,
@@ -192,6 +194,7 @@ pub fn detail(home: &Path, id: &str, rooms: &dyn Rooms) -> Result<Detail, String
         },
         convene: metadata,
         rounds,
+        left_out: notes::left_out(&kept).map(|posts| text::your_posts_left_out(&posts)),
         result,
         markdown,
     })

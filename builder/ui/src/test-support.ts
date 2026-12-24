@@ -15,7 +15,7 @@ export const panelDetail: PanelDetail = {
     id: 'dl-20261030T120000Z-0a1b2c3d', question: 'Which path should we take?', readOnly: false,
     status: 'closed', round: 2, outcome: 'agreed', updatedAt: '2026-10-30T12:00:00Z',
   },
-  kind: 'text', seats: ['Pebble', 'Quill'], timeBox: null, asked: false, rounds: [],
+  kind: 'text', seats: ['Pebble', 'Quill'], timeBox: null, asked: false, rounds: [], leftOut: null,
   result: { outcome: 'agreed', answerText: 'Take the shorter path.', answerItems: [], groups: [], dissent: [], markdown: '**Their answer**\nTake the shorter path.' },
 }
 export const saveOptions: SaveOptions = {

@@ -1,7 +1,7 @@
 //! What Voice keeps of a panel's rounds because Radio has no place for it.
-use crate::turns::TurnUsage;
+use crate::{interjections::Place, turns::TurnUsage};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const FILE: &str = "notes.jsonl";
 
@@ -38,6 +38,26 @@ pub(crate) enum Note {
         duration_s: f64,
         elapsed_s: f64,
     },
+    /// A post of the person that a brief left out, kept so they are told of it once.
+    LeftOut {
+        /// The room the post is in, and its number there.
+        part: usize,
+        seq: u64,
+        /// The kinds of private detail in it; none when it didn't fit.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kinds: Vec<String>,
+        at: String,
+    },
+}
+
+/// The person's posts that briefs left out, never with a detail itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PostsLeftOut {
+    /// How many had a private detail, and the kinds of it among them.
+    pub private: usize,
+    pub kinds: BTreeSet<String>,
+    /// How many didn't fit beside newer ones.
+    pub earlier: usize,
 }
 
 /// Why a seat's post was kept from the others, and in which round.
@@ -90,22 +110,41 @@ pub(crate) fn told(notes: &[Note], part: usize, done: u32) -> Told {
     told
 }
 
-/// The newest message this seat's last turn could take in; 0 before its first. Not the turn's own
-/// number: a message may arrive while the seat is answering.
-pub(crate) fn seen(notes: &[Note], part: usize, seat: &str) -> u64 {
+/// The newest message this seat's last turn could take in, in whichever room that turn was; none
+/// before its first. Not the turn's own number: a message may arrive while the seat is answering.
+pub(crate) fn seen(notes: &[Note], seat: &str) -> Option<Place> {
+    notes.iter().rev().find_map(|note| match note {
+        Note::Post {
+            part,
+            seat: from,
+            seen: Some(seen),
+            ..
+        } if from == seat => Some((*part, *seen)),
+        _ => None,
+    })
+}
+
+/// Whether the person has been told that this post was left out.
+pub(crate) fn is_told(notes: &[Note], place: Place) -> bool {
     notes
         .iter()
-        .rev()
-        .find_map(|note| match note {
-            Note::Post {
-                part: at,
-                seat: from,
-                seen,
-                ..
-            } if *at == part && from == seat => *seen,
-            _ => None,
-        })
-        .unwrap_or(0)
+        .any(|note| matches!(note, Note::LeftOut { part, seq, .. } if (*part, *seq) == place))
+}
+
+/// The posts of the person these notes say were left out, if any.
+pub(crate) fn left_out(notes: &[Note]) -> Option<PostsLeftOut> {
+    let mut posts = PostsLeftOut::default();
+    for note in notes {
+        match note {
+            Note::LeftOut { kinds, .. } if kinds.is_empty() => posts.earlier += 1,
+            Note::LeftOut { kinds, .. } => {
+                posts.private += 1;
+                posts.kinds.extend(kinds.iter().cloned());
+            }
+            _ => {}
+        }
+    }
+    (posts != PostsLeftOut::default()).then_some(posts)
 }
 
 /// Seconds spent on this deliberation's finished rounds, pauses left out.
@@ -189,7 +228,9 @@ mod tests {
             usage: None,
             at: String::new(),
         };
-        assert_eq!(seen(&[post(1, Some(4)), post(2, None)], 0, "pebble"), 4);
+        let notes = [post(1, Some(4)), post(2, None)];
+        assert_eq!(seen(&notes, "pebble"), Some((0, 4)));
+        assert_eq!(seen(&notes, "quill"), None);
     }
 
     #[test]

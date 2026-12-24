@@ -123,6 +123,40 @@ fn panel_status_json_reports_the_closed_panel() {
 }
 
 #[test]
+fn panel_commands_say_which_of_the_persons_posts_no_brief_held() {
+    let h = Home::new(true);
+    let id = closed(&h);
+    let person = radio_client::Member {
+        kind: "human".into(),
+        name: "Robin".into(),
+    };
+    let mut rooms = h.radio.as_ref().unwrap().rooms.lock().unwrap();
+    rooms
+        .room(&id)
+        .unwrap()
+        .say(&person, "Look in ~/notes/plan.");
+    drop(rooms);
+    let line = "1 of your posts in the room was left out of what the assistants read: it has a file or folder location.";
+    let quiet = stdout(&run(&h, &["panel", "status", &id]));
+    assert_eq!(quiet.lines().count(), 1, "{quiet}");
+    let steer = h.path.join("steer.md");
+    fs::write(&steer, "Try a smaller trial.\n").unwrap();
+    let steer = steer.to_str().unwrap();
+    let out = run(&h, &["panel", "resume", &id, "--steer-file", steer]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let said = stdout(&out);
+    assert_eq!(
+        said.lines().filter(|said| *said == line).count(),
+        1,
+        "{said}"
+    );
+    let status = stdout(&run(&h, &["panel", "status", &id]));
+    let status: Vec<_> = status.lines().collect();
+    assert!(status[0].starts_with("closed: round"), "{status:?}");
+    assert_eq!(status[1..], [line]);
+}
+
+#[test]
 fn panel_list_shows_the_saved_panel() {
     let h = Home::new(true);
     let id = closed(&h);

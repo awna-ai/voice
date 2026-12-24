@@ -1070,6 +1070,8 @@ pub struct PanelDetail {
     pub time_box: Option<String>,
     pub asked: bool,
     pub rounds: Vec<PanelRound>,
+    /// What the person is told of their own posts that no brief held, over the whole panel.
+    pub left_out: Option<String>,
     pub result: Option<PanelResultView>,
 }
 

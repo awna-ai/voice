@@ -2,7 +2,8 @@
 //! has no place for, beside the room's name.
 use crate::{
     brief::{Steer, make_brief},
-    notes::Note,
+    interjections::Checked,
+    notes::{Note, PostsLeftOut},
     post,
     room::Room,
     rooms::{Held, NewRoom, RoomError, Rooms},
@@ -72,6 +73,11 @@ pub enum Progress {
     },
     RoundStarted {
         round: u32,
+    },
+    /// Posts of the person that this round's briefs leave out, each told once in a panel's life.
+    PostsLeftOut {
+        round: u32,
+        posts: PostsLeftOut,
     },
     RoundDone {
         round: u32,
@@ -490,7 +496,12 @@ impl Panel<'_> {
                 .iter()
                 .filter(|seat| !held.posted(&seat.member.slug))
                 .collect();
-            let briefs = self.briefs(&asked, &held, &brief)?;
+            let posts = self.persons_posts(&asked, &held)?;
+            if let Some(posts) = self.newly_left_out(&asked, &posts)? {
+                let round = self.earlier + round;
+                progress(Progress::PostsLeftOut { round, posts });
+            }
+            let briefs = self.briefs(&asked, &held, &brief, &posts)?;
             let turn_start = self.run.clock.seconds();
             let answers = parallel_turns(&asked, &briefs, self.run.turns);
             let duration_s = self.run.clock.seconds() - turn_start;
@@ -550,11 +561,65 @@ impl Panel<'_> {
         }
     }
 
+    /// The person's posts these seats' briefs may need, checked. A panel opened again also has those
+    /// made in the rooms before, after a seat's last turn there.
+    fn persons_posts(&self, asked: &[&Seat], held: &Held) -> Result<Vec<Checked>, String> {
+        let filters: Vec<_> = self.seats.iter().map(|seat| &seat.filters).collect();
+        let oldest = asked
+            .iter()
+            .map(|seat| crate::notes::seen(&self.notes, &seat.member.slug))
+            .min()
+            .flatten()
+            .map_or(0, |(part, _)| part);
+        let mut posts = Vec::new();
+        for (part, id) in self.metadata.rooms[..self.part()].iter().enumerate() {
+            if part >= oldest {
+                let mut messages = self.run.rooms.messages(id)?;
+                messages.retain(crate::interjections::is_one);
+                posts.extend(crate::interjections::check(part, &messages, &filters));
+            }
+        }
+        posts.extend(crate::interjections::check(
+            self.part(),
+            &held.interjections,
+            &filters,
+        ));
+        Ok(posts)
+    }
+
+    /// Notes the posts these briefs leave out that the person hasn't been told of, and returns them.
+    fn newly_left_out(
+        &mut self,
+        asked: &[&Seat],
+        posts: &[Checked],
+    ) -> Result<Option<PostsLeftOut>, String> {
+        let told = self.notes.len();
+        for seat in asked {
+            let seen = crate::notes::seen(&self.notes, &seat.member.slug);
+            for ((part, seq), kinds) in crate::interjections::since(posts, seen).left_out() {
+                if !crate::notes::is_told(&self.notes, (part, seq)) {
+                    self.notes.push(Note::LeftOut {
+                        part,
+                        seq,
+                        kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+                        at: self.run.clock.now_iso(),
+                    });
+                }
+            }
+        }
+        let new = crate::notes::left_out(&self.notes[told..]);
+        if new.is_some() {
+            self.save_notes()?;
+        }
+        Ok(new)
+    }
+
     fn briefs(
         &self,
         asked: &[&Seat],
         held: &Held,
         brief: &Convened,
+        posts: &[Checked],
     ) -> Result<Vec<(String, String)>, String> {
         let told = crate::notes::told(&self.notes, self.part(), held.view.round);
         // Radio keeps no post without a block it can read, so Voice kept its text.
@@ -569,14 +634,13 @@ impl Panel<'_> {
         }
         let mut previous = told.unread;
         previous.extend(held.posts.clone());
-        let interjections = crate::interjections::check(&held.interjections, &filters);
         Ok(asked
             .iter()
             .map(|seat| {
-                let seen = crate::notes::seen(&self.notes, self.part(), &seat.member.slug);
+                let seen = crate::notes::seen(&self.notes, &seat.member.slug);
                 let mut steers: Vec<_> =
                     told.steers.iter().cloned().map(Steer::Direction).collect();
-                steers.extend(crate::interjections::since(&interjections, seen));
+                steers.extend(crate::interjections::since(posts, seen).steers());
                 make_brief(
                     &seat.member.slug,
                     &seat.member,
@@ -645,10 +709,12 @@ impl Panel<'_> {
                 )?;
             } else if posting.is_ok() {
                 match self.post(name, fitted) {
-                    Ok(true) => seen = Some(held.seen),
-                    Ok(false) if !answer.is_empty() => unread = Some(answer),
-                    Ok(false) => {}
-                    Err(sentence) => posting = Err(sentence),
+                    Ok(()) => seen = Some(held.seen),
+                    // It ended first, so this wasn't a turn.
+                    Err(RoomError::Closed) => {}
+                    Err(RoomError::NoBlock) if answer.is_empty() => {}
+                    Err(RoomError::NoBlock) => unread = Some(answer),
+                    Err(error) => posting = Err(error.sentence()),
                 }
             }
             notes.push(Note::Post {
@@ -669,20 +735,14 @@ impl Panel<'_> {
         posting.map(|()| shared)
     }
 
-    /// Whether Radio took the post, or no longer takes any.
+    /// Posts a checked answer; one without a readable block is refused as Radio would.
     fn post(
         &self,
         seat: &str,
         fitted: Option<(String, radio_panels::Block)>,
-    ) -> Result<bool, String> {
-        let Some((body, _)) = fitted else {
-            return Ok(false);
-        };
-        match self.run.rooms.turn(self.deliberation(), seat, &body) {
-            Ok(()) | Err(RoomError::Closed) => Ok(true),
-            Err(RoomError::NoBlock) => Ok(false),
-            Err(error) => Err(error.sentence()),
-        }
+    ) -> Result<(), RoomError> {
+        let (body, _) = fitted.ok_or(RoomError::NoBlock)?;
+        self.run.rooms.turn(self.deliberation(), seat, &body)
     }
 
     // The last seat's turn ends a round in Radio. With a seat missing, Voice ends it.

@@ -141,6 +141,7 @@ onMounted(begin)
         <h2 class="text-break" style="white-space: pre-wrap">{{ detail.summary.question }}</h2>
         <p v-if="!running">{{ statusWords(detail.summary.status, detail.summary.round, detail.summary.readOnly) }}</p>
         <p class="text-break">{{ detail.seats.join(', ') }}</p>
+        <p v-if="detail.leftOut && !lines.includes(detail.leftOut)">{{ detail.leftOut }}</p>
         <div v-for="round in detail.rounds" :key="round.round" class="mb-3">
           <p>Round {{ round.round }}: how far apart they were, {{ round.d.toFixed(2) }} (0 means they all agree).</p>
           <p v-for="(withheld, index) in round.withheld" :key="index" class="text-break">{{ withheld.seat }}'s post was kept from the others: it had {{ withheld.findings.map(findingWords).join(', ') }}.</p>

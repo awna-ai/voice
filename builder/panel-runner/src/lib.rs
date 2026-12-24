@@ -16,7 +16,7 @@ pub mod seats;
 pub mod text;
 pub mod turns;
 
-pub use notes::Withheld;
+pub use notes::{PostsLeftOut, Withheld};
 pub use old::TimedRound;
 pub use rooms::{NewRoom, RoomError, Rooms};
 pub use run::*;
