@@ -102,26 +102,45 @@ fn status_of(
     }))
 }
 
-/// Every room Voice convened, whether or not its panel can still be read.
-pub fn own_rooms(home: &Path) -> Result<BTreeSet<String>, String> {
+/// The rooms Voice convened.
+#[derive(Default)]
+pub struct OwnRooms {
+    ids: BTreeSet<String>,
+    /// Some panel's own list of its rooms can't be read.
+    damaged: bool,
+}
+impl OwnRooms {
+    /// Beside a damaged panel, any room with a name of Voice's making counts as Voice's.
+    pub fn holds(&self, room: &str) -> bool {
+        self.ids.contains(room) || (self.damaged && crate::room::validate_id(room).is_ok())
+    }
+}
+
+/// Reads which rooms are Voice's own from its panels' folders.
+pub fn own_rooms(home: &Path) -> Result<OwnRooms, String> {
     let paths = match std::fs::read_dir(home.join(".claude/voice/panels")) {
         Ok(paths) => paths,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(OwnRooms::default()),
         Err(_) => return Err(text::READ_STATE.into()),
     };
-    let mut rooms = BTreeSet::new();
+    let mut own = OwnRooms::default();
     for path in paths {
         let path = path.map_err(|_| text::READ_STATE)?;
         let Ok(id) = path.file_name().into_string() else {
             continue;
         };
-        if let Ok(metadata) = Room::open(home, &id, false).and_then(|room| room.metadata()) {
-            rooms.extend(metadata.rooms);
+        match Room::open(home, &id, false).and_then(|room| {
+            let mut rooms = room.metadata()?.rooms;
+            rooms.extend(room.opening()?);
+            Ok(rooms)
+        }) {
+            Ok(rooms) => own.ids.extend(rooms),
+            Err(_) => own.damaged = true,
         }
         // A panel's folder has its first room's name, and is there before the room is.
-        rooms.insert(id);
+        own.ids.insert(id);
     }
-    Ok(rooms)
+    Ok(own)
 }
 
 /// Whether this assistant has had a seat in a panel that Radio holds, Voice's own or another app's.

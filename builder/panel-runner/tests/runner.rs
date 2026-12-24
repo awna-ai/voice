@@ -1808,6 +1808,25 @@ fn a_run_that_ends_while_a_panel_is_reopened_does_not_leave_it_closed() {
 }
 
 #[test]
+fn a_reopened_panels_room_is_written_down_before_radio_opens_it() {
+    let home = Home::new();
+    let stop = AtomicBool::new(false);
+    let ran = ok(home.start(&Script::new(Mode::Agree), &stop, &mut |_| {}));
+    let (path, first) = (home.0.clone(), ran.id.clone());
+    let seen = Arc::new(AtomicBool::new(false));
+    let known = Arc::clone(&seen);
+    home.1.after("convene", move |rooms| {
+        let next = rooms.rooms.keys().find(|id| **id != first).unwrap();
+        let own = voice_panel_runner::own_rooms(&path).unwrap();
+        known.store(own.holds(next), Ordering::SeqCst);
+    });
+    let mut request = request_resume(&ran.id);
+    request.steer = Some("Go smaller.".into());
+    ok(home.continue_with(request, &Script::new(Mode::Agree), &stop));
+    assert!(seen.load(Ordering::SeqCst));
+}
+
+#[test]
 fn a_direction_from_a_reopening_that_got_nowhere_is_not_shown_beside_the_next() {
     let home = Home::new();
     let first = Script::new(Mode::Agree);

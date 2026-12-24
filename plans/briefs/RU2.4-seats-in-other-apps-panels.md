@@ -17,9 +17,11 @@ window.
 3. **One turn** (`voice_panel_runner::guest`): read the deliberation, replay the counted rounds as Voice's own panels do,
    make the same brief, ask the assistant through its own provider, ledger and limit, check the answer, and post it.
 4. **A turn that fails** (no permission, no build, a model error, a withheld or unreadable answer) is not asked again in
-   that round, and Voice never steps: the convener does (V-Q27). An assistant busy elsewhere in Voice is asked at the next look.
+   that round, and Voice never steps: the convener does (V-Q27). An assistant busy elsewhere in Voice is asked at the next look, and a panel Radio
+   couldn't read is tried three times: neither cost anything.
 5. **What another app wrote is untrusted.** A private detail in the question or a name: no turn. In another seat's post: that
-   post is left out with a fixed line. In the assistant's own post: no more turns there.
+   post is left out with a fixed line. In the assistant's own post: no more turns there. A seat's name is data too: it stays
+   out of the system prompt and off the fences' labels.
 6. **The person's posts** reach the seat as RU2.3 has it, since its last turn's brief.
 7. **Forget** says that what the assistant wrote in panels stays in Radio, for these panels too.
 

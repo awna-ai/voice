@@ -1,8 +1,12 @@
 //! The seats other apps give Voice's assistants, answered while Voice runs, with or without its window.
 //! Radio has no push, so Voice looks for them.
-use super::{RadioRooms, consented, runner, text};
+use super::{consented, rooms::RadioRooms, runner, text};
 use crate::radio::{AskError, Radio, seat};
-use runner::{ClaudeTurns, guest, guest::Memory, rooms::outcome};
+use runner::{
+    ClaudeTurns, OwnRooms,
+    guest::{self, Memory, Missed},
+    rooms::outcome,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::OsStr,
@@ -45,16 +49,19 @@ impl Watch {
         path: Option<&OsStr>,
         fallbacks: &[PathBuf],
     ) -> Result<(), String> {
-        let due = self.due(home)?;
+        let due = self.due(home).inspect_err(|_| {
+            // Radio may come back without Voice's list, after it was removed and installed again.
+            self.told.clear();
+        })?;
         for group in due.chunks(AT_ONCE) {
             let answered: Vec<_> = std::thread::scope(|scope| {
                 let asked: Vec<_> = group
                     .iter()
                     .map(|due| {
                         let key = (due.room.clone(), due.slug.clone());
-                        let mut memory = self.seats.get(&key).cloned().unwrap_or_default();
-                        memory.try_round(due.round);
-                        let before = memory.clone();
+                        let memory = self.seats.get(&key).cloned().unwrap_or_default();
+                        let mut before = memory.clone();
+                        before.try_round(due.round);
                         let turn = scope.spawn(move || answer(home, path, fallbacks, due, memory));
                         (key, before, turn)
                     })
@@ -78,12 +85,14 @@ impl Watch {
         if slugs.is_empty() {
             return Ok(Vec::new());
         }
+        let radio = Radio::for_home(home);
         if self.told != slugs {
-            runner::Rooms::register(&RadioRooms::new(home))?;
+            radio.hello().map_err(|error| error.to_string())?;
+            let all = slugs.iter().map(String::as_str);
+            radio.register_assistants(all).map_err(sentence)?;
             self.told = slugs;
             self.passed.clear();
         }
-        let radio = Radio::for_home(home);
         let rooms = radio.rooms().map_err(sentence)?;
         let ids: BTreeSet<_> = rooms.iter().map(|room| room.id.as_str()).collect();
         self.passed.retain(|id| ids.contains(id.as_str()));
@@ -145,11 +154,11 @@ fn sentence(error: AskError) -> String {
     error.sentence().to_string()
 }
 
-fn is_own(own: &mut Option<BTreeSet<String>>, home: &Path, room: &str) -> Result<bool, String> {
+fn is_own(own: &mut Option<OwnRooms>, home: &Path, room: &str) -> Result<bool, String> {
     if own.is_none() {
         *own = Some(runner::own_rooms(home)?);
     }
-    Ok(own.as_ref().is_some_and(|own| own.contains(room)))
+    Ok(own.as_ref().is_some_and(|own| own.holds(room)))
 }
 
 // None when the assistant is busy elsewhere in Voice, so the next look asks again.
@@ -160,36 +169,45 @@ fn answer(
     due: &Due,
     mut memory: Memory,
 ) -> Option<Memory> {
-    match take(home, path, fallbacks, due, &mut memory) {
-        Ok(()) => Some(memory),
-        Err(reason) if reason.ends_with(text::ASSISTANT_BUSY) => None,
-        Err(reason) => {
-            eprintln!("{}", text::guest_missed(&due.slug, &reason));
-            Some(memory)
-        }
+    let taken = match ready(home, path, fallbacks, due) {
+        Err(reason) if reason.ends_with(text::ASSISTANT_BUSY) => return None,
+        Err(reason) => Err(Missed::Turn(reason)),
+        Ok(None) => Ok(()),
+        Ok(Some((turns, seat))) => guest::take_turn(
+            home,
+            &RadioRooms::new(home),
+            &turns,
+            &seat,
+            &due.room,
+            &due.title,
+            &mut memory,
+        ),
+    };
+    if let Err(Missed::Unread(_)) = taken {
+        memory.count_unread(due.round);
+    } else {
+        memory.try_round(due.round);
     }
+    if let Err(Missed::Unread(reason) | Missed::Turn(reason)) = taken {
+        eprintln!("{}", text::guest_missed(&due.slug, &reason));
+    }
+    Some(memory)
 }
 
-fn take(
+// The assistant and its model, both held; none when the room turns out to be Voice's own.
+fn ready(
     home: &Path,
     path: Option<&OsStr>,
     fallbacks: &[PathBuf],
     due: &Due,
-    memory: &mut Memory,
-) -> Result<(), String> {
+) -> Result<Option<(ClaudeTurns, runner::seats::Seat)>, String> {
     // Permission first: without it Claude Code isn't even looked for.
     drop(runner::seats::load_one(home, &due.slug, &consented, false)?);
     let turns = ClaudeTurns::new(home, path, fallbacks, std::slice::from_ref(&due.slug))?;
     let seat = runner::seats::load_one(home, &due.slug, &consented, true)?;
     // A run of Voice's own holds its assistants until it has written down which rooms are its own.
-    if runner::own_rooms(home)?.contains(&due.room) {
-        return Ok(());
-    }
-    let rooms = RadioRooms::new(home);
-    if guest::take_turn(&rooms, &turns, &seat, &due.room, &due.title, memory)? {
-        runner::room::remember_sat(home, &due.slug)?;
-    }
-    Ok(())
+    let own = runner::own_rooms(home)?.holds(&due.room);
+    Ok((!own).then_some((turns, seat)))
 }
 
 /// Answers other apps' panels for as long as Voice runs.

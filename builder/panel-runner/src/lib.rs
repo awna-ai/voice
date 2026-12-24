@@ -21,5 +21,6 @@ pub use notes::{PostsLeftOut, Withheld};
 pub use old::TimedRound;
 pub use rooms::{NewRoom, RoomError, Rooms};
 pub use run::*;
+pub use saved::OwnRooms;
 pub use saved::{Detail, RoundDetail, Status, Summary, detail, has_sat, list, own_rooms, status};
 pub use turns::{ClaudeTurns, Turn, TurnUsage, Turns};

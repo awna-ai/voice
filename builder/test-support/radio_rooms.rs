@@ -46,8 +46,9 @@ impl RadioRooms {
         self.members.insert(app.into(), members);
     }
 
+    /// The person at the computer always is one.
     fn is_member(&self, member: &Member) -> bool {
-        self.members.values().any(|listed| listed.contains(member))
+        member.kind == "human" || self.members.values().any(|listed| listed.contains(member))
     }
 
     pub fn convene(&mut self, id: &str, new: Convening) -> Result<()> {

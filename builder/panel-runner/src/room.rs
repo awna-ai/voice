@@ -20,6 +20,7 @@ use std::{
 
 const DIR_FLAGS: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
 const SAT: &str = "sat";
+const OPENING: &str = "opening.jsonl";
 static CREATION: Mutex<()> = Mutex::new(());
 
 fn with_private_mask<T>(create: impl FnOnce() -> T) -> T {
@@ -362,6 +363,16 @@ impl Room {
         } else {
             Err(text::READ_STATE.into())
         }
+    }
+
+    /// Writes down a room before Radio opens it, so it is known as Voice's own even if the run ends first.
+    pub(crate) fn note_opening(&self, id: &str) -> Result<(), String> {
+        let mut rooms = self.opening()?;
+        rooms.push(id.into());
+        self.write_lines(OPENING, &rooms)
+    }
+    pub(crate) fn opening(&self) -> Result<Vec<String>, String> {
+        self.lines(OPENING)
     }
 
     /// Read where the last run of a panel in Radio stands.

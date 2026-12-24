@@ -1,7 +1,7 @@
 //! One assistant's turn in a deliberation another app convened. The panel is that app's: Voice keeps no
 //! folder for it and never steps a round, so a turn that fails is left to the convener's step.
 use crate::{
-    brief::{Steer, make_brief},
+    brief::{Steer, Whose, brief_in},
     guard::post_findings_refs,
     interjections, post,
     rooms::{Held, RoomError, Rooms},
@@ -11,13 +11,15 @@ use crate::{
     turns::Turns,
 };
 use radio_panels::Kind;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 /// What one seat's turns leave for its next. Lost when Voice quits, and then the next brief shows all of
 /// the person's posts again.
 #[derive(Clone, Debug, Default)]
 pub struct Memory {
     tried: u32,
+    /// The round whose posts couldn't be read, and how often.
+    unread: (u32, u8),
     /// The newest message its last turn could take in.
     seen: u64,
     /// Why its last answer was withheld, and in which round.
@@ -32,23 +34,46 @@ impl Memory {
     pub fn try_round(&mut self, round: u32) {
         self.tried = self.tried.max(round);
     }
+    /// Counts a round that couldn't be read. That cost nothing, so it is asked again, but not for ever.
+    pub fn count_unread(&mut self, round: u32) {
+        let (before, times) = self.unread;
+        self.unread = (round, if before == round { times + 1 } else { 1 });
+        if self.unread.1 >= READS_A_ROUND {
+            self.try_round(round);
+        }
+    }
 }
 
-/// Asks the assistant for its turn in the open round, checks it and posts it. False when Radio had no
-/// turn left for it to take.
+const READS_A_ROUND: u8 = 3;
+
+/// Why an assistant didn't take its turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Missed {
+    /// The panel couldn't be read, so nobody was asked.
+    Unread(String),
+    Turn(String),
+}
+impl From<String> for Missed {
+    fn from(reason: String) -> Self {
+        Self::Turn(reason)
+    }
+}
+
+/// Asks the assistant for its turn in the open round, checks it and posts it, if there is still one to take.
 pub fn take_turn(
+    home: &Path,
     rooms: &dyn Rooms,
     turns: &dyn Turns,
     seat: &Seat,
     room: &str,
     title: &str,
     memory: &mut Memory,
-) -> Result<bool, String> {
+) -> Result<(), Missed> {
     let slug = &seat.member.slug;
     let filters = [&seat.filters];
-    let held = Held::read_unchecked(rooms, room)?;
+    let held = Held::read_unchecked(rooms, room).map_err(Missed::Unread)?;
     if held.outcome().is_some() || held.posted(slug) {
-        return Ok(false);
+        return Ok(());
     }
     let round = held.view.round + 1;
     memory.try_round(round);
@@ -61,20 +86,24 @@ pub fn take_turn(
         let line = text::guest_withheld(&findings);
         let kinds = findings.into_iter().map(str::to_owned).collect();
         memory.withheld = Some((round, kinds));
-        return Err(line);
+        return Err(line.into());
     }
     if let Some(error) = turn.error {
-        return Err(error);
+        return Err(error.into());
     }
-    let (body, _) = fitted.ok_or(text::UNREADABLE)?;
+    let (body, _) = fitted.ok_or_else(|| text::UNREADABLE.to_owned())?;
+    // The convener may have stepped meanwhile, and Radio would count this in a round it wasn't written for.
+    if rooms.state(room).map_err(RoomError::sentence)?.round != held.view.round {
+        return Ok(());
+    }
+    // Before the post, which can't be taken back.
+    crate::room::remember_sat(home, slug)?;
     match rooms.turn(room, slug, &body) {
-        Ok(()) => {
-            memory.seen = held.seen;
-            Ok(true)
-        }
-        Err(RoomError::Closed) => Ok(false),
-        Err(error) => Err(error.sentence()),
+        Ok(()) => memory.seen = held.seen,
+        Err(RoomError::Closed) => {}
+        Err(error) => return Err(error.sentence().into()),
     }
+    Ok(())
 }
 
 // Another app wrote the question, the names and the other seats' posts, so each is checked here. A post
@@ -131,9 +160,17 @@ fn brief(
         box_offset_s: 0.0,
         rooms: Vec::new(),
     };
+    // A person can hold a seat in another app's panel, and then their turns are no interjections.
+    let turns: Vec<_> = held
+        .view
+        .turns
+        .iter()
+        .flat_map(|turns| &turns.seqs)
+        .collect();
     let posts: Vec<_> = held
         .interjections
         .iter()
+        .filter(|post| !turns.contains(&&post.seq))
         .cloned()
         .map(|post| (0, post))
         .collect();
@@ -144,7 +181,8 @@ fn brief(
         .iter()
         .map(|why| (slug.clone(), why.clone()))
         .collect();
-    Ok(make_brief(
+    Ok(brief_in(
+        Whose::AnotherApps,
         slug,
         &seat.member,
         &seat.decisions,

@@ -131,6 +131,11 @@ impl Home {
         save("result.md", "They couldn't agree.\n");
         id.into()
     }
+    /// Another Radio in the old one's place, which knows no members and no rooms.
+    pub fn new_radio(&mut self) {
+        self.radio = None;
+        self.radio = Some(RadioSocket::listen(&self.path));
+    }
     pub fn agree_notes(&self) -> PathBuf {
         let source = self.path.join(".claude/skills/notes/SKILL.md");
         fs::create_dir_all(source.parent().unwrap()).unwrap();

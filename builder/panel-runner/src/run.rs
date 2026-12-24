@@ -427,6 +427,7 @@ impl Panel<'_> {
     fn reopen(&mut self, old: &Held, steer: &str) -> Result<(), String> {
         let id = crate::room::new_id()?;
         let time_box = old.view.time_box.as_deref();
+        self.room.note_opening(&id)?;
         open_deliberation(
             self.run.rooms,
             &id,

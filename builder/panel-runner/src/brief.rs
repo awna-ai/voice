@@ -27,9 +27,43 @@ pub enum Steer {
     LeftOut(String),
 }
 
-/// The system instructions and prompt for one turn.
+/// Whose panel a brief is for. Another app chose its seats' names, so there they are data too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Voices,
+    AnotherApps,
+}
+
+/// The system instructions and prompt for one turn in a panel of Voice's own.
 #[allow(clippy::too_many_arguments)]
 pub fn make_brief(
+    seat: &str,
+    member: &Member,
+    decisions: &str,
+    state: &DeliberationState,
+    convene: &Convened,
+    previous: &BTreeMap<String, String>,
+    steers: &[Steer],
+    reports: &[RoundReport],
+    withheld: &Withheld,
+) -> (String, String) {
+    brief_in(
+        Whose::Voices,
+        seat,
+        member,
+        decisions,
+        state,
+        convene,
+        previous,
+        steers,
+        reports,
+        withheld,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn brief_in(
+    whose: Whose,
     seat: &str,
     member: &Member,
     decisions: &str,
@@ -44,6 +78,7 @@ pub fn make_brief(
         &clean(&member.name, 64),
         &clean(&member.principal, 64),
         state,
+        whose,
     );
     let mut parts = vec![text::round_started(state.round_no.saturating_add(1))];
     section(&mut parts, text::QUESTION, &convene.input.question);
@@ -63,11 +98,21 @@ pub fn make_brief(
                 .get(name)
                 .filter(|post| !post.is_empty())
                 .map_or(text::NO_POST, String::as_str);
-            section(
-                &mut parts,
-                &text::post_label(state.round_no, name),
-                &forwarded(post),
-            );
+            match whose {
+                Whose::Voices => section(
+                    &mut parts,
+                    &text::post_label(state.round_no, name),
+                    &forwarded(post),
+                ),
+                Whose::AnotherApps => section(
+                    &mut parts,
+                    &text::guest_post_label(state.round_no),
+                    &forwarded(&format!("{name}:\n{post}")),
+                ),
+            }
+        }
+        if whose == Whose::AnotherApps && state.kind == radio_panels::Kind::Text {
+            section(&mut parts, text::DRAFT_IDS, &text::draft_ids(state));
         }
     }
     for steer in steers {
