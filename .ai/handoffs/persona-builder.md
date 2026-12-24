@@ -2,6 +2,26 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF78a: the sign-in tests say why they failed (2026-12-24, lane: V2)
+
+- **What landed:** every assertion on a status's `ready`, `can_sign_in` or `can_sign_in_with_subscription` in
+  `builder/api/tests/claude_sign_in.rs` prints the whole status when it fails (52 assertions). Tests only. Brief:
+  `plans/briefs/VF78a-sign-in-tests-say-why.md`. Codex wrote it.
+- **Why:** `already_signed_in_never_starts_login_and_releases_the_slot` failed once in a full gate and said nothing.
+- **The cause, found here and fixed in VF78b:** macOS has no `pipe2`, so Rust makes a pipe and sets close-on-exec in a second
+  step. A child that another thread starts in between inherits the write end. The Claude Code run whose pipe it is then ends
+  `Unfinished`, one second after its own child exited, and its output is dropped. Voice says Claude Code didn't start. In
+  this suite the neighbours are the other tests' logins, and `tmutil`, which Voice starts itself for each new profile.
+- **Not the cause:** the stub being written just before it runs. On this Mac a script starts while another process still
+  holds it open for writing.
+- **Measured** with `pipe()` interposed to pause 2 ms, which makes the rare window wide: the suite was green 0 of 6 as it
+  is, 1 of 6 with a lock around the start in `awna-run`, 0 of 3 with only `tmutil` moved to `awna-run`, and 8 of 8 with
+  both. The fix needs both, so it waits for an `awna-run` release (KT1.1f on the kit's board).
+- **Verified:** both builds green (29 and 36 tests); with the interposer the original assertion fails again and prints
+  "Claude Code is on this computer but didn't start"; all 52 conditions compared before and after by a script, unchanged.
+- **Not fixed yet:** the suite can still fail this way until VF78b, now with its reason. In the app, two assistants answering
+  at once can lose an answer the same way.
+
 ## VF82: the person is told when a post of theirs is left out of a panel (2026-12-24, lane: V2)
 
 - **Who:** V2 (Mimi), run `awna-work/2026-12-24T132351-0500-r2`. Built by Claude directly from
