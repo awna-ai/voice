@@ -1,4 +1,5 @@
 // Rust's own sentences, held to them by a test in `api/tests/panels.rs`.
+export const RADIO_NEEDED = "Panels need Radio, and Radio isn't running on this computer."
 /** What a panel call answers when Radio isn't running. */
 export const RADIO_DOWN = "Panels need Radio, and Radio isn't running on this computer. To start it, run voice radio install in a terminal."
 export const OLD_PANEL = "This panel is from an older Voice, so it can only be read. To ask again, start a new panel."

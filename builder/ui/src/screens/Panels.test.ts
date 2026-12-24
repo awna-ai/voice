@@ -147,3 +147,24 @@ it('starts no panel once the person has gone back to the list', async () => {
   starting.resolve(); await flushPromises()
   expect(backend.convenePanel).toHaveBeenCalledTimes(1)
 })
+
+it.each([true, false])('keeps waiting in the list for the Radio a panel was starting (starts: %s)', async starts => {
+  const starting = deferred<void>()
+  const backend = fakeBackend({
+    convenePanel: vi.fn().mockRejectedValue(radioDown), radioStart: vi.fn().mockReturnValue(starting.promise),
+    listPanels: vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(radioDown).mockResolvedValue([panelDetail.summary]),
+  })
+  const wrapper = screen(Panels, backend); await flushPromises()
+  await action(wrapper, 'Ask a new panel').trigger('click')
+  wrapper.getComponent(NewPanel).vm.$emit('start', { question: 'Which route?', background: '', kind: 'text', seats: ['pebble', 'quill'], timeBox: null }); await flushPromises()
+  await action(wrapper, 'Start Radio').trigger('click')
+  await action(wrapper, 'Back to your panels').trigger('click'); await flushPromises()
+  expect(action(wrapper, 'Starting Radio…').attributes('disabled')).toBeDefined()
+  if (starts) starting.resolve()
+  else starting.reject({ message: 'Radio stopped before it finished installing. Try again.' })
+  await flushPromises()
+  expect(backend.radioStart).toHaveBeenCalledTimes(1)
+  expect(backend.listPanels).toHaveBeenCalledTimes(starts ? 3 : 2)
+  expect(wrapper.text()).toContain(starts ? panelDetail.summary.question : 'Radio stopped before it finished installing. Try again.')
+  expect(shown(wrapper, 'Start Radio')).toBe(!starts)
+})

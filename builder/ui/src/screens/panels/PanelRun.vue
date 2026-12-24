@@ -61,6 +61,7 @@ async function run(call: () => Promise<PanelRan>) {
   stopSent.value = false
   lines.value = []
   error.value = ''
+  readError.value = ''
   info.value = false
   emit('running', true)
   try {
@@ -122,7 +123,9 @@ onMounted(begin)
   <section class="card">
     <div class="card-body">
       <p v-if="loading" role="status">Loading the panel…</p>
-      <RadioDown v-if="radioDown" @started="begin" />
+      <RadioDown v-if="radioDown" @started="begin">
+        <p v-if="!id">Once Radio is running, Voice asks your question.</p>
+      </RadioDown>
       <p v-if="readError && readError !== RADIO_DOWN" class="alert alert-danger" role="alert">{{ readError }}</p>
       <div v-if="error && error !== RADIO_DOWN" class="alert" :class="info ? 'alert-info' : 'alert-danger'" role="alert">{{ error }}</div>
       <div v-if="lines.length" class="overflow-auto" style="max-height: 16rem">

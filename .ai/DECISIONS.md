@@ -855,12 +855,13 @@ says so in one sentence.
   off*. `convene.json` lists the rooms in order and Voice shows them as one panel.
 - **A panel from before Radio stays readable and can't be carried on.** Its posts were never in Radio.
 
-## 2026-12-24: the panel screen starts Radio, never a panel (VO16.6b2c, V-Q27)
+## 2026-12-24: the panel screen starts Radio, and goes on only with what the person asked (VO16.6b2c, V-Q27)
 
 With Radio down the panel screen says so and offers *Start Radio*, which runs the install Voice runs on each start.
 
 - **It knows Radio is down by the sentence,** `RADIO_DOWN`, held to the Rust one by a test, as the build screen knows a
   used-up plan. A failure stays one plain sentence for every screen, and only this one acts on it.
-- **Starting Radio carries on with what the person asked, and no more.** A panel that never opened is asked again. One
-  that did is read again, and *Carry on* stays the person's own press, since a run costs money.
+- **Starting Radio carries on with what the person asked, and no more.** A panel that never opened is asked again,
+  which the screen says beside the button. One that did is read again, and *Carry on* stays the person's own press,
+  since a run costs money.
 - **Whether a panel can only be read is Voice's answer, `readOnly`,** the same test that refuses to carry it on.

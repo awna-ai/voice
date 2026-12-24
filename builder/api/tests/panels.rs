@@ -178,6 +178,12 @@ fn a_panel_needs_radio_and_says_so_plainly() {
     let down = voice_panel_runner::text::RADIO_DOWN;
     assert_eq!(convene(&h).unwrap_err().message, down);
     assert_eq!(list_panels_in(&h.path).unwrap_err().message, down);
+    let request = ResumePanelRequest {
+        id: ran.id.clone(),
+        steer: Some("Try a smaller trial.".into()),
+        time_box: None,
+    };
+    assert_eq!(resume(&h, request).unwrap_err().message, down);
     assert_eq!(
         panel_in(&h.path, PanelIdRequest { id: ran.id })
             .unwrap_err()
@@ -199,7 +205,12 @@ fn the_panel_screen_pins_the_sentences_it_acts_on() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/src/screens/panels/words.ts"),
     )
     .unwrap();
+    // The screen shows the first sentence and a button; the rest is for the terminal.
+    let (needed, _) = voice_panel_runner::text::RADIO_DOWN
+        .split_once(" To start it")
+        .unwrap();
     for (name, sentence) in [
+        ("RADIO_NEEDED", needed),
         ("RADIO_DOWN", voice_panel_runner::text::RADIO_DOWN),
         ("OLD_PANEL", voice_panel_runner::text::OLD_PANEL),
     ] {

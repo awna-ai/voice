@@ -356,6 +356,7 @@ it('starts Radio for a panel that could not open, then asks the same question ag
   const wrapper = screen(PanelRun, backend, { id: null, start }); await flushPromises()
   expect(alerts(wrapper)).toEqual([needsRadio])
   expect(wrapper.text()).not.toContain('terminal')
+  expect(wrapper.text()).toContain('Once Radio is running, Voice asks your question.')
   expect(backend.panel).not.toHaveBeenCalled()
   await action(wrapper, 'Start Radio').trigger('click'); await flushPromises()
   expect(backend.radioStart).toHaveBeenCalledExactlyOnceWith()
@@ -371,6 +372,7 @@ it('starts Radio for a saved panel that could not be read, then reads it', async
   const backend = fakeBackend({ panel: vi.fn().mockRejectedValueOnce(radioDown).mockResolvedValue(detail('stopped')) })
   const wrapper = screen(PanelRun, backend, { id, start: null }); await flushPromises()
   expect(alerts(wrapper)).toEqual([needsRadio])
+  expect(wrapper.text()).not.toContain('Voice asks your question')
   await action(wrapper, 'Start Radio').trigger('click'); await flushPromises()
   expect(backend.panel).toHaveBeenCalledTimes(2)
   expect(alerts(wrapper)).toEqual([])
@@ -434,4 +436,19 @@ it.each([
 it('does not call a newer panel older', async () => {
   const wrapper = screen(PanelRun, fakeBackend({ panel: vi.fn().mockResolvedValue(detail('closed')) }), { id, start: null }); await flushPromises()
   expect(wrapper.text()).not.toContain(onlyRead)
+})
+
+it('stops saying Radio is down once a run goes, when Radio came back by itself', async () => {
+  const running = deferred<PanelRan>()
+  const backend = fakeBackend({
+    panel: vi.fn().mockResolvedValueOnce(detail('stopped')).mockRejectedValueOnce(radioDown).mockResolvedValue(detail('closed')),
+    resumePanel: vi.fn().mockRejectedValueOnce(radioDown).mockReturnValue(running.promise),
+  })
+  const wrapper = screen(PanelRun, backend, { id, start: null }); await flushPromises()
+  await action(wrapper, 'Carry on').trigger('click'); await flushPromises()
+  expect(alerts(wrapper)).toEqual([needsRadio])
+  await action(wrapper, 'Carry on').trigger('click'); await flushPromises()
+  expect(alerts(wrapper)).toEqual([])
+  expect(buttons(wrapper)).toEqual(['Stop for now', 'Back to your panels'])
+  running.resolve(done); await flushPromises()
 })
