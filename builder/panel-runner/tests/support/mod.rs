@@ -121,7 +121,12 @@ impl Rooms for FakeRadio {
         })
     }
     fn turn(&self, room: &str, name: &str, body: &str) -> Result<(), RoomError> {
-        self.ask("turn", room, |rooms| rooms.turn(room, &seat(name), body))
+        self.ask("turn", room, |rooms| {
+            rooms.turn(room, &seat(name), body)?;
+            let kept = &rooms.room(room)?.messages.last().unwrap().body;
+            assert_eq!(kept, body, "Radio keeps another body than Voice posted");
+            Ok(())
+        })
     }
     fn step(&self, room: &str, name: &str) -> Result<(), RoomError> {
         self.ask("step", room, |rooms| rooms.step(room, &seat(name)))

@@ -116,3 +116,9 @@ fn a_character_hidden_behind_an_escape_makes_the_block_no_post() {
 fn ordinary_letters_marks_and_emoji_are_not_hidden() {
     assert!(!"é漢ع 🙂 – “x”".chars().any(invisible));
 }
+
+#[test]
+fn spaces_after_the_closing_fence_are_not_posted() {
+    let answer = format!("{}\n{}  \nBye.", "a".repeat(5000), block("Try it"));
+    assert!(fitted(&answer).ends_with("\n```"));
+}

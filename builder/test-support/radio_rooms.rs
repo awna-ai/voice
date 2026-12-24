@@ -88,6 +88,7 @@ impl RadioRooms {
         }
         let known = room.state.drafts.keys().cloned().collect();
         let round = room.state.round_no + 1;
+        let body = &clean_body(body);
         let block = parse_block(
             body,
             room.state.kind,
@@ -98,6 +99,7 @@ impl RadioRooms {
             &known,
         )
         .ok_or(NOT_BLOCK)?;
+        let block = clean_block(block)?;
         let seq = room.say(author, body);
         room.turns.push((round, seq));
         room.pending.insert(author.name.clone(), block);
@@ -230,4 +232,37 @@ impl Room {
             expired: self.expired,
         }
     }
+}
+
+/// As the daemon keeps a body: its own table of invisible characters, not Voice's.
+pub fn clean_body(body: &str) -> String {
+    let invisible = |c: char| {
+        matches!(c,
+            '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}')
+    };
+    let clean = |c: char| match c {
+        '\n' | '\t' => c,
+        c if c.is_control() || invisible(c) => ' ',
+        c => c,
+    };
+    body.chars().map(clean).collect::<String>().trim().into()
+}
+
+/// A JSON escape can bring back a character the body no longer holds, so the daemon cleans again.
+fn clean_block(mut block: Block) -> Result<Block> {
+    block.draft = block.draft.map(|draft| clean_body(&draft));
+    block.objections = clean_body(&block.objections);
+    for item in &mut block.items {
+        *item = clean_body(item);
+        if item.is_empty() {
+            return Err(NOT_BLOCK.into());
+        }
+    }
+    Ok(block)
 }

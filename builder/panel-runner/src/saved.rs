@@ -156,6 +156,10 @@ pub fn detail(home: &Path, id: &str, rooms: &dyn Rooms) -> Result<Detail, String
         let view = rooms.state(id)?;
         boxed = view.time_box.is_some();
         if view.round == 0 {
+            // It ended before a round did, so the panel has no result, not an earlier one's.
+            if outcome(&view).is_some() {
+                result = None;
+            }
             continue;
         }
         let (proposal, markdown) = rooms.result(id)?;

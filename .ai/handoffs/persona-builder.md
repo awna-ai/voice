@@ -7,7 +7,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T040127-0500-r1`. Built by Claude directly from
   `plans/briefs/VO16.6b2b2-panels-run-as-radio-deliberations.md`: one probe showed Codex's tool host still fails every
   call. V-Q27, answered A.
-- **The change (`94fd72e3`, `c340f99d`, `39f373dc`, fix-up 1 `3b624205`):** Radio holds a panel's posts, rounds, outcome and
+- **The change (`94fd72e3`, `c340f99d`, `39f373dc`, `c083768b`, fix-up 1 `3b624205`, and fix-up 2 with this record):** Radio holds a panel's posts, rounds, outcome and
   result; Voice keeps the background, directions, withheld and unreadable posts, usage, durations and how the last run
   ended. The runner reaches Radio through a trait, `Rooms`, which `voice_api::panels` carries to the socket. With Radio
   down a panel can't start, carry on or be read, and one sentence says so. A closed panel goes on in a new deliberation,
@@ -19,10 +19,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   the terminal, says that what an assistant wrote in panels stays in Radio.
 - **Dependency intake:** no new package. `radio-client` joins the runner, and both `radio-client` and `radio-panels` join the
   command's tests, all at the tag and commit already locked.
-- **Verified:** `voice-panel-runner` 166 tests, `voice-api` and `voice-cli` in full, the panel screens' 102, clippy. The API's
-  and the command's tests run over a stand-in Radio on a socket that steps rounds with `radio-panels`. 25 mutants: 16
-  killed at first, 8 more after new tests. The one that lives only changes which refusal is shown: a counted turn by
-  someone who isn't a seat is refused by the replay too.
+- **Verified:** `voice-panel-runner` 171 tests, `voice-api` and `voice-cli` in full, the panel screens' 102, clippy. The API's
+  and the command's tests run over a stand-in Radio on a socket that steps rounds with `radio-panels`. 31 mutants: 21
+  killed at first, 8 more after new tests. The two that live change nothing a person could see go wrong: a counted turn by
+  someone who isn't a seat is refused by the replay too, and the byte-order mark is already taken out by the scrub.
 - **Live, on the pinned v0.4.0 daemon in a scratch home** (a throwaway harness, not committed; the assistants' answers came from
   the tests' Claude substitute): a panel convened through `voice panel convene` ended agreed and read back the same with
   `radio deliberation state`, `read` and `result`. A post holding an address was withheld, its round was ended with the other
@@ -31,6 +31,12 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Security review** (sub-task, `git diff origin/main...HEAD` at `39f373dc`, 36 files, +3,252 -1,311): nothing above low, three
   lows, all taken in fix-up 1: a detail behind a JSON escape outside the last block passed the guard; an unread post was not
   checked again on carrying on; the security model said the how-to's uninstall removes the rooms, which it doesn't.
+- **Verifier** (Fable, at `78a888e5`): PASS-WITH-SHOULD-FIX, two should-fixes and five nits. Taken in fix-up 2: a reopened
+  panel that ended before a round showed the earlier result under the new outcome; the stand-in now cleans a body and its
+  block as the daemon does, and the runner's tests check that what Radio keeps is what Voice posted; a posted block keeps no
+  spaces after its fence; a round's costs are saved when Radio goes away between two posts; a reopening cut short no longer
+  leaves the panel closed. Left as they are: the empty folder of a panel Radio refuses to open (the list skips it), and the
+  stand-in's remaining differences, none of which changes a result.
 - **Not covered:** a real model's answers in a panel on Radio, and the panel screens in the app's own window. *Start Radio* and
   hiding *Carry on* for older panels are VO16.6b2c's.
 

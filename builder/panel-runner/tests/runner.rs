@@ -1718,3 +1718,81 @@ fn a_reopened_panel_forgets_the_old_question_about_time() {
     );
     assert!(!ok(home.detail(&ran.id)).asked);
 }
+
+#[test]
+fn radio_keeps_the_very_body_and_block_voice_posts() {
+    // Every character Radio changes, in the prose and in the list itself.
+    let hidden: String = ('\u{1}'..='\u{e1000}')
+        .filter(|c| !matches!(c, '\n' | '\t'))
+        .filter(|c| support::radio_rooms::clean_body(&format!("a{c}b")) == "a b")
+        .filter(|c| *c != ' ')
+        .collect();
+    assert!(hidden.chars().count() > 4000, "{}", hidden.chars().count());
+    let hidden: Vec<char> = hidden.chars().collect();
+    for part in hidden.chunks(600) {
+        let part: String = part.iter().collect();
+        let home = Home::new();
+        let answer = format!("Go{part}on.\n{}", post("propose", "A small trial"));
+        let turns = Script::new(Mode::First(answer.replace("small", "sm\u{fff9}all")));
+        // The replay stops the panel if Radio counted another block.
+        let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+        assert_eq!(ran.status, "closed");
+        let first = &home.1.bodies(&ran.id)[0];
+        assert!(first.starts_with("Go") && first.contains("on."), "{first}");
+    }
+}
+
+#[test]
+fn a_reopened_panel_that_ends_before_a_round_shows_no_earlier_result() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Agree);
+    let mut request = home.request();
+    request.time_box = Some("15m".into());
+    let ran = ok(home.convene(&request, &turns));
+    assert!(ok(home.detail(&ran.id)).result.is_some());
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut again = request_resume(&ran.id);
+    again.steer = Some("Go smaller.".into());
+    let next = Script::new(Mode::Stop(Arc::clone(&stop)));
+    ok(home.continue_with(again, &next, &stop));
+    // Still open, it shows where it left off.
+    assert!(ok(home.detail(&ran.id)).result.is_some());
+    next.clock.0.fetch_add(15 * 60, Ordering::SeqCst);
+    let detail = ok(home.detail(&ran.id));
+    assert_eq!(detail.summary.status.outcome.as_deref(), Some("time_box"));
+    assert!(detail.result.is_none() && detail.markdown.is_none());
+}
+
+#[test]
+fn what_a_round_cost_is_kept_when_radio_goes_away_between_two_posts() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Agree);
+    home.1.after("turn", |rooms| rooms.rooms.clear());
+    assert!(
+        home.start(&turns, &AtomicBool::new(false), &mut |_| {})
+            .is_err()
+    );
+    let id = fs::read_dir(home.panels()).unwrap().next().unwrap();
+    let id = id.unwrap().file_name().into_string().unwrap();
+    let posts = home.posts(&id);
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|post| post["usage"]["cost_usd"] == 0.01));
+}
+
+#[test]
+fn a_run_that_ends_while_a_panel_is_reopened_does_not_leave_it_closed() {
+    let home = Home::new();
+    let ran = ok(home.start(
+        &Script::new(Mode::Agree),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    ));
+    // Nothing can be deleted under a folder's name, so reopening stops half way.
+    fs::create_dir(home.room(&ran.id).join("ask.json")).unwrap();
+    let mut request = request_resume(&ran.id);
+    request.steer = Some("Go smaller.".into());
+    let next = Script::new(Mode::Agree);
+    let stop = AtomicBool::new(false);
+    assert!(home.continue_with(request, &next, &stop).is_err());
+    assert_eq!(ok(home.status(&ran.id)).status, "stopped");
+}

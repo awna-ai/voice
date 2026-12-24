@@ -428,6 +428,8 @@ impl Panel<'_> {
             &self.state,
             time_box,
         )?;
+        // Should the run end here, it isn't left closed over an open deliberation.
+        self.save("stopped", None)?;
         self.earlier = self.earlier.saturating_add(old.view.round);
         self.metadata.rooms.push(id);
         self.room.write_json("convene.json", &self.metadata)?;
@@ -592,6 +594,7 @@ impl Panel<'_> {
         let known = held.state.drafts.keys().cloned().collect();
         let mut shared = Shared::default();
         let mut notes = Vec::new();
+        let mut posting = Ok(());
         for (seat, turn) in asked.iter().zip(answers) {
             let name = &seat.member.slug;
             let answer = turn.post.unwrap_or_default();
@@ -629,8 +632,12 @@ impl Panel<'_> {
                     &format!("withheld/p{}-r{round}-{name}.json", self.part() + 1),
                     &serde_json::json!({"round":round,"seat":name,"text":answer}),
                 )?;
-            } else if !self.post(name, fitted)? && !answer.is_empty() {
-                unread = Some(answer);
+            } else if posting.is_ok() {
+                match self.post(name, fitted) {
+                    Ok(false) if !answer.is_empty() => unread = Some(answer),
+                    Ok(_) => {}
+                    Err(sentence) => posting = Err(sentence),
+                }
             }
             notes.push(Note::Post {
                 part: self.part(),
@@ -643,9 +650,10 @@ impl Panel<'_> {
                 at: self.run.clock.now_iso(),
             });
         }
+        // Kept even when Radio went away: they hold what each answer cost, and why one was withheld.
         self.notes.extend(notes);
         self.save_notes()?;
-        Ok(shared)
+        posting.map(|()| shared)
     }
 
     /// Whether Radio took the post, or no longer takes any.

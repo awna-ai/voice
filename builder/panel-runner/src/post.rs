@@ -44,7 +44,7 @@ pub fn fit(answer: &str, read: impl Fn(&str) -> Option<Block>) -> Option<(String
         return Some((whole, block));
     }
     let (start, end) = last_block(&whole)?;
-    let fence = &whole[start..end];
+    let fence = whole[start..end].trim_end();
     // The prose loses its end, never the block. An unfinished fence in it could swallow the block.
     let room = POST_MAX.checked_sub(fence.len())?;
     let prose = shortened(whole[..start].trim_end(), room.saturating_sub(2));
