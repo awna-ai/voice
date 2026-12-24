@@ -836,3 +836,21 @@ names) never run on a timer, and the branch's other commits never leave with nob
 sentence instead: the change is kept, and the person saves it from the assistant's Save page. The Save button still
 runs that repo's hooks and pushes its branch, with the person there. A GitHub save is pushed from Voice's own copy
 with Voice's own git setup, so it still goes out unattended.
+
+## 2026-12-24: a panel is a Radio deliberation (VO16.6b2b2, V-Q27)
+
+Radio holds a panel's posts, rounds, outcome and result, and Voice only what Radio has no place for (the background,
+directions, withheld and unreadable posts, usage, durations, how the last run ended). There is no in-process fallback:
+two stores would need a rule for which one is right. With Radio down a panel can't start, carry on or be read, and Voice
+says so in one sentence.
+
+- **Voice counts the rounds again.** Radio answers only the group's distances, and a brief shows each seat its own. Voice
+  replays Radio's counted turns through the same `radio-panels`, and stops when its answer differs from Radio's. So
+  Voice's pin of `radio-panels` must step rounds as the daemon's does; a change to that arithmetic moves both together.
+- **The guard runs on what Radio is given,** before it is given, because a post in Radio can't be taken back. What Radio
+  gives back is guarded again before a brief holds it: any program of the person's own can post there.
+- **A round nobody could post in is asked again,** each withheld seat told why, and the run fails after three tries:
+  Radio can't step a round with no turn.
+- **A closed deliberation can't be reopened,** so a new direction opens another, with the old result as *where you left
+  off*. `convene.json` lists the rooms in order and Voice shows them as one panel.
+- **A panel from before Radio stays readable and can't be carried on.** Its posts were never in Radio.
