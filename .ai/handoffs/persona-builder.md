@@ -2,6 +2,37 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VO16.6b2a: Voice pins Radio v0.4.0, and takes history only from the person's own computers (2026-12-23, lane: V1)
+
+- **Who:** V1 (Mimi), run `awna-work/2026-12-23T182711-0500-r2`. Built by Claude directly from
+  `plans/briefs/VO16.6b2a-radio-v0.4.0-pin.md`: Codex's tool host timed out on all three of her calls, so she read and
+  changed nothing. The card is the first of three split from VO16.6b2.
+- **The change (`0623851`):** `radio-client`, `radio-panels` and the shipped `radio` move from v0.3.0 to v0.4.0
+  (`32d5891`, socket protocol 1.45), so `hello` now refuses a daemon below 1.45. `Cargo.lock` changes those two packages
+  only (cargo also re-picked `syn` for one unrelated package; that line was put back and `--locked` accepts it).
+- **Found while reading the contract between the tags:** since protocol minor 25 a file can arrive in Voice's delivery
+  folder from a computer of an internal network, which belongs to someone else, and v0.4.0 would have had Voice merge it
+  into the person's own assistant. `take_one` now takes only `scope == "personal"`. Radio's receiving daemon sets the
+  scope, never the sender, and lists arrivals from before minor 25 as `personal`.
+- **Independent check of the release (SECURITY.md's pin rule):** v0.4.0 rebuilt from its tag in a throwaway clone with
+  Radio's `scripts/release.sh v0.4.0` (no `--publish`). Both `radio` binaries are byte-identical to the release's (`cmp`;
+  arm64 `899eaaab83636cb02109b91fccec6129f719f31f1d526d88d3bc3c7537bc4324`, x86_64
+  `70625e676853766fc73431bd49955904943178cc566db209294d87b5316bd96c`); the archives around them differ.
+  `fetch-radio.sh` at the new pin fetched and checked both, signed ad hoc as `ai.awna.radio`.
+- **Verified:** red first on the old pin (`hello` accepted minor 44; an `internal` history file was imported, `(0, 1)`
+  where `(1, 0)` was expected). Then green: `voice-api` and `voice-panel-runner` 1,005 tests, `voice-cli --test radio` 14,
+  fmt, workspace clippy. Three mutants of the scope rule killed. Live: `voice radio status` against the real v0.4.0
+  daemon in a scratch home printed `version 0.4.0, protocol 1.45`.
+- **Security review** (sub-task, `git diff origin/main...HEAD`, 13 files, +168 -30): no critical, high or medium, three
+  lows. **Verifier** (Fable): PASS-WITH-SHOULD-FIX, four should-fixes. Taken: v0.3.0 is immutable on GitHub too (the
+  row said it wasn't); this record, which the row cites; the shared delivery folder's cap is under *Not covered*. The
+  fourth, that no test pins "never opened": the code doesn't open such a file, but a mutant that opens it and then
+  refuses it survives, so the row now says "taken", which the test does pin. Two nits accepted: a malformed name from another network is
+  left on disk, as the row already says of any malformed name; and Radio's Work together rule is stricter than the row.
+- **Not verified:** an upgrade of an installed v0.3.0 daemon to v0.4.0 by Voice.app, a live link between a v0.3.0 and a
+  v0.4.0 computer, and the x86_64 binary running.
+- **Next:** VO16.6b2b (panels run as Radio deliberations), then VO16.6b2c (*Start Radio*).
+
 ## VF75: the key-save sign-in test waits up to 30 s for its stub to start (2026-12-18, lane: V9)
 
 - **Who:** V9 (Teo), run `awna-work/2026-12-17T222015-0500-r3`. Codex built it from
