@@ -2,6 +2,42 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VO16.6b2c: the panel screen starts Radio, and older panels are read only (2026-12-24, lane: V1)
+
+- **Who:** V1 (Mimi), run `awna-work/2026-12-24T064733-0500-r1`. Built by Claude directly from
+  `plans/briefs/VO16.6b2c-start-radio-on-the-panel-screen.md`: one probe showed Codex's tool host still times out.
+  V-Q27, answered A. The last of the three cards split from VO16.6b2.
+- **The change (`66ce9a1c`, fix-up 1 `2b2f6c6a`, fix-up 2 `6c4aebc5`):** with Radio down, the panel list and an open panel say so in one
+  sentence and offer *Start Radio*, which runs the install Voice runs on each start. Then the list is read again, a panel
+  that never opened is asked again (the screen says so first), and one that did is read again, with *Carry on* left to
+  the person. A panel from before Radio carries `readOnly`: the list marks it, and it opens with its rounds and result and
+  no *Carry on*, *Stop for now*, time question or *Reconsider*.
+- **Departures and choices:** the card asked for a new app command; RU2.2 had already added it (`radio_start`), so this
+  adds none. The screen knows Radio is down by Rust's own sentence, held to it by a test, as the build screen knows a
+  used-up plan. With Radio down the list still shows no panels once any of them is in Radio (V-Q27: one sentence, one store).
+- **Dependency intake:** none.
+- **Verified:** red first on the assertions, then green: the screens 947, the type check, `voice-api` `panels` 18,
+  `voice-panel-runner` in full. 36 mutants: 34 killed at first; one that lived was a check the button's own `disabled`
+  made useless (removed), the other is killed by a changed test. Rendered headless, light and dark
+  (`~/.local/state/flightdeck-walks/VO16.6b2c/` on Mimi), before fix-up 1 added its one line of text.
+- **Live, on the pinned v0.4.0 daemon in a scratch home:** with Radio stopped, `voice panel list` gave exactly the sentence
+  the screen looks for; with it started, the older panel was listed; stopped again, the sentence came back. An older
+  panel read back with `"readOnly": true` while Radio was down.
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `66ce9a1c`, 18 files, +342 -31): nothing above low, two
+  lows, both taken in fix-up 1: the screen now says that Voice asks the question once Radio runs, and the security model's
+  install row names the button.
+- **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, two should-fixes and four nits. Taken in fix-up 1: a run started
+  again after Radio came back by itself still said Radio was down; going back to the list while Radio started offered a
+  second start and never read the list again; the shown sentence is now held to Rust's; a test that carrying on with
+  Radio down gives the sentence. Accepted: *Start Radio* clears whatever other failure stood beside it, and the keyboard's
+  place is lost when the button goes.
+- **Verifier, delta pass** (Opus, on fix-up 1): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: *Cancel* on
+  a new panel went back to a list that still said Radio was down. Left: a list read that fails just after Radio came up
+  shows the sentence until the next press.
+- **Not verified:** *Start Radio* in the installed app, which installs and starts the real daemon. Owed as a walk.
+- **Skills:** ✅ tdd-skill; ✅ frontend; ✅ security-and-hardening; ✅ plain-language; ✅ project-config; ⚠️ design-guide and
+  tabler-ui not loaded: the screens reuse the alert and buttons already there.
+
 ## VO16.6b2b2: Voice's panels run as Radio deliberations (2026-12-24, lane: V1)
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T040127-0500-r1`. Built by Claude directly from
