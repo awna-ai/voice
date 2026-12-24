@@ -20,6 +20,8 @@ One record per slice, newest first. Paraphrase only; no real person.
     `builder/ui`, a path after an apostrophe, two missing targets and a missing file in `src` (all reported), and plain
     imports (ignored).
   - `ci_local_test.sh` passes under Bash 3.2 too; shellcheck is clean.
+- **Security review** (an Agent sub-task, on `git diff origin/main...HEAD` at `30da31d8`: 4 files, +113/-7): no
+  findings. No Verifier pass: the card says none, and the land gate's check asks for none.
 - **Left:** a path built from a variable alone is not seen, as in the Rust and Python scans.
 - **Skills:** ✅ tdd-skill; ✅ project-config (from the repo's own files); ⚠️ security-and-hardening through the review
   sub-task only; the rest don't apply.
