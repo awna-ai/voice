@@ -31,6 +31,10 @@ it.each([
   ['githubSignOut', 'github_sign_out'],
   ['savedOnGithub', 'saved_on_github'],
   ['radioLinkAddress', 'radio_link_address'],
+  ['radioStart', 'radio_start'],
+  ['radioRestart', 'radio_restart'],
+  ['radioPerson', 'radio_person'],
+  ['radioShowLog', 'radio_show_log'],
 ] as const)('maps %s to its command', async (method, command) => {
   vi.mocked(invoke).mockClear().mockResolvedValue('answer')
   expect(tauriBackend[method]).toBeTypeOf('function')
@@ -62,6 +66,7 @@ it.each([
   ['radioHistoryStatus', 'radio_history_status', { slug: 'wren' }],
   ['radioJoin', 'radio_join', { slug: 'wren', code: 'rj1.example', name: 'Work laptop' }],
   ['radioName', 'radio_name', { name: 'Work laptop' }],
+  ['radioCall', 'radio_call', { op: 'read', request: { room: 'desk' } }],
   ['claudeCodeStatus', 'claude_code_status', { slug: 'ari' }],
   ['turnOn', 'turn_on', { slug: 'ari' }],
   ['turnOff', 'turn_off', { slug: 'ari' }],

@@ -17,6 +17,7 @@ import Build from './screens/Build.vue'
 import Report from './screens/Report.vue'
 import Review from './screens/Review.vue'
 import Panels from './screens/Panels.vue'
+import Radio from './screens/Radio.vue'
 import Flights from './screens/Flights.vue'
 import Ask from './screens/Ask.vue'
 import Roles from './screens/Roles.vue'
@@ -27,7 +28,7 @@ import type { Consent as ConsentAnswer } from './types/generated/Consent'
 import type { Roles as RoleMap } from './types/generated/Roles'
 import { steps } from './steps'
 
-const view = ref<'home' | 'new' | 'roles' | 'consent' | 'connect' | 'sources' | 'save' | 'build' | 'report' | 'review' | 'panels' | 'ask' | 'flights'>('home')
+const view = ref<'home' | 'new' | 'roles' | 'consent' | 'connect' | 'sources' | 'save' | 'build' | 'report' | 'review' | 'panels' | 'ask' | 'flights' | 'radio'>('home')
 const suggestingRoles = ref(false)
 const rolesBeforePermission = ref(false)
 const savedRoles = ref<RoleMap>()
@@ -137,7 +138,7 @@ function home() {
     <div class="page-body">
       <div class="container-xl">
         <div class="row g-5">
-          <aside class="col-3">
+          <aside v-if="view !== 'radio'" class="col-3">
             <h2 v-if="assistant" class="h4 mb-4">Making {{ assistant.name }}</h2>
             <ol class="ps-3 mb-0">
               <li v-for="step in steps" :key="step.id" :aria-disabled="disabled(step.id) ? 'true' : undefined" class="mb-4 ps-1">
@@ -155,7 +156,7 @@ function home() {
               </li>
             </ol>
           </aside>
-          <main class="col-9">
+          <main :class="view === 'radio' ? 'col-12' : 'col-9'">
             <div v-if="view !== 'home'" class="mb-4"><button type="button" class="btn btn-link p-0" :disabled="buildRunning || reviewRunning || panelsRunning || flightsRunning || askRunning || openingRunning" @click="home">Your assistants</button>
             <Badge kind="changed" /></div>
             <p v-if="openingRunning" class="text-secondary">Wait for Voice to finish opening it before you leave.</p>
@@ -166,7 +167,7 @@ function home() {
             <p v-if="buildRunning" class="text-secondary">Stop the build first to choose another assistant.</p>
             <template v-if="view === 'home'">
               <Welcome />
-              <Assistants @open="open" @roles="openRoles($event)" @suggest="openRoles($event, true)" @make="view = 'new'" />
+              <Assistants @open="open" @roles="openRoles($event)" @suggest="openRoles($event, true)" @make="view = 'new'" @rooms="view = 'radio'" />
               <section class="card mt-4">
                 <div class="card-body">
                   <h2 class="card-title">Ask one assistant</h2>
@@ -174,13 +175,26 @@ function home() {
                   <button type="button" class="btn btn-primary" @click="view = 'ask'">Ask an assistant</button>
                 </div>
               </section>
-              <section class="card mt-4">
-                <div class="card-body">
-                  <h2 class="card-title">Panels</h2>
-                  <p>Ask several of your assistants one question. They work it out in rounds and come back with a joint answer, with any disagreement in full.</p>
-                  <button type="button" class="btn btn-primary" @click="view = 'panels'">Ask a panel</button>
+              <div class="row row-cards mt-2">
+                <div class="col-12 col-md-6">
+                  <section class="card">
+                    <div class="card-body">
+                      <h2 class="card-title">Panels</h2>
+                      <p>Ask several of your assistants one question. They work it out in rounds and come back with a joint answer, with any disagreement in full.</p>
+                      <button type="button" class="btn btn-primary" @click="view = 'panels'">Ask a panel</button>
+                    </div>
+                  </section>
                 </div>
-              </section>
+                <div class="col-12 col-md-6">
+                  <section class="card">
+                    <div class="card-body">
+                      <h2 class="card-title">Radio</h2>
+                      <p>See every room your assistants are in, read along, and write to them when you need to.</p>
+                      <button type="button" class="btn btn-primary" @click="view = 'radio'">Open Radio</button>
+                    </div>
+                  </section>
+                </div>
+              </div>
               <section class="card mt-4">
                 <div class="card-body">
                   <h2 class="card-title">Flights</h2>
@@ -189,6 +203,7 @@ function home() {
                 </div>
               </section>
             </template>
+            <Radio v-else-if="view === 'radio'" />
             <Flights v-else-if="view === 'flights'" @running="flightsRunning = $event" />
             <Ask v-else-if="view === 'ask'" @running="askRunning = $event" />
             <Panels v-else-if="view === 'panels'" @running="panelsRunning = $event" />

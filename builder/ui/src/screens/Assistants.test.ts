@@ -17,7 +17,7 @@ it('loads each assistant’s roles under permission and labels roles with the as
   const roles = wrapper.findAll('button').find(item => item.text() === 'RolesNew')!
   expect(roles.get('.badge').text()).toBe('New')
   const actions = wrapper.get('.btn-list').findAll('button').map(item => item.text())
-  expect(actions).toEqual(['Open', 'RolesNew', 'Show the folder'])
+  expect(actions).toEqual(['Open', 'RolesNew', 'Open rooms', 'Show the folder'])
   await roles.trigger('click')
   expect(wrapper.emitted('roles')).toEqual([[pebble]])
 })
@@ -28,7 +28,7 @@ it('offers a suggestion for an assistant without a map', async () => {
   expect(wrapper.text()).toContain("Pebble has no roles yet. Voice can suggest them from Pebble's kinds of decision and the skills on this computer, for you to use or change.")
   const suggest = button(wrapper, 'Suggest roles')
   expect(suggest.classes()).toContain('btn-primary')
-  expect(wrapper.get('.btn-list').findAll('button').map(item => item.text())).toEqual(['Open', 'Suggest roles', 'Show the folder'])
+  expect(wrapper.get('.btn-list').findAll('button').map(item => item.text())).toEqual(['Open', 'Suggest roles', 'Open rooms', 'Show the folder'])
   await suggest.trigger('click')
   expect(wrapper.emitted('suggest')).toEqual([[pebble]])
 })

@@ -23,6 +23,7 @@ import type { Joined } from './types/generated/Joined'
 import type { RadioAddressRequest } from './types/generated/RadioAddressRequest'
 import type { RadioJoinRequest } from './types/generated/RadioJoinRequest'
 import type { RadioNameRequest } from './types/generated/RadioNameRequest'
+import type { RadioCallRequest } from './types/generated/RadioCallRequest'
 import type { SavedOnGithub } from './types/generated/SavedOnGithub'
 import type { OpenSavedRequest } from './types/generated/OpenSavedRequest'
 import type { OpenedSaved } from './types/generated/OpenedSaved'
@@ -189,6 +190,13 @@ export interface Backend {
   radioSendHistory(request: SlugRequest): Promise<Sent>
   radioTakeDeliveries(request: SlugRequest): Promise<Taken>
   radioHistoryStatus(request: SlugRequest): Promise<HistoryStatus>
+  radioStart(): Promise<void>
+  radioRestart(): Promise<void>
+  /** The name the person's posts carry in Radio's rooms. */
+  radioPerson(): Promise<string>
+  /** Forwards one request of Radio's own screen; it rejects only when Radio isn't running. */
+  radioCall(request: RadioCallRequest): Promise<unknown>
+  radioShowLog(): Promise<void>
   claudeCodeFolders(request: SlugRequest): Promise<ClaudeCodeFolders>
   readClaudeCode(request: ReadRequest, onProgress: (progress: ReadProgress) => void): Promise<ReadCounts>
   chooseClaudeaiExport(request: ChooseExportRequest): Promise<ExportStatus | null>

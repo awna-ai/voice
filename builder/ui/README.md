@@ -3,7 +3,11 @@
 `@voice/screens` is the app's Vue screens as a source package that another app can mount.
 It uses Tabler's CSS and a host-provided `Backend` for the app's commands.
 
-The screens so far: assistants, a new one, suggested roles, managing roles and taste notes, permission, connect Claude, your history, build and the interview, the report and review, panels, save a copy, turn it on, the claude.ai files, your skills, what your assistant may read and its log, forget, and asking one assistant a question.
+The screens so far: assistants, a new one, suggested roles, managing roles and taste notes, permission, connect Claude, your history, build and the interview, the report and review, panels, save a copy, turn it on, the claude.ai files, your skills, what your assistant may read and its log, forget, asking one assistant a question, and Radio.
+
+Radio's screen is `radio-ui`, a package from `awna-ai/radio` pinned to a commit in `package.json`: install it only by
+that `github:` line, since the npm name `radio-ui` is someone else's. When you move the pin, compare the list of
+requests in Radio's README ("A screen for your app") with `SCREEN_OPS` in `builder/api/src/radio/screen.rs`.
 
 Node and pnpm 10 or later are needed. From the repo root, run the desktop app with:
 

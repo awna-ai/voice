@@ -3,7 +3,10 @@
   "private": true,
   "version": "0.1.2",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./theme.css": "./src/theme.css" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/theme.css"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -14,7 +17,11 @@
   "dependencies": {
     "vue": "3.5.43",
     "@tabler/core": "1.6.1",
-    "@tauri-apps/api": "2.12.0"
+    "@tabler/icons-vue": "3.48.0",
+    "@tauri-apps/api": "2.12.0",
+    "awna-app-ui": "github:awna-ai/kit#awna-app-ui-v0.1.1&path:ui",
+    "radio-ui": "github:awna-ai/radio#62aeef27eaaf43712f16d824995d0e3220e63cc4&path:ui",
+    "tabler-vue": "github:awna-ai/tabler-vue#v0.1.0&path:packages/tabler-vue"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.0",

@@ -14,7 +14,7 @@ import RolesCheck from './roles/RolesCheck.vue'
 import { noRoles, words } from './roles/words'
 import type { Roles } from '../types/generated/Roles'
 
-const emit = defineEmits<{ open: [assistant: Assistant]; roles: [assistant: Assistant]; suggest: [assistant: Assistant]; make: [] }>()
+const emit = defineEmits<{ open: [assistant: Assistant]; roles: [assistant: Assistant]; suggest: [assistant: Assistant]; make: []; rooms: [] }>()
 const backend = useBackend()
 const assistants = ref<Assistant[]>([])
 const loading = ref(true)
@@ -320,6 +320,7 @@ async function showFolder(assistant: Assistant) {
               <button type="button" class="btn btn-outline-primary" @click="emit('open', assistant)">Open</button>
               <button v-if="roleMaps[assistant.slug]?.hasMap" type="button" class="btn btn-outline-primary" @click="emit('roles', assistant)">Roles<Badge kind="new" /></button>
               <button v-if="roleMaps[assistant.slug] && !roleMaps[assistant.slug]!.hasMap" type="button" class="btn btn-primary" @click="emit('suggest', assistant)">Suggest roles</button>
+              <button type="button" class="btn btn-outline-secondary" @click="emit('rooms')">Open rooms</button>
               <button type="button" class="btn btn-outline-secondary" @click="showFolder(assistant)">Show the folder</button>
             </div>
             <div v-if="folderErrors[assistant.slug]" class="alert alert-danger small mt-3 mb-0" role="alert">{{ folderErrors[assistant.slug] }}</div>

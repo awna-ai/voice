@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: false
+  # The component kit Radio's screen is made of builds itself when it is installed. It is allowed only
+  # at the commit its tag points at; a new tag needs a reviewed entry here.
+  tabler-vue@https://codeload.github.com/awna-ai/tabler-vue/tar.gz/41a17ee9396a343edf9ca4cf247a47f387edc4c3#path:packages/tabler-vue: true

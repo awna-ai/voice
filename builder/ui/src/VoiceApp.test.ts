@@ -327,8 +327,7 @@ it('opens Panels from the home card after the assistants', async () => {
   expect(ask, 'home card has Ask a panel').toBeDefined()
   expect(wrapper.text()).toContain('Ask several of your assistants one question. They work it out in rounds and come back with a joint answer, with any disagreement in full.')
   const cards = wrapper.findAll('.card')
-  expect(cards.at(-2)?.text()).toContain('Panels')
-  expect(cards.at(-1)?.text()).toContain('Flights')
+  expect(cards.slice(-3).map(card => card.get('h2').text())).toEqual(['Panels', 'Radio', 'Flights'])
   await ask!.trigger('click')
   await flushPromises()
   expect(wrapper.findComponent(Panels).exists()).toBe(true)
@@ -377,11 +376,9 @@ it('keeps step buttons absent on Panels and ignores opening an assistant while a
 it('puts Ask between assistants and Panels and blocks leaving while it runs', async () => {
   const wrapper = screen(VoiceApp); await flushPromises()
   const cards = wrapper.findAll('main .card')
-  expect(cards.at(-3)?.get('h2').text()).toBe('Ask one assistant')
-  expect(cards.at(-4)?.text()).toContain('Your assistants')
-  expect(cards.at(-2)?.get('h2').text()).toBe('Panels')
-  expect(cards.at(-1)?.get('h2').text()).toBe('Flights')
-  expect(cards.at(-3)?.text()).toContain('Ask one of your assistants a question and see how it would answer, with only what you choose.')
+  expect(cards.at(-5)?.text()).toContain('Your assistants')
+  expect(cards.slice(-4).map(card => card.get('h2').text())).toEqual(['Ask one assistant', 'Panels', 'Radio', 'Flights'])
+  expect(cards.at(-4)?.text()).toContain('Ask one of your assistants a question and see how it would answer, with only what you choose.')
   await button(wrapper, 'Ask an assistant').trigger('click'); await flushPromises()
   const ask = wrapper.getComponent({ name: 'Ask' })
   ask.vm.$emit('running', true); await flushPromises()
@@ -429,4 +426,19 @@ it('keeps Your assistants locked until opening finishes', async () => {
   pending.resolve({ assistant, backup: null, message: 'Opened.' }); await flushPromises()
   expect(button(wrapper, 'Your assistants').attributes('disabled')).toBeUndefined()
   expect(wrapper.text()).not.toContain('Wait for Voice to finish opening it before you leave.')
+})
+
+it('opens Radio from its card and from an assistant, across the whole page', async () => {
+  const pebble = { ...assistant, name: 'Pebble', slug: 'pebble' }
+  const wrapper = screen(VoiceApp, fakeBackend({ listAssistants: vi.fn().mockResolvedValue([pebble]) })); await flushPromises()
+  expect(wrapper.text()).toContain('See every room your assistants are in, read along, and write to them when you need to.')
+  for (const name of ['Open Radio', 'Open rooms']) {
+    expect(wrapper.find('aside').exists()).toBe(true)
+    await button(wrapper, name).trigger('click'); await flushPromises()
+    expect(wrapper.get('main h1').text()).toBe('Radio')
+    expect(wrapper.find('aside').exists()).toBe(false)
+    expect(wrapper.get('main').classes()).toEqual(['col-12'])
+    await button(wrapper, 'Your assistants').trigger('click'); await flushPromises()
+    expect(wrapper.get('main').classes()).toEqual(['col-9'])
+  }
 })
