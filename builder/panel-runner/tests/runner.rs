@@ -1818,7 +1818,7 @@ fn a_reopened_panels_room_is_written_down_before_radio_opens_it() {
     home.1.after("convene", move |rooms| {
         let next = rooms.rooms.keys().find(|id| **id != first).unwrap();
         let own = voice_panel_runner::own_rooms(&path).unwrap();
-        known.store(own.holds(next), Ordering::SeqCst);
+        known.store(own.names(next), Ordering::SeqCst);
     });
     let mut request = request_resume(&ran.id);
     request.steer = Some("Go smaller.".into());

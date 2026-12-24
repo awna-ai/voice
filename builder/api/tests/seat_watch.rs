@@ -418,10 +418,15 @@ fn a_panel_of_voices_own_is_left_alone() {
 #[test]
 fn a_room_voice_names_as_its_own_after_the_look_is_left_alone() {
     let mut desk = Desk::convened(vec![juniper(), pebble()]);
-    let folder = desk.home.path.join(".claude/voice/panels").join(ROOM);
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.look().unwrap();
+    let before = desk.prompts().len();
+    let voices = "dl-20261224T200000Z-abc123";
+    desk.convene(voices, TITLE, vec![juniper(), pebble()]);
+    let folder = desk.home.path.join(".claude/voice/panels").join(voices);
     desk.flag("make", folder.to_str().unwrap());
     desk.look().unwrap();
-    assert_eq!((desk.starts(), desk.prompts().len()), (1, 0));
+    assert_eq!((desk.starts(), desk.prompts().len()), (before + 1, before));
 }
 
 #[test]
@@ -437,6 +442,12 @@ fn a_damaged_panel_of_voices_own_keeps_every_room_with_a_voice_name() {
     desk.look().unwrap();
     assert!(desk.state(voices).posted.is_empty());
     assert_eq!(desk.state(ROOM).posted, [quill()]);
+    // The doubt ends with the damage. A panel that never opened, or a stray file, raises none.
+    let panels = folder.parent().unwrap();
+    fs::remove_file(folder.join("convene.json")).unwrap();
+    fs::write(panels.join(".DS_Store"), "").unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.state(voices).posted, [pebble()]);
 }
 
 #[test]

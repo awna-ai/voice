@@ -3,7 +3,7 @@
 use super::{consented, rooms::RadioRooms, runner, text};
 use crate::radio::{AskError, Radio, seat};
 use runner::{
-    ClaudeTurns, OwnRooms,
+    ClaudeTurns,
     guest::{self, Memory, Missed},
     rooms::outcome,
 };
@@ -26,6 +26,8 @@ pub struct Watch {
     told: Vec<String>,
     /// Rooms that will never have a turn for these assistants.
     passed: HashSet<String>,
+    /// Rooms left alone because a damaged panel may own them. Said once each.
+    doubted: HashSet<String>,
     seats: HashMap<(String, String), Memory>,
 }
 
@@ -118,8 +120,21 @@ impl Watch {
                 .iter()
                 .filter(|slug| view.seats.contains(&seat(slug)))
                 .collect();
-            if ours.is_empty() || outcome(&view).is_some() || is_own(&mut own, home, &room.id)? {
+            if ours.is_empty() || outcome(&view).is_some() {
                 self.passed.insert(room.id);
+                continue;
+            }
+            if own.is_none() {
+                own = Some(runner::own_rooms(home)?);
+            }
+            if own.as_ref().is_some_and(|own| own.names(&room.id)) {
+                self.passed.insert(room.id);
+                continue;
+            }
+            if own.as_ref().is_some_and(|own| own.may_hold(&room.id)) {
+                if self.doubted.insert(room.id) {
+                    eprintln!("{}", text::GUEST_DOUBTED);
+                }
                 continue;
             }
             let round = view.round + 1;
@@ -154,13 +169,6 @@ fn sentence(error: AskError) -> String {
     error.sentence().to_string()
 }
 
-fn is_own(own: &mut Option<OwnRooms>, home: &Path, room: &str) -> Result<bool, String> {
-    if own.is_none() {
-        *own = Some(runner::own_rooms(home)?);
-    }
-    Ok(own.as_ref().is_some_and(|own| own.holds(room)))
-}
-
 // None when the assistant is busy elsewhere in Voice, so the next look asks again.
 fn answer(
     home: &Path,
@@ -170,8 +178,8 @@ fn answer(
     mut memory: Memory,
 ) -> Option<Memory> {
     let taken = match ready(home, path, fallbacks, due) {
-        Err(reason) if reason.ends_with(text::ASSISTANT_BUSY) => return None,
-        Err(reason) => Err(Missed::Turn(reason)),
+        Err(Missed::Turn(reason)) if reason.ends_with(text::ASSISTANT_BUSY) => return None,
+        Err(missed) => Err(missed),
         Ok(None) => Ok(()),
         Ok(Some((turns, seat))) => guest::take_turn(
             home,
@@ -200,14 +208,14 @@ fn ready(
     path: Option<&OsStr>,
     fallbacks: &[PathBuf],
     due: &Due,
-) -> Result<Option<(ClaudeTurns, runner::seats::Seat)>, String> {
+) -> Result<Option<(ClaudeTurns, runner::seats::Seat)>, Missed> {
     // Permission first: without it Claude Code isn't even looked for.
     drop(runner::seats::load_one(home, &due.slug, &consented, false)?);
     let turns = ClaudeTurns::new(home, path, fallbacks, std::slice::from_ref(&due.slug))?;
     let seat = runner::seats::load_one(home, &due.slug, &consented, true)?;
     // A run of Voice's own holds its assistants until it has written down which rooms are its own.
-    let own = runner::own_rooms(home)?.holds(&due.room);
-    Ok((!own).then_some((turns, seat)))
+    let own = runner::own_rooms(home).map_err(Missed::Unread)?;
+    Ok((!own.may_hold(&due.room)).then_some((turns, seat)))
 }
 
 /// Answers other apps' panels for as long as Voice runs.

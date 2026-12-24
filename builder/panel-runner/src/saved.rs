@@ -110,9 +110,12 @@ pub struct OwnRooms {
     damaged: bool,
 }
 impl OwnRooms {
-    /// Beside a damaged panel, any room with a name of Voice's making counts as Voice's.
-    pub fn holds(&self, room: &str) -> bool {
-        self.ids.contains(room) || (self.damaged && crate::room::validate_id(room).is_ok())
+    pub fn names(&self, room: &str) -> bool {
+        self.ids.contains(room)
+    }
+    /// Whether the room may be Voice's: beside a damaged panel, any with a name of Voice's making.
+    pub fn may_hold(&self, room: &str) -> bool {
+        self.names(room) || (self.damaged && crate::room::validate_id(room).is_ok())
     }
 }
 
@@ -129,9 +132,15 @@ pub fn own_rooms(home: &Path) -> Result<OwnRooms, String> {
         let Ok(id) = path.file_name().into_string() else {
             continue;
         };
+        if crate::room::validate_id(&id).is_err() {
+            continue;
+        }
         match Room::open(home, &id, false).and_then(|room| {
-            let mut rooms = room.metadata()?.rooms;
-            rooms.extend(room.opening()?);
+            let mut rooms = room.opening()?;
+            // A panel that never opened, or is opening now, has only its own name.
+            if room.exists("convene.json")? {
+                rooms.extend(room.metadata()?.rooms);
+            }
             Ok(rooms)
         }) {
             Ok(rooms) => own.ids.extend(rooms),

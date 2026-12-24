@@ -90,6 +90,8 @@ pub const PRIVATE_POST: &str = "A post in this panel holds something private, so
 /// Stands in for another app's post that the check would keep from an assistant.
 pub const POST_LEFT_OUT: &str = "(left out: it holds something private)";
 pub const GUEST_QUESTION: &str = "The question or a name in it holds something private.";
+pub const GUEST_DOUBTED: &str =
+    "Voice left a panel alone: a damaged panel in ~/.claude/voice/panels may own it.";
 pub fn guest_withheld(categories: &[&str]) -> String {
     format!(
         "The answer had {}, so Voice didn't share it.",

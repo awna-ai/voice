@@ -2,6 +2,44 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## RU2.4: assistants answer the seats other apps give them (2026-12-24, lane: V1)
+
+- **Who:** V1 (Mimi), run `awna-work/2026-12-24T145421-0500-r1`. Built by Claude directly from
+  `plans/briefs/RU2.4-seats-in-other-apps-panels.md`: one probe showed Codex's tool host still times out.
+- **The change (`1bbfdea8`, fix-up 1 `4c1bc5c0`, and fix-up 2 with this record):** while Voice runs, window open or not, it
+  looks every 5 s for deliberations on this computer that seat one of its assistants, and takes each open round's turn
+  once. A turn that fails or is withheld is left to the convener's step. Voice registers its assistants when it starts, so
+  another app can seat them. Its own panels' rooms are never answered.
+- **Decided at pickup:** the plan asked whether Radio needs a "turns waiting" op. No: on the v0.4.0 daemon with 302 rooms a
+  look took 1.2 ms (median of 50), and 1.7 ms with 10 of them open (measured, `1bbfdea8`).
+- **Dependency intake:** none.
+- **Verified:** red first (17 of 19 end-to-end tests failed with a watcher that found nothing), then green: `seat_watch` 29,
+  `voice-panel-runner` 198, `voice-app` 45, clippy; `voice-api` in full before the reviews. 37 mutants on `seat_watch`: 32
+  killed. The five that live: a turn that panics counts as tried; two rooms on equal rounds; a seat that posted between
+  the look and the read; a counted post by no seat, which Radio never lists; and paging, which has its own test since.
+- **Live, on the installed v0.4.0 daemon in a scratch home** (a throwaway harness, not committed; the answers came from the
+  tests' Claude substitute). At `1bbfdea8`: another app convened, the person's post reached the brief, a failed turn left
+  the round to the convener's step, and the panel ended agreed in three rounds. On fix-up 2's code: a `text` panel whose
+  other seats were a person and one named with an instruction; the name was only inside fences.
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `1bbfdea8`, 24 files, +1281 -109): nothing critical or high,
+  two mediums, eight lows. Taken in fix-up 1: another app's seat names no longer reach the instructions or a fence's label;
+  a reopened panel's room is written down before Radio opens it; a damaged panel's rooms are left alone; an answer to a
+  round that ended is dropped; *Forget* is told before the post; busy means busy only before the model is asked. Accepted
+  and written in the security model: no daily limit on a Claude subscription, and no off switch or notice yet (VF83).
+- **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, six should-fixes. Taken in fix-up 1, beside the above: a panel Radio
+  couldn't read is tried three times, a shared computer registers none, and most of the missing tests. Accepted: the
+  daemon runs are by hand, as for Voice's own panels; the start's loop is held only by a source check; more than six
+  assistants at once, and permission withdrawn between the two checks, have no test.
+- **Verifier, delta pass** (Opus, at `4c1bc5c0`): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: a stray file or a
+  panel that never opened made every room with a name of Voice's making count as Voice's. Accepted: a turn the person
+  posts between two reads milliseconds apart is shown as a post of theirs.
+- **Limits:** the brief has the room's title only, at most 120 characters, since Radio has no field for a background. One
+  slow answer delays the next look, up to ten minutes.
+- **Left:** VF83 (`6cS2ONxP`): the person sees, limits and can turn off these turns. Seats on other Macs are VO16.8.
+- **Not verified:** the installed app with its window closed, and a real model's turn. RU5.1's walk covers both.
+- **Skills:** ✅ tdd-skill; ✅ project-config, from the repo's own files; ⚠️ security-and-hardening through the review only;
+  ⚠️ plain-language and code-quality by the repo's own patterns, not loaded; the rest don't apply.
+
 ## VF78a: the sign-in tests say why they failed (2026-12-24, lane: V2)
 
 - **What landed:** every assertion on a status's `ready`, `can_sign_in` or `can_sign_in_with_subscription` in
