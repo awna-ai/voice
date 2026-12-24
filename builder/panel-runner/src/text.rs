@@ -1,4 +1,5 @@
 //! The sentences shown to the person running a panel.
+use std::collections::BTreeSet;
 
 /// An unreadable answer from an assistant.
 pub const UNREADABLE: &str = "The assistant's answer couldn't be read. Try again.";
@@ -166,7 +167,8 @@ pub fn your_posts_left_out(posts: &crate::PostsLeftOut) -> String {
         earlier,
     } = posts;
     let have = |count: usize| if count == 1 { "has" } else { "have" };
-    let kinds: Vec<_> = kinds.iter().map(|kind| finding(kind)).collect();
+    let kinds: BTreeSet<_> = kinds.iter().map(|kind| finding(kind)).collect();
+    let kinds: Vec<_> = kinds.into_iter().collect();
     // One post has every kind named; among several, each has at least one of them.
     let kinds = kinds.join(if *private == 1 { " and " } else { " or " });
     let unfit = "didn't fit beside your newer ones";
@@ -250,7 +252,7 @@ fn brief_draft_ids(state: &radio_panels::DeliberationState) -> String {
         .values()
         .flatten()
         .filter_map(|block| block.draft_id.as_ref());
-    let mut chosen = std::collections::BTreeSet::new();
+    let mut chosen = BTreeSet::new();
     let mut used = 0;
     for id in latest.chain(state.drafts.keys()) {
         let generated = id.rsplit_once(".r").is_some_and(|(author, round)| {
@@ -356,6 +358,10 @@ mod tests {
             format!(
                 "5 of your posts in the room were {left} 2 have a file or folder location, and 3 didn't fit beside your newer ones."
             )
+        );
+        assert_eq!(
+            said(2, &["odd", "other"], 0),
+            format!("2 of your posts in the room were {left} they have something private.")
         );
         assert_eq!(
             said(0, &[], 1),

@@ -11,8 +11,7 @@ const SHOWN_MAX: usize = 8 * 1024;
 /// Radio gives this kind to nobody but the person at this computer.
 const PERSON_KIND: &str = "human";
 
-/// A message's place in the panel: its room, counted from 0, then its number there. A later place is
-/// a newer message.
+/// A message's place in the panel: its room, counted from 0, then its number there.
 pub(crate) type Place = (usize, u64);
 
 /// Whether this is the person speaking, not a turn, another member or a status change.
@@ -59,13 +58,17 @@ pub(crate) struct Fresh<'a> {
     earlier: Vec<Place>,
 }
 
-/// The person's posts after `seen`: the newest that fit, and those left out. One with a private detail
-/// is left out as an assistant's post is, but the panel goes on: Radio keeps the post, so stopping here
-/// would stop the panel for good.
-pub(crate) fn since(posts: &[Checked], seen: Option<Place>) -> Fresh<'_> {
+/// The person's posts after the message `seen` names for their room: the newest that fit, and those
+/// left out. One with a private detail is left out as an assistant's post is, but the panel goes on:
+/// Radio keeps the post, so stopping here would stop the panel for good.
+pub(crate) fn since<'a>(posts: &'a [Checked], seen: &[u64]) -> Fresh<'a> {
     let mut clean = Vec::new();
     let mut private = Vec::new();
-    for post in posts.iter().filter(|post| Some(post.place) > seen) {
+    for post in posts {
+        let (part, seq) = post.place;
+        if seen.get(part).is_some_and(|seen| seq <= *seen) {
+            continue;
+        }
         match &post.shown {
             Ok(said) => clean.push((post.place, said.as_str())),
             Err(found) => private.push((post.place, found.as_slice())),

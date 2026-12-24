@@ -890,7 +890,7 @@ This settles two limits of RU2.3: the person wasn't told, and only the panel's n
   sentence over the whole panel.
 - **Left out of one brief is left out.** When an answer didn't count, a post that seat had been shown may no longer fit
   beside newer ones; the person is told although another seat read it.
-- **A post's place is its room, then its number there.** A seat's brief holds what came after the place its last turn
-  could read, in whichever of the panel's rooms that turn was. So a post made after a finished panel's last briefs is in
-  the next round when a new direction opens the panel again. An answer that came after the end was not a turn.
-- **Still lost:** a post made in the old room once the new room has had its first turn.
+- **What a turn could read is kept for each of the panel's rooms.** A seat's brief holds every post, in any of them, after
+  what its counted turns could read there. So a post made in a finished panel's room is in the next round when a new
+  direction opens the panel again, and one made in an older room meanwhile isn't lost. An answer that came after the end
+  was not a turn.

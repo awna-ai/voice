@@ -2165,7 +2165,7 @@ fn a_post_left_out_in_a_run_that_stopped_is_not_told_again_when_the_panel_goes_o
     assert_eq!(
         ok(home.detail(&id)).left_out.as_deref(),
         Some(
-            "2 of your posts in the room were left out of what the assistants read: they have an email address or a file or folder location."
+            "2 of your posts in the room were left out of what the assistants read: they have a file or folder location or an email address."
         )
     );
 }
@@ -2237,7 +2237,10 @@ fn a_post_after_a_finished_panels_last_briefs_is_in_the_next_round_when_it_opens
         shown("Robin", "Ask a neighbour."),
         shown("Robin", "Go by foot.")
     );
-    assert_eq!(told(&turns, &both_posts), both(&[1]), "once, in order");
+    assert_eq!(told(&turns, &both_posts), both(&[1]), "in order");
+    for posted in ["Ask a neighbour.", "Go by foot."] {
+        assert_eq!(told(&turns, posted), both(&[1]), "once: {posted}");
+    }
     assert_eq!(
         told(&turns, "Mind the cost."),
         both(&[]),
@@ -2311,7 +2314,6 @@ fn a_seat_that_lags_after_a_panel_opens_again_still_gets_the_old_rooms_post() {
     ))
     .id;
     say(&home, &id, &["Ask a neighbour."]);
-    let read_before = old_room_reads(&home, &id);
     let mut request = request_resume(&id);
     request.steer = Some("Go smaller.".into());
     let turns = Script::new(Mode::First("Words with no block.".into()));
@@ -2321,16 +2323,44 @@ fn a_seat_that_lags_after_a_panel_opens_again_still_gets_the_old_rooms_post() {
         BTreeMap::from([("pebble".into(), vec![1, 2]), ("quill".into(), vec![1])])
     );
     assert_eq!(turns.calls().len(), 6, "a round after both had a turn");
-    assert_eq!(
-        old_room_reads(&home, &id) - read_before,
-        // Once to open it again, then for each round a seat still needed it.
-        1 + 2
-    );
 }
-fn old_room_reads(home: &Home, id: &str) -> usize {
-    let calls = home.1.calls.lock().unwrap();
-    let read = format!("messages {id}");
-    calls.iter().filter(|call| **call == read).count()
+
+#[test]
+fn a_post_in_an_older_room_reaches_the_next_brief_whenever_it_was_made() {
+    let home = Home::new();
+    let id = ok(home.start(
+        &Script::new(Mode::Agree),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    ))
+    .id;
+    let again = || {
+        let mut request = request_resume(&id);
+        request.steer = Some("Go smaller.".into());
+        request
+    };
+    // In the first room while the seats answer their first round in the second.
+    let old = id.clone();
+    home.1.after("turn", move |rooms| {
+        let room = rooms.room(&old).unwrap();
+        room.say(&person("Robin"), "Mind the cost.");
+    });
+    let turns = Script::new(Mode::Agree);
+    ok(home.continue_with(again(), &turns, &AtomicBool::new(false)));
+    assert_eq!(told(&turns, &shown("Robin", "Mind the cost.")), both(&[2]));
+    // In the first room once the second has finished too.
+    say(&home, &id, &["Ask a neighbour.", "Look in ~/notes/plan."]);
+    let turns = Script::new(Mode::Agree);
+    let line = "1 of your posts in the room was left out of what the assistants read: it has a file or folder location.";
+    assert_eq!(
+        person_told(&home, again(), &turns, None),
+        [(5, line.into())]
+    );
+    assert_eq!(
+        told(&turns, &shown("Robin", "Ask a neighbour.")),
+        both(&[1])
+    );
+    assert_eq!(told(&turns, "Mind the cost."), both(&[]));
 }
 
 #[test]

@@ -23,6 +23,10 @@ pub(crate) enum Note {
         /// The newest message in Radio when this seat's brief was made, once Radio took its answer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<u64>,
+        /// The newest message in each room the panel ran in before, oldest first, when this seat's brief
+        /// was made: the person may still post there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen_before: Vec<u64>,
         usage: Option<TurnUsage>,
         at: String,
     },
@@ -110,18 +114,29 @@ pub(crate) fn told(notes: &[Note], part: usize, done: u32) -> Told {
     told
 }
 
-/// The newest message this seat's last turn could take in, in whichever room that turn was; none
-/// before its first. Not the turn's own number: a message may arrive while the seat is answering.
-pub(crate) fn seen(notes: &[Note], seat: &str) -> Option<Place> {
-    notes.iter().rev().find_map(|note| match note {
-        Note::Post {
+/// The newest message this seat's turns could take in, for each of the panel's `rooms`; 0 where none
+/// did. Not a turn's own number: a message may arrive while the seat is answering.
+pub(crate) fn seen(notes: &[Note], seat: &str, rooms: usize) -> Vec<u64> {
+    let mut newest = vec![0; rooms];
+    for note in notes {
+        if let Note::Post {
             part,
             seat: from,
             seen: Some(seen),
+            seen_before,
             ..
-        } if from == seat => Some((*part, *seen)),
-        _ => None,
-    })
+        } = note
+            && from == seat
+        {
+            let before = seen_before.iter().take(*part).copied().enumerate();
+            for (room, seen) in before.chain([(*part, *seen)]) {
+                if let Some(newest) = newest.get_mut(room) {
+                    *newest = seen;
+                }
+            }
+        }
+    }
+    newest
 }
 
 /// Whether the person has been told that this post was left out.
@@ -225,12 +240,13 @@ mod tests {
             unread: None,
             error: None,
             seen,
+            seen_before: Vec::new(),
             usage: None,
             at: String::new(),
         };
         let notes = [post(1, Some(4)), post(2, None)];
-        assert_eq!(seen(&notes, "pebble"), Some((0, 4)));
-        assert_eq!(seen(&notes, "quill"), None);
+        assert_eq!(seen(&notes, "pebble", 2), [4, 0]);
+        assert_eq!(seen(&notes, "quill", 2), [0, 0]);
     }
 
     #[test]
@@ -243,6 +259,7 @@ mod tests {
             unread: None,
             error: None,
             seen: None,
+            seen_before: Vec::new(),
             usage: None,
             at: String::new(),
         };

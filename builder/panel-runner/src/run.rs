@@ -496,7 +496,7 @@ impl Panel<'_> {
                 .iter()
                 .filter(|seat| !held.posted(&seat.member.slug))
                 .collect();
-            let posts = self.persons_posts(&asked, &held)?;
+            let (posts, seen_before) = self.persons_posts(&held)?;
             if let Some(posts) = self.newly_left_out(&asked, &posts)? {
                 let round = self.earlier + round;
                 progress(Progress::PostsLeftOut { round, posts });
@@ -508,7 +508,7 @@ impl Panel<'_> {
             if self.stopped() {
                 return self.save("stopped", None);
             }
-            let shared = self.share(&held, &asked, answers, round)?;
+            let shared = self.share(&held, &seen_before, &asked, answers, round)?;
             if shared.failed.len() == self.seats.len() {
                 return self.save("failed", None);
             }
@@ -561,30 +561,29 @@ impl Panel<'_> {
         }
     }
 
-    /// The person's posts these seats' briefs may need, checked. A panel opened again also has those
-    /// made in the rooms before, after a seat's last turn there.
-    fn persons_posts(&self, asked: &[&Seat], held: &Held) -> Result<Vec<Checked>, String> {
+    /// What the person posted in the panel's rooms, checked, and the newest number in each room before
+    /// this one. They may still post in a room the panel has left.
+    fn persons_posts(&self, held: &Held) -> Result<(Vec<Checked>, Vec<u64>), String> {
         let filters: Vec<_> = self.seats.iter().map(|seat| &seat.filters).collect();
-        let oldest = asked
-            .iter()
-            .map(|seat| crate::notes::seen(&self.notes, &seat.member.slug))
-            .min()
-            .flatten()
-            .map_or(0, |(part, _)| part);
         let mut posts = Vec::new();
+        let mut newest = Vec::new();
         for (part, id) in self.metadata.rooms[..self.part()].iter().enumerate() {
-            if part >= oldest {
-                let mut messages = self.run.rooms.messages(id)?;
-                messages.retain(crate::interjections::is_one);
-                posts.extend(crate::interjections::check(part, &messages, &filters));
-            }
+            let mut messages = self.run.rooms.messages(id)?;
+            newest.push(messages.last().map_or(0, |message| message.seq));
+            messages.retain(crate::interjections::is_one);
+            posts.extend(crate::interjections::check(part, &messages, &filters));
         }
         posts.extend(crate::interjections::check(
             self.part(),
             &held.interjections,
             &filters,
         ));
-        Ok(posts)
+        Ok((posts, newest))
+    }
+
+    /// The newest message this seat's turns could take in, for each of the panel's rooms.
+    fn seen(&self, seat: &Seat) -> Vec<u64> {
+        crate::notes::seen(&self.notes, &seat.member.slug, self.metadata.rooms.len())
     }
 
     /// Notes the posts these briefs leave out that the person hasn't been told of, and returns them.
@@ -595,8 +594,8 @@ impl Panel<'_> {
     ) -> Result<Option<PostsLeftOut>, String> {
         let told = self.notes.len();
         for seat in asked {
-            let seen = crate::notes::seen(&self.notes, &seat.member.slug);
-            for ((part, seq), kinds) in crate::interjections::since(posts, seen).left_out() {
+            let seen = self.seen(seat);
+            for ((part, seq), kinds) in crate::interjections::since(posts, &seen).left_out() {
                 if !crate::notes::is_told(&self.notes, (part, seq)) {
                     self.notes.push(Note::LeftOut {
                         part,
@@ -637,10 +636,10 @@ impl Panel<'_> {
         Ok(asked
             .iter()
             .map(|seat| {
-                let seen = crate::notes::seen(&self.notes, &seat.member.slug);
+                let seen = self.seen(seat);
                 let mut steers: Vec<_> =
                     told.steers.iter().cloned().map(Steer::Direction).collect();
-                steers.extend(crate::interjections::since(posts, seen).steers());
+                steers.extend(crate::interjections::since(posts, &seen).steers());
                 make_brief(
                     &seat.member.slug,
                     &seat.member,
@@ -660,6 +659,7 @@ impl Panel<'_> {
     fn share(
         &mut self,
         held: &Held,
+        seen_before: &[u64],
         asked: &[&Seat],
         answers: Vec<crate::Turn>,
         round: u32,
@@ -725,6 +725,7 @@ impl Panel<'_> {
                 unread,
                 error: turn.error,
                 seen,
+                seen_before: seen_before.to_vec(),
                 usage: turn.usage,
                 at: self.run.clock.now_iso(),
             });

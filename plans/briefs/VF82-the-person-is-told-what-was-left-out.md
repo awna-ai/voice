@@ -17,9 +17,9 @@ the assistants' briefs. Only the assistants are told.
 3. **When the panel is opened later.** `PanelDetail.leftOut` is the same sentence over the whole panel, or null. The
    screen shows it unless the run above has just said exactly that; `voice panel status` prints it.
 4. **A post after a finished panel's last briefs is shown in the next round** when a new direction opens the panel again.
-   A seat's brief holds every post after what its last counted turn could read, across the panel's rooms: a post's
-   place is its room and its number there, compared in that order. An answer Radio no longer took, because the
-   panel had ended, is not a counted turn.
+   Each counted turn's note keeps the newest message it could read in every room of the panel (`seen`, and
+   `seen_before` for the earlier rooms), and a seat's brief holds the posts after those. An answer Radio no longer
+   took, because the panel had ended, is not a counted turn.
 5. The kinds are said in the words `findingWords` in the screens' `words.ts` uses, held together by a test.
 
 ## What does not change
@@ -33,8 +33,3 @@ What the assistants are told, the guard, the 8 KiB, the five panel commands and 
 - `text::progress` for the sentence's forms.
 - `panel_in` (`api/tests/panels.rs`), `voice panel status` (`cli/tests/panel.rs`) and `PanelRun.test.ts` for a panel
   opened later.
-
-## Limit
-
-A post made in a finished panel's old room after the panel was opened again, and after the new room's first counted
-turn, reaches nobody and is not said.
