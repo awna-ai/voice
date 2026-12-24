@@ -25,20 +25,20 @@ pub(crate) struct Checked {
     shown: Result<String, Vec<&'static str>>,
 }
 
-/// Runs the guard on each post of one room, once for every seat's brief. A rule may look at how a text
-/// starts, so the name, the computer and the body are checked alone as well as together.
-pub(crate) fn check(part: usize, posts: &[Message], filters: &[&Filters]) -> Vec<Checked> {
+/// Runs the guard on each post, with the room it is in, once for every seat's brief. A rule may look at
+/// how a text starts, so the name, the computer and the body are checked alone as well as together.
+pub(crate) fn check(posts: &[(usize, Message)], filters: &[&Filters]) -> Vec<Checked> {
     posts
         .iter()
-        .map(|post| {
+        .map(|(part, post)| {
             let (name, computer) = (&post.author.name, &post.author_host);
             let said = text::interjection(name, computer, &post.body);
             let found: BTreeSet<_> = [name, computer, &post.body, &said]
                 .into_iter()
-                .flat_map(|part| guard::post_findings_refs(part, None, filters))
+                .flat_map(|text| guard::post_findings_refs(text, None, filters))
                 .collect();
             Checked {
-                place: (part, post.seq),
+                place: (*part, post.seq),
                 shown: if found.is_empty() {
                     Ok(guard::forwarded(&said))
                 } else {
@@ -49,7 +49,7 @@ pub(crate) fn check(part: usize, posts: &[Message], filters: &[&Filters]) -> Vec
         .collect()
 }
 
-/// One seat's share of the person's posts, each in the rooms' order.
+/// One seat's share of the person's posts, oldest first.
 pub(crate) struct Fresh<'a> {
     shown: Vec<&'a str>,
     /// Kept out by the guard, with what each one had.

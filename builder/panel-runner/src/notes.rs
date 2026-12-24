@@ -250,6 +250,24 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_note_names_no_room_but_the_panels_own() {
+        let post = |part, seen_before: &[u64]| Note::Post {
+            part,
+            round: 1,
+            seat: "pebble".into(),
+            withheld: Vec::new(),
+            unread: None,
+            error: None,
+            seen: Some(4),
+            seen_before: seen_before.to_vec(),
+            usage: None,
+            at: String::new(),
+        };
+        assert_eq!(seen(&[post(0, &[9, 9])], "pebble", 2), [4, 0]);
+        assert_eq!(seen(&[post(9, &[7, 7, 7])], "pebble", 2), [7, 7]);
+    }
+
+    #[test]
     fn a_seat_whose_second_try_was_shared_is_not_told_its_first_was_withheld() {
         let post = |seat: &str, withheld: &[&str]| Note::Post {
             part: 0,

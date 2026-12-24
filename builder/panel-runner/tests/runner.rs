@@ -2391,3 +2391,42 @@ fn a_post_in_the_new_room_is_told_although_one_with_its_number_was_told_in_the_o
     );
     assert_eq!(ok(home.detail(&id)).left_out.as_deref(), Some(PRIVATE_LINE));
 }
+
+#[test]
+fn the_newest_posts_are_the_ones_made_last_in_whichever_room() {
+    let home = Home::new();
+    let id = ok(home.start(
+        &Script::new(Mode::Agree),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    ))
+    .id;
+    let [first, second] = ["one", "two"].map(|word| format!("{word} {}", "é".repeat(1800)));
+    // Two long posts in the new room, then one in the old room.
+    let (old, posts) = (id.clone(), [first.clone(), second.clone()]);
+    home.1.after("convene", move |rooms| {
+        let (_, new) = rooms.rooms.iter_mut().find(|(id, _)| **id != old).unwrap();
+        for (sent_at, body) in (1_u8..).zip(&posts) {
+            new.say(&person("Robin"), body);
+            new.messages.last_mut().unwrap().sent_at = f64::from(sent_at);
+        }
+        let old = rooms.room(&old).unwrap();
+        old.say(&person("Robin"), &"Ask a neighbour. ".repeat(100));
+        old.messages.last_mut().unwrap().sent_at = 3.0;
+    });
+    let mut request = request_resume(&id);
+    request.steer = Some("Go smaller.".into());
+    let turns = Script::new(Mode::Agree);
+    let line = "1 of your posts in the room was left out of what the assistants read: it didn't fit beside your newer ones.";
+    assert_eq!(
+        person_told(&home, request, &turns, None),
+        [(3, line.into())]
+    );
+    assert_eq!(told(&turns, &first), both(&[]));
+    let calls = turns.calls();
+    let (long, late) = (
+        calls[0].prompt.find(&second),
+        calls[0].prompt.find("Ask a neighbour."),
+    );
+    assert!(long.is_some() && long < late, "in the order they were made");
+}

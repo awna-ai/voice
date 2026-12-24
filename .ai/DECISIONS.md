@@ -892,5 +892,6 @@ This settles two limits of RU2.3: the person wasn't told, and only the panel's n
   beside newer ones; the person is told although another seat read it.
 - **What a turn could read is kept for each of the panel's rooms.** A seat's brief holds every post, in any of them, after
   what its counted turns could read there. So a post made in a finished panel's room is in the next round when a new
-  direction opens the panel again, and one made in an older room meanwhile isn't lost. An answer that came after the end
+  direction opens the panel again, and one made in an older room meanwhile isn't lost. The newest are those
+  sent last, whichever room they are in. An answer that came after the end
   was not a turn.

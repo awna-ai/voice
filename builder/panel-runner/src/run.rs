@@ -561,24 +561,22 @@ impl Panel<'_> {
         }
     }
 
-    /// What the person posted in the panel's rooms, checked, and the newest number in each room before
-    /// this one. They may still post in a room the panel has left.
+    /// What the person posted in the panel's rooms, checked and in the order it was sent, and the newest
+    /// number in each room before this one. They may still post in a room the panel has left.
     fn persons_posts(&self, held: &Held) -> Result<(Vec<Checked>, Vec<u64>), String> {
-        let filters: Vec<_> = self.seats.iter().map(|seat| &seat.filters).collect();
         let mut posts = Vec::new();
         let mut newest = Vec::new();
         for (part, id) in self.metadata.rooms[..self.part()].iter().enumerate() {
             let mut messages = self.run.rooms.messages(id)?;
             newest.push(messages.last().map_or(0, |message| message.seq));
             messages.retain(crate::interjections::is_one);
-            posts.extend(crate::interjections::check(part, &messages, &filters));
+            posts.extend(messages.into_iter().map(|message| (part, message)));
         }
-        posts.extend(crate::interjections::check(
-            self.part(),
-            &held.interjections,
-            &filters,
-        ));
-        Ok((posts, newest))
+        let here = held.interjections.iter().cloned();
+        posts.extend(here.map(|message| (self.part(), message)));
+        posts.sort_by(|(_, a), (_, b)| a.sent_at.total_cmp(&b.sent_at));
+        let filters: Vec<_> = self.seats.iter().map(|seat| &seat.filters).collect();
+        Ok((crate::interjections::check(&posts, &filters), newest))
     }
 
     /// The newest message this seat's turns could take in, for each of the panel's rooms.
