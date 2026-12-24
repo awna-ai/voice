@@ -1,5 +1,5 @@
 //! Radio's deliberations as the runner needs them, and one read back into the protocol's state.
-use crate::{guard, text};
+use crate::{guard, interjections, text};
 use radio_client::{Deliberation, DeliberationResult, Message};
 use radio_panels::{Block, DeliberationState, Kind, Outcome, RoundReport, parse_block, step_round};
 use std::collections::BTreeMap;
@@ -81,6 +81,10 @@ pub struct Held {
     pub reports: Vec<RoundReport>,
     /// The newest finished round's posts, by seat.
     pub posts: BTreeMap<String, String>,
+    /// What the person posted beside the turns, in the room's order.
+    pub interjections: Vec<Message>,
+    /// The newest message's number when the room was read.
+    pub seen: u64,
 }
 
 impl Held {
@@ -155,6 +159,8 @@ impl Held {
             state,
             reports,
             posts,
+            seen: messages.last().map_or(0, |message| message.seq),
+            interjections: messages.into_iter().filter(interjections::is_one).collect(),
         }))
     }
 }

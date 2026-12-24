@@ -20,6 +20,9 @@ pub(crate) enum Note {
         unread: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// The newest message in Radio when this seat's brief was made, once Radio took its answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<u64>,
         usage: Option<TurnUsage>,
         at: String,
     },
@@ -85,6 +88,24 @@ pub(crate) fn told(notes: &[Note], part: usize, done: u32) -> Told {
         }
     }
     told
+}
+
+/// The newest message this seat's last turn could take in; 0 before its first. Not the turn's own
+/// number: a message may arrive while the seat is answering.
+pub(crate) fn seen(notes: &[Note], part: usize, seat: &str) -> u64 {
+    notes
+        .iter()
+        .rev()
+        .find_map(|note| match note {
+            Note::Post {
+                part: at,
+                seat: from,
+                seen,
+                ..
+            } if *at == part && from == seat => *seen,
+            _ => None,
+        })
+        .unwrap_or(0)
 }
 
 /// Seconds spent on this deliberation's finished rounds, pauses left out.
@@ -164,6 +185,7 @@ mod tests {
             withheld: withheld.iter().map(|word| (*word).into()).collect(),
             unread: None,
             error: None,
+            seen: None,
             usage: None,
             at: String::new(),
         };

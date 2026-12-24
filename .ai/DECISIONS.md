@@ -865,3 +865,16 @@ With Radio down the panel screen says so and offers *Start Radio*, which runs th
   which the screen says beside the button. One that did is read again, and *Carry on* stays the person's own press,
   since a run costs money.
 - **Whether a panel can only be read is Voice's answer, `readOnly`,** the same test that refuses to carry it on.
+
+## 2026-12-24: a seat reads what the person posts since the brief its last turn answered (RU2.3)
+
+The person can post in a panel's room while it runs, and each seat's next brief shows it.
+
+- **Since the brief, not since the turn's number.** A post that lands while the assistants answer is older than some of
+  their turns, so the turn's number would hide it from those seats for good. `notes.jsonl` keeps the newest message at
+  each counted turn's brief. A turn that failed, was withheld or couldn't be read didn't happen, so the post is shown again.
+- **A private detail leaves the post out and never stops the panel.** Radio keeps the post for good, so stopping, as for
+  an assistant's post that got past the guard, would end the panel. The brief says how many were left out and why. The
+  person isn't told yet.
+- **Only `human` counts:** the person at this computer. A person on another computer has another kind, and rooms of a
+  network aren't read here yet.

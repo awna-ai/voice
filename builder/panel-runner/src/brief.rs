@@ -15,6 +15,18 @@ fn section(parts: &mut Vec<String>, label: &str, value: &str) {
         parts.push(fenced);
     }
 }
+
+/// What a brief says beside the question and the posts, and whose words it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Steer {
+    /// The convener's new direction.
+    Direction(String),
+    /// A post of the person in the room.
+    Interjected(String),
+    /// Voice's own line about posts it left out.
+    LeftOut(String),
+}
+
 /// The system instructions and prompt for one turn.
 #[allow(clippy::too_many_arguments)]
 pub fn make_brief(
@@ -24,7 +36,7 @@ pub fn make_brief(
     state: &DeliberationState,
     convene: &Convened,
     previous: &BTreeMap<String, String>,
-    steers: &[String],
+    steers: &[Steer],
     reports: &[RoundReport],
     withheld: &Withheld,
 ) -> (String, String) {
@@ -59,7 +71,11 @@ pub fn make_brief(
         }
     }
     for steer in steers {
-        section(&mut parts, text::STEER, steer);
+        match steer {
+            Steer::Direction(said) => section(&mut parts, text::STEER, said),
+            Steer::Interjected(said) => section(&mut parts, text::PERSON, said),
+            Steer::LeftOut(line) => parts.push(line.clone()),
+        }
     }
     for report in reports.iter().skip(reports.len().saturating_sub(2)) {
         parts.push(text::distances(

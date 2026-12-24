@@ -1832,3 +1832,206 @@ fn a_direction_from_a_reopening_that_got_nowhere_is_not_shown_beside_the_next() 
     let prompt = &next.calls()[0].prompt;
     assert!(prompt.contains("Go larger.") && !prompt.contains("Go smaller."));
 }
+
+fn person(name: &str) -> radio_client::Member {
+    radio_client::Member {
+        kind: "human".into(),
+        name: name.into(),
+    }
+}
+fn shown(name: &str, body: &str) -> String {
+    fence(
+        "the person in the room",
+        &format!("{name}, on stand-in:\n{body}"),
+    )
+    .unwrap()
+}
+/// Each seat's rounds whose brief holds this text.
+fn told(turns: &Script, text: &str) -> BTreeMap<String, Vec<usize>> {
+    let mut rounds: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for call in turns.calls() {
+        let seat = rounds.entry(call.seat).or_default();
+        if call.prompt.contains(text) {
+            seat.push(call.round);
+        }
+    }
+    rounds
+}
+fn both(rounds: &[usize]) -> BTreeMap<String, Vec<usize>> {
+    ["pebble", "quill"]
+        .map(|seat| (seat.into(), rounds.to_vec()))
+        .into()
+}
+fn three_rounds() -> Script {
+    Script::new(Mode::First(post("propose", "A small trial")))
+}
+
+#[test]
+fn posts_made_while_the_seats_answer_reach_every_seats_next_brief_once_and_count_for_nothing() {
+    let home = Home::new();
+    // Between the two seats' turns, so the posts are older than one turn and newer than the other.
+    home.1.after("turn", |rooms| {
+        let id = rooms.rooms.keys().next().unwrap().clone();
+        let room = rooms.room(&id).unwrap();
+        room.say(&person("Robin"), "Mind the cost.");
+        let vote = format!("I agree.\n{}", post("agree", "A long survey"));
+        room.say(&person("Robin"), &vote);
+    });
+    let turns = three_rounds();
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    let vote = format!("I agree.\n{}", post("agree", "A long survey"));
+    let (first, second) = (shown("Robin", "Mind the cost."), shown("Robin", &vote));
+    assert_eq!(
+        told(&turns, &format!("{first}\n\n{second}")),
+        both(&[2]),
+        "in the room's order, in the next brief only"
+    );
+    assert_eq!(told(&turns, "steer from the convener"), both(&[]));
+    assert_eq!(ran.outcome.as_deref(), Some("agreed"));
+    let detail = ok(home.detail(&ran.id));
+    assert_eq!(detail.rounds.len(), 3);
+    assert!(
+        !serde_json::to_string(&detail)
+            .unwrap()
+            .contains("long survey")
+    );
+}
+
+#[test]
+fn a_post_already_shown_is_not_shown_again_when_a_stopped_panel_goes_on() {
+    let home = Home::new();
+    let id = home.stopped();
+    let say = |body: &str| {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        rooms.room(&id).unwrap().say(&person("Robin"), body);
+    };
+    say("Mind the cost.");
+    let stop = AtomicBool::new(false);
+    let turns = three_rounds();
+    let ran = home.run(&turns, &stop, |run| {
+        resume(run, &request_resume(&id), &mut |event| {
+            if matches!(event, Progress::RoundDone { .. }) {
+                stop.store(true, Ordering::SeqCst);
+            }
+        })
+    });
+    assert_eq!(ok(ran).status, "stopped");
+    assert_eq!(told(&turns, &shown("Robin", "Mind the cost.")), both(&[1]));
+    say("Ask a neighbour.");
+    let next = three_rounds();
+    ok(home.continue_with(request_resume(&id), &next, &AtomicBool::new(false)));
+    assert_eq!(told(&next, "Mind the cost."), both(&[]));
+    assert_eq!(told(&next, &shown("Robin", "Ask a neighbour.")), both(&[1]));
+}
+
+#[test]
+fn a_seat_whose_answer_was_withheld_is_shown_the_post_again() {
+    let home = Home::new();
+    let id = home.stopped();
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        let room = rooms.room(&id).unwrap();
+        room.say(&person("Robin"), "Mind the cost.");
+    }
+    let turns = Script::new(Mode::First("See orchidhouse.".into()));
+    ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert_eq!(
+        told(&turns, &shown("Robin", "Mind the cost.")),
+        BTreeMap::from([("pebble".into(), vec![1, 2]), ("quill".into(), vec![1])])
+    );
+}
+
+#[test]
+fn a_post_with_a_private_detail_is_left_out_with_the_reason_and_the_panel_goes_on() {
+    let home = Home::new();
+    let id = home.stopped();
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        let room = rooms.room(&id).unwrap();
+        room.say(&person("Robin"), "Write to robin@example.com.");
+        room.say(&person("Robin"), "Mind the cost.");
+        room.say(&person("Robin"), "Think of orchidhouse.");
+        room.say(&person("robin@example.com"), "Ask a neighbour.");
+    }
+    let turns = Script::new(Mode::Agree);
+    let ran = ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert_eq!(ran.outcome.as_deref(), Some("agreed"));
+    let line = "3 posts from the person in the room are left out: they had email, private.";
+    assert_eq!(told(&turns, line), both(&[1]));
+    assert_eq!(told(&turns, &shown("Robin", "Mind the cost.")), both(&[1]));
+    for hidden in ["example.com", "orchidhouse", "Ask a neighbour."] {
+        assert_eq!(told(&turns, hidden), both(&[]), "{hidden}");
+    }
+}
+
+#[test]
+fn only_the_newest_posts_that_fit_are_shown_with_how_many_are_left_out() {
+    let home = Home::new();
+    let id = home.stopped();
+    let bodies = ["one", "two", "three", "four"].map(|word| format!("{word} {}", "é".repeat(1800)));
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        let room = rooms.room(&id).unwrap();
+        // Short, but older than one that doesn't fit.
+        room.say(&person("Robin"), "Mind the cost.");
+        for body in &bodies {
+            room.say(&person("Robin"), body);
+        }
+    }
+    let turns = Script::new(Mode::Agree);
+    ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    let kept = format!(
+        "{}\n\n{}",
+        shown("Robin", &bodies[2]),
+        shown("Robin", &bodies[3])
+    );
+    assert_eq!(told(&turns, &kept), both(&[1]));
+    let line = "3 earlier posts from the person in the room are left out: only the newest fit.";
+    assert_eq!(told(&turns, line), both(&[1]));
+    for hidden in ["Mind the cost.", "one é", "two é"] {
+        assert_eq!(told(&turns, hidden), both(&[]), "{hidden}");
+    }
+}
+
+#[test]
+fn a_persons_status_change_is_not_an_interjection() {
+    let home = Home::new();
+    let id = home.stopped();
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        let room = rooms.room(&id).unwrap();
+        room.say(&person("Robin"), "Status marker.");
+        room.messages.last_mut().unwrap().kind = "status_set".into();
+    }
+    let turns = Script::new(Mode::Agree);
+    ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert_eq!(told(&turns, "Status marker."), both(&[]));
+}
+
+#[test]
+fn a_reopened_panel_shows_what_is_posted_in_its_new_room() {
+    let home = Home::new();
+    let ran = ok(home.start(
+        &Script::new(Mode::Agree),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    ));
+    // The new room numbers its messages from 1 again, below those the old room's turns took in.
+    home.1.after("convene", move |rooms| {
+        let new = rooms
+            .rooms
+            .keys()
+            .find(|id| **id != ran.id)
+            .unwrap()
+            .clone();
+        let room = rooms.room(&new).unwrap();
+        room.say(&person("Robin"), "Mind the cost.");
+    });
+    let mut request = request_resume(&home.list().unwrap()[0].id);
+    request.steer = Some("Go smaller.".into());
+    let turns = Script::new(Mode::Agree);
+    ok(home.continue_with(request, &turns, &AtomicBool::new(false)));
+    let steer = fence("steer from the convener", "Go smaller.").unwrap();
+    let posted = shown("Robin", "Mind the cost.");
+    assert_eq!(told(&turns, &format!("{steer}\n\n{posted}")), both(&[1]));
+}

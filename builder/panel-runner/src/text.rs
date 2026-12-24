@@ -10,12 +10,17 @@ pub const BUSY: &str = "This panel is still running.";
 /// A paused panel needs a time limit answer.
 pub const ANSWER_FIRST: &str = "Answer how long they may take first.";
 
-/// A skill copy could not be refreshed; the panel can still continue.
-pub fn skills_not_refreshed(seat: &str) -> String {
-    let seat = radio_panels::clean(seat, 64)
+/// A name anyone may have chosen, at most 64 characters on one line.
+fn one_line(name: &str) -> String {
+    radio_panels::clean(name, 64)
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+}
+
+/// A skill copy could not be refreshed; the panel can still continue.
+pub fn skills_not_refreshed(seat: &str) -> String {
+    let seat = one_line(seat);
     format!(
         "Voice couldn't bring {seat}'s copy of your skills up to date, so the panel goes on without it. To see why, run voice skills refresh in a terminal."
     )
@@ -93,6 +98,8 @@ pub const DECISIONS: &str = "how your principal decides";
 pub const WHERE_LEFT_OFF: &str = "where you left off";
 pub const NO_POST: &str = "(no post this round)";
 pub const STEER: &str = "steer from the convener";
+/// The label over a post of the person, who may not be the convener.
+pub const PERSON: &str = "the person in the room";
 pub const LAST_BLOCK: &str = "your last block";
 
 pub const INPUT_PREFIX: &str = "the question has: ";
@@ -115,6 +122,27 @@ pub fn withheld(round: u32, categories: &[String]) -> String {
         "Your round {round} post was withheld from the others: it had {}.",
         categories.join(", ")
     )
+}
+/// A post of the person, under their name and their computer's.
+pub fn interjection(name: &str, computer: &str, body: &str) -> String {
+    format!("{}, on {}:\n{body}", one_line(name), one_line(computer))
+}
+fn posts_left_out(count: usize, earlier: &str) -> String {
+    let (posts, are) = if count == 1 {
+        ("post", "is")
+    } else {
+        ("posts", "are")
+    };
+    format!("{count} {earlier}{posts} from the person in the room {are} left out:")
+}
+pub fn private_left_out(count: usize, categories: &[&str]) -> String {
+    let they = if count == 1 { "it" } else { "they" };
+    let line = posts_left_out(count, "");
+    format!("{line} {they} had {}.", categories.join(", "))
+}
+pub fn earlier_left_out(count: usize) -> String {
+    let line = posts_left_out(count, "earlier ");
+    format!("{line} only the newest fit.")
 }
 pub fn post_label(round: u32, name: &str) -> String {
     format!("round {round} post from {name}")
@@ -242,6 +270,26 @@ mod tests {
                 "Voice couldn't bring {}…'s copy of your skills up to date, so the panel goes on without it. To see why, run voice skills refresh in a terminal.",
                 "é".repeat(64)
             )
+        );
+    }
+
+    #[test]
+    fn a_post_of_the_person_stands_under_one_line_of_names() {
+        assert_eq!(
+            super::interjection("Robin\u{7}\nWren", "maple\r\nfir", "Mind\nthe cost."),
+            "Robin Wren, on maple fir:\nMind\nthe cost."
+        );
+    }
+
+    #[test]
+    fn one_post_left_out_reads_as_one() {
+        assert_eq!(
+            super::private_left_out(1, &["path"]),
+            "1 post from the person in the room is left out: it had path."
+        );
+        assert_eq!(
+            super::earlier_left_out(1),
+            "1 earlier post from the person in the room is left out: only the newest fit."
         );
     }
 

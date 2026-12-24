@@ -1,6 +1,7 @@
 //! Convene and carry on a panel. Radio holds its posts, rounds and result; Voice keeps what Radio
 //! has no place for, beside the room's name.
 use crate::{
+    brief::{Steer, make_brief},
     notes::Note,
     post,
     room::Room,
@@ -571,14 +572,22 @@ impl Panel<'_> {
         Ok(asked
             .iter()
             .map(|seat| {
-                crate::brief::make_brief(
+                let seen = crate::notes::seen(&self.notes, self.part(), &seat.member.slug);
+                let mut steers: Vec<_> =
+                    told.steers.iter().cloned().map(Steer::Direction).collect();
+                steers.extend(crate::interjections::since(
+                    &held.interjections,
+                    seen,
+                    &filters,
+                ));
+                make_brief(
                     &seat.member.slug,
                     &seat.member,
                     &seat.decisions,
                     &held.state,
                     brief,
                     &previous,
-                    &told.steers,
+                    &steers,
                     &held.reports,
                     &told.withheld,
                 )
@@ -630,6 +639,7 @@ impl Panel<'_> {
                 shared.failed.push(name.clone());
             }
             let mut unread = None;
+            let mut seen = None;
             if !findings.is_empty() {
                 shared.withheld.push(name.clone());
                 self.room.write_json(
@@ -638,8 +648,9 @@ impl Panel<'_> {
                 )?;
             } else if posting.is_ok() {
                 match self.post(name, fitted) {
+                    Ok(true) => seen = Some(held.seen),
                     Ok(false) if !answer.is_empty() => unread = Some(answer),
-                    Ok(_) => {}
+                    Ok(false) => {}
                     Err(sentence) => posting = Err(sentence),
                 }
             }
@@ -650,6 +661,7 @@ impl Panel<'_> {
                 withheld: findings.into_iter().map(str::to_owned).collect(),
                 unread,
                 error: turn.error,
+                seen,
                 usage: turn.usage,
                 at: self.run.clock.now_iso(),
             });
