@@ -2,6 +2,41 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF82: the person is told when a post of theirs is left out of a panel (2026-12-24, lane: V2)
+
+- **Who:** V2 (Mimi), run `awna-work/2026-12-24T132351-0500-r2`. Built by Claude directly from
+  `plans/briefs/VF82-the-person-is-told-what-was-left-out.md`: one probe showed Codex's tool host still times out.
+- **The change (`14634c49`, fix-up 1 `f9879d5d`, fix-up 2 `df131cef`):** when a round starts with posts of the person left
+  out of a brief, one line says how many and what kind of detail they had, never the detail, once for each post. The
+  panel screen (`PanelDetail.leftOut`) and `voice panel status` show the same sentence over the whole panel. A post made
+  after a finished panel's last briefs, in any room the panel ran in, is in the next round when a new direction opens it
+  again.
+- **Departures and choices:** of the card's "say so, or show that post in the new round", it shows it. Each turn's note
+  keeps the newest message it could read in every room of the panel (`seen_before`), so every room is read each round. An
+  answer that came after the panel ended no longer counts as having taken the posts in.
+- **Dependency intake:** none.
+- **Verified:** red first on the assertions, then green: `voice-panel-runner` 197 tests, `voice-api` `panels` 19, `voice-cli`
+  `panel` 11, the screens 950, the type check, clippy. 42 mutant runs: after new tests and two simplifications, one lives, an
+  empty answer noted as unread, which no brief shows.
+- **Live, on the installed v0.4.0 daemon in a scratch home** (`voice` built with the tests' features; the answers came from
+  the tests' Claude substitute): a post with a path and a clean one, sent while round 1 was being answered, gave the line
+  once, at round 2, and `voice panel status` repeated it. Posts made in the first room after the panel had finished, and
+  again after it had been opened a second time, were each in the next round's briefs and in no later one.
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `14634c49`, 20 files, +730 -69): nothing above low, four
+  lows. Taken: unknown kinds in a damaged note are said once; the security model names the earlier rooms; the stated
+  limit was too narrow, and fix-up 1 removes it. Accepted: every post is checked again each round, as RU2.3 does.
+- **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 1: a post in an older room was lost
+  once a newer room had had a turn. Accepted: two posts of one kind, left out in two rounds, give two equal lines.
+- **Verifier, delta pass** (Opus, at `f9879d5d`): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: the newest posts went
+  by room, not by when they were sent. Accepted: a panel with a room of over 5,000 messages can't go on.
+- **Verifier, second delta pass** (Opus, at `df131cef`): PASS, two nits. The decision's wording is fixed with this record.
+  Accepted: if the computer's clock goes back between posts, and more than 8 KiB of them wait, the newest can be the one cut.
+- **Seen, not changed:** the filters every assistant starts with call an email address a secret too, so such a post is said
+  to have "an email address and something that looks like a password or key", as a withheld answer's is.
+- **Not verified:** the sentence in the app's own window, and a real model's panel. RU5.1's walk covers the panel.
+- **Skills:** ✅ tdd-skill; ✅ project-config; ✅ security-and-hardening, through the review; ⚠️ plain-language, frontend and
+  code-quality by the repo's own patterns, not loaded; the rest don't apply.
+
 ## RU2.3: what the person posts in a panel's room reaches each seat (2026-12-24, lane: V1)
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T112800-0500-r1`. Built by Claude directly from
