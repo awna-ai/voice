@@ -27,7 +27,8 @@ One record per slice, newest first. Paraphrase only; no real person.
   boundary's missing test, a cap of 5,000 messages on a room read, `register` made private, and the SECURITY.md row's
   wording: a member also stops Radio marking the computer shared, an assistant Voice can't read is left out, and
   removing Voice leaves the list. Accepted: Radio's own limit of 256 members and 16 KiB a request, and that a crew
-  folder that can't be listed now stops a computer being named.
+  folder that can't be listed now stops naming and linking a computer, and sending and taking history. A second
+  Verifier pass (Opus) on fix-up 1 and this record: PASS, two nits, one taken here.
 - **Not verified:** two linked computers after this change (the live run had no link), and a real shared computer.
 - **Next:** VO16.6b2b2, the runner on these calls. Its spec entry holds what its brief must settle.
 
