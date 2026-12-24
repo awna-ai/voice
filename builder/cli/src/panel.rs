@@ -73,16 +73,15 @@ fn finish(result: voice_api::dto::PanelRan, printed: bool) -> Result<std::proces
                 "{}",
                 text::cli_closed(result.outcome.as_deref().unwrap_or_default())
             );
-            let home =
-                std::env::var_os("HOME").ok_or_else(|| Error::Invalid(text::READ_FAILED.into()))?;
-            println!(
-                "{}",
-                PathBuf::from(home)
-                    .join(".claude/voice/panels")
-                    .join(result.id)
-                    .join("result.md")
-                    .display()
-            );
+            // The panel has finished either way; a result that can't be read now says why.
+            match voice_api::panel(voice_api::dto::PanelIdRequest { id: result.id }) {
+                Ok(detail) => {
+                    if let Some(result) = detail.result {
+                        println!("\n{}", result.markdown);
+                    }
+                }
+                Err(failure) => eprintln!("{}", failure.message),
+            }
             0
         }
         "paused" => {
@@ -207,6 +206,7 @@ fn failure_code(message: &str) -> u8 {
         text::BAD_TIME,
         text::NO_ASK,
         text::NEED_STEER,
+        text::OLD_PANEL,
         text::READ_INPUT,
     ]
     .contains(&message)

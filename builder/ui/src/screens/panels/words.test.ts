@@ -20,6 +20,8 @@ it.each([
   ['agreed', 'They agreed.'],
   ['deadlock', "They couldn't agree."],
   ['open', 'Time ran out before they agreed.'],
+  ['time_box', 'Time ran out before they agreed.'],
+  ['round_limit', 'They used all their rounds before they agreed.'],
   ['unknown', "This result's outcome couldn't be read."],
 ])('outcomeWords(%s) gives the exact sentence', (outcome, words) => {
   expect(outcomeWords(outcome!)).toBe(words)

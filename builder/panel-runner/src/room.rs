@@ -1,5 +1,8 @@
 //! Private panel files and the exclusive run lock.
-use crate::{run::Convened, text};
+use crate::{
+    run::{Convened, Kept},
+    text,
+};
 use radio_panels::DeliberationState;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
@@ -329,13 +332,34 @@ impl Room {
         self.write(name, &bytes)
     }
 
-    /// Read and validate state against the original assistant list.
-    pub fn load_state(&self, convene: &Convened) -> Result<DeliberationState, String> {
+    /// Read the panel's question and rooms; refuse a name no assistant can have.
+    pub(crate) fn metadata(&self) -> Result<Convened, String> {
+        let metadata: Convened = self.read_json("convene.json")?;
+        let valid_name = |name: &String| voice_core::crew::slugify(name).as_ref() == Some(name);
+        if metadata.input.seats.iter().all(valid_name)
+            && metadata.rooms.iter().all(|id| validate_id(id).is_ok())
+        {
+            Ok(metadata)
+        } else {
+            Err(text::READ_STATE.into())
+        }
+    }
+
+    /// Read where the last run of a panel in Radio stands.
+    pub(crate) fn kept(&self) -> Result<Kept, String> {
+        let kept: Kept = self.read_json("status.json")?;
+        if ["closed", "paused", "stopped", "failed", "running"].contains(&kept.status.as_str()) {
+            Ok(kept)
+        } else {
+            Err(text::READ_STATE.into())
+        }
+    }
+
+    /// Read and validate the state a panel from before Radio saved.
+    pub(crate) fn load_state(&self, convene: &Convened) -> Result<DeliberationState, String> {
         let value = self.read_json("state.json")?;
         let state = DeliberationState::from_json(&value).map_err(|_| text::READ_STATE)?;
-        let valid_name = |name: &String| voice_core::crew::slugify(name).as_ref() == Some(name);
         if state.crew != convene.input.seats
-            || !state.crew.iter().all(valid_name)
             || !state
                 .weight
                 .values()

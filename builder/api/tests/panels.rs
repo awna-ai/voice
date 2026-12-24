@@ -28,13 +28,26 @@ fn convene_streams_rounds_and_closes_through_claude_code() {
             .iter()
             .all(|p| p.id == result.id && p.round > 0 && !p.line.is_empty())
     );
-    assert!(
-        h.path
-            .join(".claude/voice/panels")
-            .join(result.id)
-            .join("result.md")
-            .is_file()
+    // Radio holds what was said, and Voice's folder no copy of it.
+    let radio = h.radio.as_ref().unwrap();
+    assert_eq!(
+        radio.asked.lock().unwrap()[..3],
+        ["hello", "register", "deliberation_convene"]
     );
+    let mut rooms = radio.rooms.lock().unwrap();
+    let said = &rooms.room(&result.id).unwrap().messages;
+    assert!(said.iter().any(|post| post.body.contains("A short trial")));
+    let folder = h.path.join(".claude/voice/panels").join(result.id);
+    let mut files = 0;
+    for file in fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        assert!(
+            !fs::read_to_string(&path).unwrap().contains("A short trial"),
+            "{path:?}"
+        );
+        files += 1;
+    }
+    assert!(files >= 3, "the panel's own files are missing");
 }
 
 #[test]
@@ -82,53 +95,140 @@ fn list_and_detail_return_the_closed_panels_dtos() {
     assert!(result.answer_text.is_none());
     assert!(result.dissent.is_empty());
     assert!(!result.groups.is_empty());
-    let markdown = fs::read_to_string(
-        h.path
-            .join(".claude/voice/panels")
-            .join(ran.id)
-            .join("result.md"),
-    )
-    .unwrap();
-    assert_eq!(result.markdown, markdown);
+    let (_, markdown) = h
+        .radio
+        .as_ref()
+        .unwrap()
+        .rooms
+        .lock()
+        .unwrap()
+        .result(&ran.id)
+        .unwrap();
+    assert_eq!(result.markdown, markdown.trim_end());
     let json = serde_json::to_value(detail.summary).unwrap();
     assert!(json.get("updatedAt").is_some());
     assert!(json.get("updated_at").is_none());
 }
 
 #[test]
-fn a_saved_dissent_reads_back_under_its_member_name() {
-    assert_saved_dissent_reads("member");
+fn a_panel_from_before_radio_still_reads_with_radio_stopped() {
+    // Panels closed before the protocol moved to radio-panels saved a member as `crewmate`.
+    for key in ["member", "crewmate"] {
+        let mut h = Home::new(true);
+        h.radio = None;
+        let id = h.old_panel(key);
+        let detail = panel_in(&h.path, PanelIdRequest { id: id.clone() }).unwrap();
+        let listed = list_panels_in(&h.path).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0], detail.summary);
+        assert_eq!(detail.summary.question, "Which old trial?");
+        let result = detail.result.unwrap();
+        assert_eq!(result.markdown, "They couldn't agree.\n");
+        assert_eq!(
+            result.dissent,
+            [PanelDissent {
+                seat: "quill".into(),
+                holdout: true,
+                objections: "Too slow for a first try.".into(),
+            }]
+        );
+        let request = ResumePanelRequest {
+            id,
+            steer: Some("Try a smaller trial.".into()),
+            time_box: None,
+        };
+        assert_eq!(
+            resume(&h, request).unwrap_err().message,
+            voice_panel_runner::text::OLD_PANEL
+        );
+    }
+}
+
+fn resume(h: &Home, request: ResumePanelRequest) -> Result<PanelRan, Failure> {
+    resume_panel_in(
+        &Panels::new(),
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        request,
+        &|_| true,
+        &mut |_| {},
+    )
+}
+fn convene(h: &Home) -> Result<PanelRan, Failure> {
+    convene_panel_in(
+        &Panels::new(),
+        &h.path,
+        Some(h.bin.as_os_str()),
+        &[],
+        h.request(),
+        &|_| true,
+        &mut |_| {},
+    )
 }
 
 #[test]
-fn a_dissent_saved_before_the_rename_still_reads() {
-    assert_saved_dissent_reads("crewmate");
+fn a_panel_needs_radio_and_says_so_plainly() {
+    let mut h = Home::new(true);
+    let ran = convene(&h).unwrap();
+    h.radio = None;
+    let down = voice_panel_runner::text::RADIO_DOWN;
+    assert_eq!(convene(&h).unwrap_err().message, down);
+    assert_eq!(list_panels_in(&h.path).unwrap_err().message, down);
+    assert_eq!(
+        panel_in(&h.path, PanelIdRequest { id: ran.id })
+            .unwrap_err()
+            .message,
+        down
+    );
+    // The one folder is the first panel's: the one that couldn't start made none.
+    assert_eq!(
+        fs::read_dir(h.path.join(".claude/voice/panels"))
+            .unwrap()
+            .count(),
+        1
+    );
 }
 
-fn assert_saved_dissent_reads(key: &str) {
+#[test]
+fn a_shared_computers_radio_refuses_a_panel_and_says_why() {
     let h = Home::new(true);
-    let (ran, _) = convene_with_progress(&h);
-    let path = h
-        .path
-        .join(".claude/voice/panels")
-        .join(&ran.id)
-        .join("result.json");
-    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    saved["dissent"] = serde_json::json!([{
-        "holdout": true,
-        "objections": "Too slow for a first try."
-    }]);
-    saved["dissent"][0][key] = serde_json::json!("Moss");
-    fs::write(path, serde_json::to_vec(&saved).unwrap()).unwrap();
-    let detail = panel_in(&h.path, PanelIdRequest { id: ran.id }).unwrap();
-    assert_eq!(
-        detail.result.unwrap().dissent,
-        [PanelDissent {
-            seat: "Moss".into(),
-            holdout: true,
-            objections: "Too slow for a first try.".into(),
-        }]
+    *h.radio.as_ref().unwrap().refuses.lock().unwrap() =
+        Some(("register", "a shared computer has no members of its own"));
+    let message = convene(&h).unwrap_err().message;
+    assert!(
+        message.contains("a shared computer has no members of its own"),
+        "{message}"
     );
+    assert!(!h.path.join(".claude/voice/panels").exists());
+}
+
+#[test]
+fn forgetting_an_assistant_says_what_it_wrote_in_panels_stays_in_radio() {
+    let h = Home::new(true);
+    let forget = |slug: &str| {
+        let request = SlugRequest { slug: slug.into() };
+        let files = forget_preview_in(&h.path, request).unwrap().files;
+        let request = ForgetRequest {
+            slug: slug.into(),
+            files,
+        };
+        forget_in(&h.path, request).unwrap().message
+    };
+    // A panel from before Radio left nothing there.
+    h.old_panel("member");
+    let stays = " What Pebble wrote in panels stays in Radio on this computer.";
+    assert!(!forget("pebble").contains("Radio"));
+    agree_consent_in(
+        &h.path,
+        SlugRequest {
+            slug: "pebble".into(),
+        },
+    )
+    .unwrap();
+    convene(&h).unwrap();
+    let said = forget("pebble");
+    assert!(said.ends_with(stays), "{said}");
 }
 
 #[test]

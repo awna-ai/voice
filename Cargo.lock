@@ -4642,6 +4642,8 @@ version = "0.1.2"
 dependencies = [
  "clap",
  "libc",
+ "radio-client",
+ "radio-panels",
  "serde",
  "serde_json",
  "voice-agent",
@@ -4701,6 +4703,7 @@ name = "voice-panel-runner"
 version = "0.1.2"
 dependencies = [
  "libc",
+ "radio-client",
  "radio-panels",
  "regex",
  "serde",

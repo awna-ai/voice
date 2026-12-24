@@ -2902,6 +2902,9 @@ fn forget(member_dir: PathBuf, yes: bool) -> Result<()> {
             member.name,
             member_dir.display()
         );
+        if let Some(stays) = voice_api::panels::left_in_radio(&home, &member) {
+            println!("{stays}");
+        }
     } else {
         println!(
             "This deletes {} files in {}: the history {} learned from and the drafts of each build.",

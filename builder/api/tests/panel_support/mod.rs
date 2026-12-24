@@ -1,8 +1,16 @@
-//! Isolated invented assistants and a Claude Code substitute shared by panel boundary tests.
+//! Isolated invented assistants, a stand-in Radio and a Claude Code substitute shared by panel
+//! boundary tests.
+#![allow(dead_code, reason = "each test file uses its own part")]
+#[path = "../../../test-support/radio_rooms.rs"]
+mod radio_rooms;
+#[path = "../../../test-support/radio_socket.rs"]
+mod radio_socket;
+use radio_socket::RadioSocket;
+use serde_json::json;
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -11,11 +19,14 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 pub struct Home {
     pub path: PathBuf,
     pub bin: PathBuf,
+    /// None once the test stops Radio.
+    pub radio: Option<RadioSocket>,
 }
 impl Home {
     pub fn new(consent: bool) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "voice-panel-boundary-{}-{}",
+        // Short: a socket's whole path has to fit in about 100 bytes.
+        let path = Path::new("/tmp").join(format!(
+            "vpb-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -71,7 +82,54 @@ impl Home {
         )
         .unwrap();
         fs::set_permissions(stub, fs::Permissions::from_mode(0o755)).unwrap();
-        Self { path, bin }
+        let radio = Some(RadioSocket::listen(&path));
+        Self { path, bin, radio }
+    }
+    /// A panel closed before panels ran on Radio, whose dissent names its member under `key`.
+    pub fn old_panel(&self, key: &str) -> String {
+        let id = "dl-20261030T120000Z-abc123";
+        let panels = self.path.join(".claude/voice/panels");
+        let room = panels.join(id);
+        for folder in [&self.path.join(".claude/voice"), &panels, &room] {
+            fs::create_dir_all(folder).unwrap();
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let save = |file: &str, text: &str| {
+            fs::write(room.join(file), text).unwrap();
+            fs::set_permissions(room.join(file), fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        let at = "2026-10-30T12:00:00Z";
+        let mut state = radio_panels::DeliberationState::new(
+            radio_panels::Kind::List,
+            Some(1),
+            vec!["pebble".into(), "quill".into()],
+        )
+        .unwrap();
+        state.round_no = 1;
+        let mut dissent = json!({"holdout": true, "objections": "Too slow for a first try."});
+        dissent[key] = json!("quill");
+        for (file, text) in [
+            (
+                "convene.json",
+                json!({"question": "Which old trial?", "background": "", "kind": "list:1",
+                    "seats": ["pebble", "quill"], "time_box": "deadlock", "created_at": at}),
+            ),
+            (
+                "status.json",
+                json!({"status": "closed", "round": 1, "outcome": "deadlock", "updated_at": at}),
+            ),
+            ("state.json", state.to_json()),
+            (
+                "result.json",
+                json!({"id": id, "label": "", "outcome": "deadlock", "kind": "list:1",
+                    "answer": null, "groups": [], "dissent": [dissent],
+                    "trajectory": {"D": [0.5], "rounds": 1, "elapsed_s": 2.0, "usage": {}}}),
+            ),
+        ] {
+            save(file, &text.to_string());
+        }
+        save("result.md", "They couldn't agree.\n");
+        id.into()
     }
     pub fn agree_notes(&self) -> PathBuf {
         let source = self.path.join(".claude/skills/notes/SKILL.md");
@@ -99,6 +157,7 @@ impl Home {
 }
 impl Drop for Home {
     fn drop(&mut self) {
+        self.radio = None;
         let _ = fs::remove_dir_all(&self.path);
     }
 }

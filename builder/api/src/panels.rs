@@ -1,5 +1,8 @@
 //! Panels at the app boundary, with progress and a way to stop.
+mod rooms;
+
 use crate::dto::*;
+use rooms::RadioRooms;
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -131,19 +134,18 @@ pub fn convene_panel_in(
     };
     runner::run::validate(&request).map_err(failure)?;
     let turns = turns(home, path, fallbacks, &request.seats, &running)?;
-    runner::convene_named(
+    let run = runner::Run {
         home,
-        &id,
-        &request,
-        &consented,
+        consented: &consented,
         refresh_mirror,
-        &turns,
-        &SystemClock::new(),
-        &running.stop,
-        &mut |p| send(&id, p, progress),
-    )
-    .map(ran)
-    .map_err(failure)
+        rooms: &RadioRooms::new(home),
+        turns: &turns,
+        clock: &SystemClock::new(),
+        stop: &running.stop,
+    };
+    runner::convene_named(&run, &id, &request, &mut |p| send(&id, p, progress))
+        .map(ran)
+        .map_err(failure)
 }
 /// Carry on a panel with the given home and Claude Code locations.
 pub fn resume_panel_in(
@@ -155,26 +157,26 @@ pub fn resume_panel_in(
     refresh_mirror: &dyn Fn(&Member) -> bool,
     progress: &mut dyn FnMut(PanelProgress),
 ) -> Result<PanelRan> {
-    let detail = runner::detail(home, &request.id).map_err(failure)?;
+    let seats = runner::seats_to_resume(home, &request.id).map_err(failure)?;
     let running = panels.register(&request.id)?;
-    let turns = turns(home, path, fallbacks, &detail.convene.input.seats, &running)?;
+    let turns = turns(home, path, fallbacks, &seats, &running)?;
     let request = runner::Resume {
         id: request.id,
         steer: request.steer,
         time_box: request.time_box,
     };
-    runner::resume(
+    let run = runner::Run {
         home,
-        &request,
-        &consented,
+        consented: &consented,
         refresh_mirror,
-        &turns,
-        &SystemClock::new(),
-        &running.stop,
-        &mut |p| send(&request.id, p, progress),
-    )
-    .map(ran)
-    .map_err(failure)
+        rooms: &RadioRooms::new(home),
+        turns: &turns,
+        clock: &SystemClock::new(),
+        stop: &running.stop,
+    };
+    runner::resume(&run, &request, &mut |p| send(&request.id, p, progress))
+        .map(ran)
+        .map_err(failure)
 }
 /// Ask a panel in the given registry to stop after its current turns.
 pub fn stop_panel_in(panels: &Panels, request: PanelIdRequest) -> Result<()> {
@@ -201,7 +203,7 @@ fn summary(summary: runner::Summary) -> PanelSummary {
 }
 /// Read saved panels in the given home, newest first.
 pub fn list_panels_in(home: &Path) -> Result<Vec<PanelSummary>> {
-    runner::list(home)
+    runner::list(home, &RadioRooms::new(home))
         .map(|rows| rows.into_iter().map(summary).collect())
         .map_err(failure)
 }
@@ -276,7 +278,7 @@ fn result(value: serde_json::Value, markdown: String) -> Result<PanelResultView>
 }
 /// Read a saved panel, including its rounds and result, in the given home.
 pub fn panel_in(home: &Path, request: PanelIdRequest) -> Result<PanelDetail> {
-    let detail = runner::detail(home, &request.id).map_err(failure)?;
+    let detail = runner::detail(home, &request.id, &RadioRooms::new(home)).map_err(failure)?;
     Ok(PanelDetail {
         summary: summary(detail.summary),
         kind: detail.convene.input.kind,
@@ -302,6 +304,10 @@ pub fn panel_in(home: &Path, request: PanelIdRequest) -> Result<PanelDetail> {
             .map(|value| result(value, detail.markdown.unwrap_or_default()))
             .transpose()?,
     })
+}
+/// What forgetting an assistant doesn't delete, when it has had a seat in a panel Radio holds.
+pub fn left_in_radio(home: &Path, member: &Member) -> Option<String> {
+    runner::has_sat(home, &member.slug).then(|| text::left_in_radio(&member.name))
 }
 /// Refresh a seat's skills copy in this process.
 pub fn refresh_mirror_here(home: &Path, member: &Member) -> bool {

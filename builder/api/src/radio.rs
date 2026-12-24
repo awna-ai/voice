@@ -17,8 +17,6 @@ pub mod screen;
 
 /// Voice's app name in Radio.
 pub const APP: &str = "voice";
-/// The kind of member each of Voice's assistants is in Radio.
-const SEAT_KIND: &str = "assistant";
 /// Radio's longest member name, in characters.
 const SEAT_NAME_MAX: usize = 64;
 /// The most messages Voice reads from one room. A panel's turns are at most 1,200 (50 rounds of 24
@@ -300,7 +298,7 @@ pub struct Radio {
 /// An assistant as a member of this computer's Radio.
 pub fn seat(slug: &str) -> Member {
     Member {
-        kind: SEAT_KIND.into(),
+        kind: voice_panel_runner::rooms::SEAT_KIND.into(),
         name: slug.into(),
     }
 }
@@ -395,7 +393,7 @@ impl Radio {
         })
     }
 
-    // Replaces Voice's whole member list in Radio: only `register_assistants` may call it.
+    // Replaces Voice's whole member list in Radio: only the two below may call it.
     fn register(&self, members: Vec<Member>) -> std::result::Result<(), AskError> {
         self.ask_phrase(Request::Register {
             app: APP.into(),
@@ -405,10 +403,9 @@ impl Radio {
         .map(drop)
     }
 
-    /// Registers Voice with these assistants. Always send all of them: Radio replaces the list, so
-    /// one left out loses its seat in a running panel. A shared computer may hold no members, so
-    /// there Voice registers with none.
-    pub(crate) fn register_assistants<'a>(
+    /// Registers Voice with these assistants, so each can hold a seat. Always send all of them:
+    /// Radio replaces the list, so one left out loses its seat in a running panel.
+    pub(crate) fn register_seats<'a>(
         &self,
         slugs: impl Iterator<Item = &'a str>,
     ) -> std::result::Result<(), AskError> {
@@ -417,7 +414,16 @@ impl Radio {
             .filter(|slug| slug.len() <= SEAT_NAME_MAX)
             .map(seat)
             .collect();
-        match self.register(seats) {
+        self.register(seats)
+    }
+
+    /// As `register_seats`, for an action that needs no seat: a shared computer may hold no
+    /// members, so there Voice registers with none.
+    pub(crate) fn register_assistants<'a>(
+        &self,
+        slugs: impl Iterator<Item = &'a str>,
+    ) -> std::result::Result<(), AskError> {
+        match self.register_seats(slugs) {
             Err(AskError::Refused(phrase))
                 if phrase == "a shared computer has no members of its own" =>
             {

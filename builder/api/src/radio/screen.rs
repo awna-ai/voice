@@ -54,17 +54,9 @@ fn radio_keeps(name: &str) -> bool {
     !name.is_empty()
         && name.trim() == name
         && name.len() <= NAME_MAX_BYTES
-        && !name.chars().any(|c| {
-            c.is_control()
-                || matches!(c,
-                    '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}'..='\u{1160}'
-                    | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}'
-                    | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-                    | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
-                    | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
-                    | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
-                    | '\u{E0000}'..='\u{E0FFF}')
-        })
+        && !name
+            .chars()
+            .any(|c| c.is_control() || voice_panel_runner::post::invisible(c))
 }
 
 /// The name the person's posts carry: the one name every assistant on this computer learns from,

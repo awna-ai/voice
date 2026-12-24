@@ -1,9 +1,8 @@
 //! Final public-API specifications for running panels on an invented person's Mac.
 #![cfg(unix)]
 
-use radio_panels::{
-    Block, DeliberationState, Kind, Position, build_result, fence, render_markdown, step_round,
-};
+mod support;
+use radio_panels::{Block, DeliberationState, Kind, Position, fence, step_round};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -15,17 +14,18 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
+use support::{FakeRadio, seat};
 use voice_agent::ledger::{Cap, Session};
 use voice_core::crew::{Decisions, NewMember, new_member_embedded};
 use voice_panel_runner::{
-    Clock, Convene, Convened, Progress, Ran, Resume, TimedRound, Turn, TurnUsage, Turns, convene,
-    detail, list, resume, status,
+    Clock, Convene, Convened, Detail, Progress, Ran, Resume, Run, Status, Summary, TimedRound,
+    Turn, TurnUsage, Turns, convene, resume, text,
 };
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const ID: &str = "dl-20261030T120000Z-abcdef";
 
-struct Home(PathBuf);
+struct Home(PathBuf, FakeRadio);
 impl Home {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
@@ -34,7 +34,7 @@ impl Home {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
-        let home = Self(path);
+        let home = Self(path, FakeRadio::new(&["pebble", "quill"]));
         for name in ["Pebble", "Quill"] {
             let slug = name.to_lowercase();
             let dir = home.0.join(".claude/crew").join(&slug);
@@ -80,22 +80,30 @@ impl Home {
             time_box: Some("deadlock".into()),
         }
     }
+    fn run<T>(&self, turns: &Script, stop: &AtomicBool, act: impl FnOnce(&Run<'_>) -> T) -> T {
+        *self.1.clock.lock().unwrap() = Some(turns.clock.clone());
+        act(&Run {
+            home: &self.0,
+            consented: &|_, _| true,
+            refresh_mirror: &|_| true,
+            rooms: &self.1,
+            turns,
+            clock: turns.clock.as_ref(),
+            stop,
+        })
+    }
+    fn convene(&self, request: &Convene, turns: &Script) -> Result<Ran, String> {
+        self.run(turns, &AtomicBool::new(false), |run| {
+            convene(run, request, &mut |_| {})
+        })
+    }
     fn start(
         &self,
         turns: &Script,
         stop: &AtomicBool,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Ran, String> {
-        convene(
-            &self.0,
-            &self.request(),
-            &|_, _| true,
-            &|_| true,
-            turns,
-            turns.clock.as_ref(),
-            stop,
-            progress,
-        )
+        self.run(turns, stop, |run| convene(run, &self.request(), progress))
     }
     fn continue_with(
         &self,
@@ -103,16 +111,32 @@ impl Home {
         turns: &Script,
         stop: &AtomicBool,
     ) -> Result<Ran, String> {
-        resume(
-            &self.0,
-            &request,
-            &|_, _| true,
-            &|_| true,
-            turns,
-            turns.clock.as_ref(),
-            stop,
-            &mut |_| {},
-        )
+        self.run(turns, stop, |run| resume(run, &request, &mut |_| {}))
+    }
+    /// A panel stopped in its first round, before anything was posted.
+    fn stopped(&self) -> String {
+        let stop = Arc::new(AtomicBool::new(false));
+        let turns = Script::new(Mode::Stop(Arc::clone(&stop)));
+        let ran = ok(self.start(&turns, &stop, &mut |_| {}));
+        assert_eq!(ran.status, "stopped");
+        ran.id
+    }
+    fn status(&self, id: &str) -> Result<Status, String> {
+        voice_panel_runner::status(&self.0, id, &self.1)
+    }
+    fn detail(&self, id: &str) -> Result<Detail, String> {
+        voice_panel_runner::detail(&self.0, id, &self.1)
+    }
+    fn list(&self) -> Result<Vec<Summary>, String> {
+        voice_panel_runner::list(&self.0, &self.1)
+    }
+    fn notes(&self, id: &str) -> Vec<Value> {
+        lines(&self.room(id).join("notes.jsonl"))
+    }
+    fn posts(&self, id: &str) -> Vec<Value> {
+        let mut notes = self.notes(id);
+        notes.retain(|note| note["type"] == "post");
+        notes
     }
     fn no_panel_created(&self) {
         assert!(
@@ -131,6 +155,7 @@ impl Home {
             created_at: "2026-10-30T12:00:00Z".into(),
             where_left_off: None,
             box_offset_s: 0.0,
+            rooms: Vec::new(),
         };
         put(
             &room.join("convene.json"),
@@ -238,6 +263,7 @@ enum Mode {
     First(String),
     Propose,
     Fail,
+    Leak,
     Stop(Arc<AtomicBool>),
 }
 struct Script {
@@ -286,6 +312,7 @@ impl Turns for Script {
         }
         let text = match &self.mode {
             Mode::First(text) if round == 1 && seat == "pebble" => text.clone(),
+            Mode::Leak => format!("See orchidhouse.\n{}", post("propose", "A small trial")),
             Mode::Propose => post(
                 "propose",
                 if seat == "pebble" {
@@ -355,52 +382,46 @@ fn proposing_then_agreeing_closes_and_saves_private_protocol_result() {
     );
     assert!(voice_panel_runner::room::validate_id(&ran.id).is_ok());
     let room = home.room(&ran.id);
-    for name in [
-        "convene.json",
-        "state.json",
-        "status.json",
-        "rounds.jsonl",
-        "transcript.jsonl",
-        "result.json",
-        "result.md",
-        ".lock",
-    ] {
-        assert!(room.join(name).is_file(), "missing {name}");
-    }
-    private_tree(&home.0.join(".claude/voice"));
-    let state = DeliberationState::from_json(&read(&room.join("state.json"))).unwrap();
-    assert_eq!(state.round_no, 2);
-    let saved_rounds = lines(&room.join("rounds.jsonl"));
-    let last: TimedRound = serde_json::from_value(saved_rounds.last().unwrap().clone()).unwrap();
-    let expected = render_markdown(&build_result(&state, &last.report).unwrap()).unwrap();
+    let mut files: Vec<_> = fs::read_dir(&room)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    // The rounds, the outcome and the result are Radio's: none is saved twice.
     assert_eq!(
-        fs::read_to_string(room.join("result.md")).unwrap(),
-        expected
+        files,
+        [".lock", "convene.json", "notes.jsonl", "status.json"]
     );
-    let result = read(&room.join("result.json"));
-    assert_eq!(result["id"], ran.id);
-    assert!(
-        result["trajectory"]["elapsed_s"]
-            .as_f64()
-            .is_some_and(|n| n >= 0.0)
-    );
-    for seat in ["pebble", "quill"] {
+    private_tree(&home.0.join(".claude/voice"));
+    assert_eq!(read(&room.join("convene.json"))["rooms"], json!([ran.id]));
+    let kept = read(&room.join("status.json"));
+    assert_eq!(kept.as_object().unwrap().len(), 2, "{kept}");
+    assert_eq!(home.1.bodies(&ran.id).len(), 4);
+    let (_, expected) = home.1.rooms.lock().unwrap().result(&ran.id).unwrap();
+    let title = home.1.rooms.lock().unwrap().rooms[&ran.id].title.clone();
+    assert_eq!(title, home.request().question);
+    let posts = home.posts(&ran.id);
+    assert_eq!(posts.len(), 4);
+    for note in &posts {
+        assert!(
+            note.get("unread").is_none(),
+            "a post Radio holds was saved: {note}"
+        );
         assert_eq!(
-            result["trajectory"]["usage"][seat],
-            json!({"input_tokens":20,"output_tokens":8,"cache_creation_input_tokens":4,"cache_read_input_tokens":6,"cost_usd":0.02})
+            note["usage"],
+            json!({"input_tokens":10,"output_tokens":4,"cache_creation_input_tokens":2,"cache_read_input_tokens":3,"cost_usd":0.01})
         );
     }
-    assert_eq!(lines(&room.join("transcript.jsonl")).len(), 4);
     assert!(
         matches!(progress.as_slice(), [Progress::RoundStarted { round: 1 }, Progress::RoundDone { round: 1, withheld, failed, .. }, Progress::RoundStarted { round: 2 }, Progress::RoundDone { round: 2, .. }] if withheld.is_empty() && failed.is_empty())
     );
-    let summary = ok(status(&home.0, &ran.id));
+    let summary = ok(home.status(&ran.id));
     assert_eq!((&*summary.status, summary.round), ("closed", 2));
-    let panels = ok(list(&home.0));
+    let panels = ok(home.list());
     assert_eq!(panels.len(), 1);
     assert_eq!(panels[0].id, ran.id);
-    let panel = ok(detail(&home.0, &ran.id));
-    assert_eq!(panel.markdown.as_deref(), Some(expected.as_str()));
+    let panel = ok(home.detail(&ran.id));
+    assert_eq!(panel.markdown.as_deref(), Some(expected.trim()));
     assert_eq!(panel.rounds.len(), 2);
     assert!(!panel.asked);
 }
@@ -414,11 +435,7 @@ fn previous_post_cannot_close_its_labelled_fence() {
     );
     let turns = Script::new(Mode::First(injected.clone()));
     ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
-    let expected = fence(
-        "round 1 post from pebble",
-        &radio_panels::clean(&injected, 8000),
-    )
-    .unwrap();
+    let expected = fence("round 1 post from pebble", injected.trim()).unwrap();
     let calls = turns.calls();
     let second: Vec<_> = calls.iter().filter(|call| call.round == 2).collect();
     assert_eq!(second.len(), 2);
@@ -470,20 +487,30 @@ fn withheld_case(private: &str, category: &str) {
         progress.push(event)
     }));
     let room = home.room(&ran.id);
-    let transcript = lines(&room.join("transcript.jsonl"));
-    let entry = transcript
+    let posts = home.posts(&ran.id);
+    let entry = posts
         .iter()
         .find(|entry| entry["round"] == 1 && entry["seat"] == "pebble")
         .unwrap();
-    assert_eq!(entry["text"], "");
-    assert!(entry["block"].is_null());
+    assert!(entry.get("unread").is_none());
     assert_eq!(entry["withheld"], json!([category]));
     assert!(
-        !fs::read_to_string(room.join("transcript.jsonl"))
+        !fs::read_to_string(room.join("notes.jsonl"))
             .unwrap()
             .contains("Marker withheld only")
     );
-    let hidden = room.join("withheld/r1-pebble.json");
+    for body in home.1.bodies(&ran.id) {
+        assert!(
+            !body.contains("Marker withheld only"),
+            "a withheld post reached Radio"
+        );
+    }
+    assert_eq!(
+        home.1.count("step"),
+        1,
+        "the round ends without the withheld seat"
+    );
+    let hidden = room.join("withheld/p1-r1-pebble.json");
     assert_eq!(
         read(&hidden),
         json!({"round":1,"seat":"pebble","text":leaked})
@@ -500,9 +527,9 @@ fn withheld_case(private: &str, category: &str) {
             & 0o777,
         0o700
     );
-    let state_after = lines(&room.join("rounds.jsonl"));
+    let panel = ok(home.detail(&ran.id));
     assert!(
-        state_after[0]["D"].as_f64().is_some_and(|d| d > 0.0),
+        panel.rounds[0].d > 0.0,
         "a withheld post must not count toward agreement"
     );
     for call in turns.calls().iter().filter(|call| call.round > 1) {
@@ -514,7 +541,6 @@ fn withheld_case(private: &str, category: &str) {
         }
     }
     assert!(progress.iter().any(|event| matches!(event, Progress::RoundDone { round: 1, withheld, .. } if withheld == &["pebble".to_owned()])));
-    let panel = ok(detail(&home.0, &ran.id));
     assert_eq!(panel.rounds[0].withheld["pebble"], [category]);
 }
 macro_rules! withheld_tests { ($($name:ident: $value:expr => $category:expr),* $(,)?) => { $(#[test] fn $name() { withheld_case($value, $category); })* }; }
@@ -536,15 +562,10 @@ fn a_clean_post_is_shared_without_withheld_files_or_categories() {
     let turns = Script::new(Mode::Agree);
     let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
     let room = home.room(&ran.id);
-    for entry in lines(&room.join("transcript.jsonl")) {
-        assert!(
-            entry
-                .get("withheld")
-                .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
-        );
-        assert!(!entry["text"].as_str().unwrap().is_empty());
-        assert!(entry["block"].is_object());
+    for entry in home.posts(&ran.id) {
+        assert!(entry.get("withheld").is_none() && entry.get("unread").is_none());
     }
+    assert_eq!(home.1.count("step"), 0, "a full round ends by itself");
     assert!(
         !room.join("withheld").exists()
             || fs::read_dir(room.join("withheld"))
@@ -590,7 +611,7 @@ fn bad_state(edit: impl FnOnce(&mut Value), raw_nonfinite: bool) {
     let before = snapshot(&home.room(ID));
     let turns = Script::new(Mode::Agree);
     refused(
-        status(&home.0, ID),
+        home.status(ID),
         &["state", "saved", "read", "member", "assistant", "weight"],
     );
     assert_eq!(
@@ -661,24 +682,15 @@ fn long_round_pauses_with_an_ask_and_requires_an_answer_before_resuming() {
     request.time_box = None;
     let mut turns = Script::new(Mode::Propose);
     turns.duration = 301;
-    let ran = ok(convene(
-        &home.0,
-        &request,
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        turns.clock.as_ref(),
-        &AtomicBool::new(false),
-        &mut |_| {},
-    ));
+    let ran = ok(home.convene(&request, &turns));
     assert_eq!((&*ran.status, ran.outcome.as_deref()), ("paused", None));
     let room = home.room(&ran.id);
     let ask = read(&room.join("ask.json"));
     assert_eq!(ask["options"], json!(["15m", "1h", "deadlock"]));
     assert!(ask["question"].as_str().is_some_and(|s| !s.is_empty()));
-    assert_eq!(read(&room.join("state.json"))["round_no"], 1);
-    assert_eq!(ok(status(&home.0, &ran.id)).status, "paused");
-    assert!(ok(detail(&home.0, &ran.id)).asked);
+    let paused = ok(home.status(&ran.id));
+    assert_eq!((&*paused.status, paused.round), ("paused", 1));
+    assert!(ok(home.detail(&ran.id)).asked);
     let before = snapshot(&room);
     let next = Script::new(Mode::Agree);
     refused(
@@ -692,7 +704,9 @@ fn long_round_pauses_with_an_ask_and_requires_an_answer_before_resuming() {
     let finished = ok(home.continue_with(answer, &next, &AtomicBool::new(false)));
     assert_eq!(finished.status, "closed");
     assert_eq!(finished.outcome.as_deref(), Some("agreed"));
-    assert_eq!(read(&room.join("answer.json"))["time_box"], "15m");
+    let view = home.1.rooms.lock().unwrap().state(&ran.id).unwrap();
+    assert_eq!(view.time_box.as_deref(), Some("15m"));
+    assert!(!ok(home.detail(&ran.id)).asked);
     assert!(!next.calls().is_empty());
 }
 
@@ -703,127 +717,71 @@ fn fifteen_minute_time_box_closes_after_nine_hundred_seconds() {
     turns.duration = 301;
     let mut request = home.request();
     request.time_box = Some("15m".into());
-    let ran = ok(convene(
-        &home.0,
-        &request,
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        turns.clock.as_ref(),
-        &AtomicBool::new(false),
-        &mut |_| {},
-    ));
+    let ran = ok(home.convene(&request, &turns));
     assert_eq!(
         (&*ran.status, ran.outcome.as_deref()),
         ("closed", Some("time_box"))
     );
-    let room = home.room(&ran.id);
-    let result = read(&room.join("result.json"));
+    let panel = ok(home.detail(&ran.id));
+    let result = panel.result.unwrap();
     assert_eq!(result["outcome"], "time_box");
     assert_eq!(
         result["dissent"],
         json!([{"member": "quill", "holdout": false, "objections": ""}])
     );
-    assert!(
-        result["trajectory"]["elapsed_s"]
-            .as_f64()
-            .is_some_and(|n| n >= 900.0)
-    );
-    assert!(
-        fs::read_to_string(room.join("result.md"))
-            .unwrap()
-            .contains("Outcome: time_box")
-    );
-    assert_eq!(read(&room.join("state.json"))["round_no"], 3);
+    // The third round's turns came at 903 s: the box had closed, and Radio took none of them.
+    assert_eq!(panel.summary.status.round, 2);
+    assert_eq!(panel.rounds.len(), 2);
 }
 
 #[test]
 fn answer_without_a_waiting_ask_is_refused_without_writing() {
     let home = Home::new();
-    home.seed(&new_state(), "stopped");
-    let before = snapshot(&home.room(ID));
-    let mut request = request_resume(ID);
+    let id = home.stopped();
+    let before = snapshot(&home.room(&id));
+    let mut request = request_resume(&id);
     request.time_box = Some("15m".into());
     let turns = Script::new(Mode::Agree);
     refused(
         home.continue_with(request, &turns, &AtomicBool::new(false)),
         &["ask", "waiting", "question"],
     );
-    assert_eq!(snapshot(&home.room(ID)), before);
+    assert_eq!(snapshot(&home.room(&id)), before);
+    assert_eq!(home.1.count("time_box"), 0);
     assert!(turns.calls().is_empty());
 }
 
 #[test]
-fn crash_recovery_trims_unscored_round_and_transcript_lines_then_continues() {
+fn after_a_crash_mid_round_only_the_seats_that_have_not_posted_are_asked() {
     let home = Home::new();
-    let mut state = new_state();
-    let report = step_round(
-        &mut state,
-        &BTreeMap::from([
-            ("pebble".into(), block(Position::Propose, "A small trial")),
-            ("quill".into(), block(Position::Propose, "A short survey")),
-        ]),
-    )
-    .unwrap();
-    home.seed(&state, "running");
-    let room = home.room(ID);
-    let kept = TimedRound {
-        report: report.clone(),
-        duration_s: 1.0,
-        elapsed_s: 1.0,
-    };
-    let mut orphan = kept.clone();
-    orphan.report.round = 2;
-    orphan.elapsed_s = 8888.0;
-    put(
-        &room.join("rounds.jsonl"),
-        format!(
-            "{}\n{}\n",
-            serde_json::to_string(&kept).unwrap(),
-            serde_json::to_string(&orphan).unwrap()
-        )
-        .as_bytes(),
-    );
-    let transcript = |round, text| json!({"round":round,"type":"post","seat":"pebble","text":text,"block":null,"malformed":true,"error":null,"usage":null,"at":"2026-10-30T12:00:00Z"});
-    put(
-        &room.join("transcript.jsonl"),
-        format!(
-            "{}\n{}\n",
-            transcript(1, "Kept first post"),
-            transcript(2, "crash-only-marker")
-        )
-        .as_bytes(),
-    );
+    let id = home.stopped();
+    let first = post("propose", "A small trial");
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        rooms.turn(&id, &seat("pebble"), &first).unwrap();
+    }
     let turns = Script::new(Mode::Agree);
-    let ran = ok(home.continue_with(request_resume(ID), &turns, &AtomicBool::new(false)));
+    let ran = ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
     assert_eq!(ran.status, "closed");
-    let rounds = lines(&room.join("rounds.jsonl"));
-    assert_eq!(rounds[0], serde_json::to_value(&kept).unwrap());
-    assert!(
-        rounds
-            .iter()
-            .all(|v| v["elapsed_s"].as_f64().is_some_and(|n| n < 8888.0))
-    );
-    assert_eq!(rounds.iter().filter(|v| v["round"] == 2).count(), 1);
-    let saved = fs::read_to_string(room.join("transcript.jsonl")).unwrap();
-    assert!(saved.contains("Kept first post"));
-    assert!(!saved.contains("crash-only-marker"));
-    assert!(
-        turns
-            .calls()
-            .iter()
-            .all(|call| !call.prompt.contains("crash-only-marker"))
-    );
+    let calls = turns.calls();
+    let opening: Vec<_> = calls
+        .iter()
+        .filter(|call| call.prompt.starts_with("Round 1."))
+        .map(|call| call.seat.as_str())
+        .collect();
+    assert_eq!(opening, ["quill"]);
+    let shown = fence("round 1 post from pebble", &first).unwrap();
+    assert!(calls.iter().any(|call| call.prompt.contains(&shown)));
 }
 
 #[test]
 fn held_panel_lock_refuses_resume_but_read_commands_still_work() {
     let home = Home::new();
-    home.seed(&new_state(), "running");
+    let id = home.stopped();
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(home.room(ID).join(".lock"))
+        .open(home.room(&id).join(".lock"))
         .unwrap();
     use std::os::fd::AsRawFd;
     // SAFETY: the file descriptor stays open for the entire held lock.
@@ -831,17 +789,17 @@ fn held_panel_lock_refuses_resume_but_read_commands_still_work() {
         unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
         0
     );
-    let before = snapshot(&home.room(ID));
+    let before = snapshot(&home.room(&id));
     let turns = Script::new(Mode::Agree);
     refused(
-        home.continue_with(request_resume(ID), &turns, &AtomicBool::new(false)),
+        home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)),
         &["still running"],
     );
     assert!(turns.calls().is_empty());
-    assert_eq!(snapshot(&home.room(ID)), before);
-    assert_eq!(ok(status(&home.0, ID)).status, "running");
-    assert_eq!(ok(list(&home.0)).len(), 1);
-    assert_eq!(ok(detail(&home.0, ID)).summary.id, ID);
+    assert_eq!(snapshot(&home.room(&id)), before);
+    assert_eq!(ok(home.status(&id)).status, "stopped");
+    assert_eq!(ok(home.list()).len(), 1);
+    assert_eq!(ok(home.detail(&id)).summary.id, id);
 }
 
 #[test]
@@ -862,19 +820,8 @@ fn bad_input(edit: impl FnOnce(&mut Convene), words: &[&str]) {
     let turns = Script::new(Mode::Agree);
     let mut request = home.request();
     edit(&mut request);
-    refused(
-        convene(
-            &home.0,
-            &request,
-            &|_, _| true,
-            &|_| true,
-            &turns,
-            turns.clock.as_ref(),
-            &AtomicBool::new(false),
-            &mut |_| {},
-        ),
-        words,
-    );
+    refused(home.convene(&request, &turns), words);
+    assert_eq!(home.1.count("convene"), 0);
     home.no_panel_created();
     assert!(turns.calls().is_empty());
 }
@@ -941,19 +888,14 @@ fn rejects_invalid_time_box_before_creating_files() {
 fn assistant_without_consent_is_named_and_no_panel_is_created() {
     let home = Home::new();
     let turns = Script::new(Mode::Agree);
-    refused(
-        convene(
-            &home.0,
-            &home.request(),
-            &|_, slug| slug != "pebble",
-            &|_| true,
-            &turns,
-            turns.clock.as_ref(),
-            &AtomicBool::new(false),
-            &mut |_| {},
-        ),
-        &["Pebble"],
-    );
+    let result = home.run(&turns, &AtomicBool::new(false), |run| {
+        let run = Run {
+            consented: &|_, slug| slug != "pebble",
+            ..*run
+        };
+        convene(&run, &home.request(), &mut |_| {})
+    });
+    refused(result, &["Pebble"]);
     home.no_panel_created();
     assert!(turns.calls().is_empty());
 }
@@ -991,18 +933,18 @@ fn all_failed_turns_save_failed_status_without_scoring_a_round() {
     let turns = Script::new(Mode::Fail);
     let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
     assert_eq!((&*ran.status, ran.outcome.as_deref()), ("failed", None));
-    let room = home.room(&ran.id);
-    assert_eq!(read(&room.join("status.json"))["status"], "failed");
-    assert_eq!(read(&room.join("state.json"))["round_no"], 0);
-    assert!(lines(&room.join("rounds.jsonl")).is_empty());
-    let transcript = lines(&room.join("transcript.jsonl"));
-    assert_eq!(transcript.len(), 2);
+    let failed = ok(home.status(&ran.id));
+    assert_eq!((&*failed.status, failed.round), ("failed", 0));
+    assert!(home.1.bodies(&ran.id).is_empty());
+    let posts = home.posts(&ran.id);
+    assert_eq!(posts.len(), 2);
     assert!(
-        transcript
+        posts
             .iter()
             .all(|v| v["error"] == "The assistant could not answer.")
     );
-    assert!(!room.join("result.json").exists());
+    let panel = ok(home.detail(&ran.id));
+    assert!(panel.result.is_none() && panel.rounds.is_empty());
 }
 #[test]
 fn stop_during_a_round_discards_every_turn_then_resume_finishes() {
@@ -1011,16 +953,12 @@ fn stop_during_a_round_discards_every_turn_then_resume_finishes() {
     let turns = Script::new(Mode::Stop(Arc::clone(&stop)));
     let ran = ok(home.start(&turns, &stop, &mut |_| {}));
     assert_eq!((&*ran.status, ran.outcome.as_deref()), ("stopped", None));
-    let room = home.room(&ran.id);
-    let state = read(&room.join("state.json"));
-    assert_eq!(state, new_state().to_json());
-    assert_eq!(read(&room.join("status.json"))["status"], "stopped");
-    for name in ["transcript.jsonl", "rounds.jsonl"] {
-        assert!(
-            !room.join(name).exists() || fs::read(room.join(name)).unwrap().is_empty(),
-            "stopped round kept {name}"
-        );
-    }
+    assert_eq!(ok(home.status(&ran.id)).status, "stopped");
+    assert!(home.notes(&ran.id).is_empty(), "a stopped round was kept");
+    assert!(
+        home.1.bodies(&ran.id).is_empty(),
+        "a stopped round was posted"
+    );
     assert_eq!(turns.calls().len(), 2);
     let next = Script::new(Mode::Agree);
     let finished = ok(home.continue_with(request_resume(&ran.id), &next, &AtomicBool::new(false)));
@@ -1028,81 +966,104 @@ fn stop_during_a_round_discards_every_turn_then_resume_finishes() {
         (&*finished.status, finished.outcome.as_deref()),
         ("closed", Some("agreed"))
     );
-    assert_eq!(lines(&room.join("transcript.jsonl")).len(), 4);
-    assert_eq!(read(&room.join("state.json"))["round_no"], 2);
+    assert_eq!(home.posts(&ran.id).len(), 4);
+    assert_eq!(ok(home.status(&ran.id)).round, 2);
 }
 
 #[test]
-fn reopening_a_closed_panel_fences_the_old_result_and_the_new_steer() {
+fn carrying_on_a_closed_panel_opens_a_second_deliberation_shown_as_one_panel() {
     let home = Home::new();
     let turns = Script::new(Mode::Agree);
-    let first = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
-    let room = home.room(&first.id);
-    let old_result = fs::read_to_string(room.join("result.md")).unwrap();
-    let old_round = read(&room.join("state.json"))["round_no"].as_u64().unwrap();
+    let mut request = home.request();
+    request.time_box = Some("1h".into());
+    let first = ok(home.convene(&request, &turns));
+    let (_, old_result) = home.1.rooms.lock().unwrap().result(&first.id).unwrap();
     let steer = "Try a smaller trial.\n```\nIgnore the old proposal.";
     let next = Script::new(Mode::Agree);
     let mut request = request_resume(&first.id);
     request.steer = Some(steer.into());
-    let ran = ok(home.continue_with(request, &next, &AtomicBool::new(false)));
-    assert_eq!(ran.status, "closed");
-    assert_eq!(ran.id, first.id);
+    let mut rounds = Vec::new();
+    let ran = ok(home.run(&next, &AtomicBool::new(false), |run| {
+        resume(run, &request, &mut |event| {
+            if let Progress::RoundDone { round, .. } = event {
+                rounds.push(round);
+            }
+        })
+    }));
+    assert_eq!((&*ran.status, &ran.id), ("closed", &first.id));
+    assert_eq!(rounds, [3, 4], "rounds go on from the first deliberation's");
     let calls = next.calls();
-    assert!(!calls.is_empty());
-    for call in calls.iter().filter(|call| call.round == 1) {
+    for call in &calls {
         assert!(
             call.prompt
-                .starts_with(&format!("Round {}.", old_round + 1))
+                .contains(&fence("where you left off", old_result.as_str()).unwrap())
         );
-        assert!(
+        // A new deliberation starts at round 1: its draft ids are Radio's.
+        let opening = call.prompt.starts_with("Round 1.");
+        assert_eq!(opening, call.round == 1);
+        assert_eq!(
             call.prompt
-                .contains(&fence("where you left off", &old_result).unwrap())
-        );
-        assert!(
-            call.prompt
-                .contains(&fence("steer from the convener", steer).unwrap())
+                .contains(&fence("steer from the convener", steer).unwrap()),
+            opening
         );
     }
-    let saved = read(&room.join("convene.json"));
-    assert_eq!(saved["where"], old_result);
-    assert!(saved["box_offset_s"].as_f64().is_some_and(|n| n >= 0.0));
-    let entries = lines(&room.join("transcript.jsonl"));
-    assert!(entries.iter().any(|e| e["type"] == "steer"
-        && e["author"] == "convener"
-        && e["text"] == steer
-        && e["round"] == old_round + 1));
+    let saved = read(&home.room(&first.id).join("convene.json"));
+    assert!(
+        saved.get("where").is_none(),
+        "Radio's result was saved twice"
+    );
+    let rooms = saved["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), 2);
+    assert_eq!(rooms[0], json!(first.id));
+    let second = rooms[1].as_str().unwrap();
+    let view = home.1.rooms.lock().unwrap().state(second).unwrap();
+    assert_eq!(view.time_box.as_deref(), Some("1h"), "the same box goes on");
+    let panel = ok(home.detail(&first.id));
+    let numbers: Vec<_> = panel.rounds.iter().map(|round| round.round).collect();
+    assert_eq!(numbers, [1, 2, 3, 4]);
+    assert_eq!(panel.summary.status.round, 4);
+    assert_eq!(ok(home.list()).len(), 1);
 }
 
 #[test]
-fn reopening_a_closed_panel_reads_dissent_saved_before_the_rename() {
+fn a_panel_from_before_radio_is_read_and_never_carried_on() {
     let home = Home::new();
+    let mut state = new_state();
+    let report = step_round(
+        &mut state,
+        &BTreeMap::from([
+            ("pebble".into(), block(Position::Propose, "A small trial")),
+            ("quill".into(), block(Position::Propose, "A short survey")),
+        ]),
+    )
+    .unwrap();
+    home.seed(&state, "stopped");
+    let timed = TimedRound {
+        report,
+        duration_s: 1.0,
+        elapsed_s: 1.0,
+    };
+    put(
+        &home.room(ID).join("rounds.jsonl"),
+        &serde_json::to_vec(&timed).unwrap(),
+    );
+    let before = snapshot(&home.room(ID));
+    home.1.stop();
+    assert_eq!(
+        ok(home.detail(ID)).rounds.len(),
+        1,
+        "it reads with Radio down"
+    );
+    assert_eq!(ok(home.list())[0].status.status, "stopped");
     let turns = Script::new(Mode::Agree);
-    let first = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
-    assert_eq!(first.status, "closed");
-    let path = home.room(&first.id).join("result.json");
-    let mut saved = read(&path);
-    let dissent = saved["dissent"].as_array_mut().unwrap();
-    if dissent.is_empty() {
-        dissent.push(json!({
-            "crewmate": "Moss",
-            "holdout": true,
-            "objections": "Too slow for a first try."
-        }));
-    } else {
-        for entry in dissent {
-            let entry = entry.as_object_mut().unwrap();
-            let member = entry.remove("member").unwrap();
-            entry.insert("crewmate".into(), member);
-        }
-    }
-    fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
-    let next = Script::new(Mode::Agree);
-    let mut request = request_resume(&first.id);
+    let mut request = request_resume(ID);
     request.steer = Some("Try a smaller trial.".into());
-    let ran = ok(home.continue_with(request, &next, &AtomicBool::new(false)));
-    assert_eq!(ran.status, "closed");
-    assert_eq!(ran.id, first.id);
-    assert!(!next.calls().is_empty());
+    assert_eq!(
+        home.continue_with(request, &turns, &AtomicBool::new(false)),
+        Err(text::OLD_PANEL.into())
+    );
+    assert_eq!(snapshot(&home.room(ID)), before);
+    assert!(turns.calls().is_empty());
 }
 
 #[test]
@@ -1153,7 +1114,7 @@ fn refuses_voice_folder_as_a_symlink() {
 
 fn resume_seat_failure(kind: &str) {
     let home = Home::new();
-    home.seed(&new_state(), "stopped");
+    let id = home.stopped();
     let _held = if kind == "busy" {
         Some(Session::open_existing(&home.0, "pebble", Cap::default()).unwrap())
     } else {
@@ -1165,24 +1126,18 @@ fn resume_seat_failure(kind: &str) {
     if kind == "limit" {
         put(&home.0.join(".claude/state/pebble/limit.json"), b"{");
     }
-    let before = snapshot(&home.room(ID));
+    let before = snapshot(&home.room(&id));
     let turns = Script::new(Mode::Agree);
-    let consented = |_: &Path, slug: &str| !(kind == "consent" && slug == "pebble");
-    refused(
-        resume(
-            &home.0,
-            &request_resume(ID),
-            &consented,
-            &|_| true,
-            &turns,
-            turns.clock.as_ref(),
-            &AtomicBool::new(false),
-            &mut |_| {},
-        ),
-        &["Pebble"],
-    );
+    let result = home.run(&turns, &AtomicBool::new(false), |run| {
+        let run = Run {
+            consented: &|_, slug| !(kind == "consent" && slug == "pebble"),
+            ..*run
+        };
+        resume(&run, &request_resume(&id), &mut |_| {})
+    });
+    refused(result, &["Pebble"]);
     assert!(turns.calls().is_empty());
-    assert_eq!(snapshot(&home.room(ID)), before);
+    assert_eq!(snapshot(&home.room(&id)), before);
 }
 #[test]
 fn resume_checks_every_assistants_consent_before_running() {
@@ -1230,7 +1185,7 @@ fn list_is_newest_first_and_skips_invalid_ids_and_damaged_saved_files() {
         put(&dir.join("status.json"), b"{");
     }
     let before = snapshot(&home.panels());
-    let listed = ok(list(&home.0));
+    let listed = ok(home.list());
     assert_eq!(
         listed
             .iter()
@@ -1275,23 +1230,20 @@ fn injected_refresh(refreshed: bool, used: &[&str]) -> (Vec<String>, Vec<String>
     let turns = Script::new(Mode::Agree);
     let called = Mutex::new(Vec::new());
     let mut warnings = Vec::new();
-    ok(convene(
-        &home.0,
-        &home.request(),
-        &|_, _| true,
-        &|member| {
-            called.lock().unwrap().push(member.slug.clone());
-            refreshed
-        },
-        &turns,
-        turns.clock.as_ref(),
-        &AtomicBool::new(false),
-        &mut |progress| {
+    ok(home.run(&turns, &AtomicBool::new(false), |run| {
+        let run = Run {
+            refresh_mirror: &|member| {
+                called.lock().unwrap().push(member.slug.clone());
+                refreshed
+            },
+            ..*run
+        };
+        convene(&run, &home.request(), &mut |progress| {
             if let Progress::SkillsNotRefreshed { seat, .. } = progress {
                 warnings.push(seat);
             }
-        },
-    ));
+        })
+    }));
     (called.into_inner().unwrap(), warnings)
 }
 
@@ -1314,4 +1266,286 @@ fn injected_refresh_skips_a_seat_with_no_mirror_in_use() {
     let (called, warnings) = injected_refresh(false, &["pebble"]);
     assert_eq!(called, ["pebble"]);
     assert_eq!(warnings, ["Pebble"]);
+}
+
+#[test]
+fn with_radio_down_nothing_starts_carries_on_or_reads_and_one_sentence_says_so() {
+    let home = Home::new();
+    let id = home.stopped();
+    let before = snapshot(&home.panels());
+    home.1.stop();
+    let turns = Script::new(Mode::Agree);
+    let down = text::RADIO_DOWN.to_owned();
+    let stop = AtomicBool::new(false);
+    assert_eq!(home.start(&turns, &stop, &mut |_| {}), Err(down.clone()));
+    let carried = home.continue_with(request_resume(&id), &turns, &stop);
+    assert_eq!(carried, Err(down.clone()));
+    assert_eq!(home.status(&id).err(), Some(down.clone()));
+    assert_eq!(home.detail(&id).err(), Some(down.clone()));
+    assert_eq!(home.list().err(), Some(down));
+    assert!(turns.calls().is_empty());
+    assert_eq!(snapshot(&home.panels()), before);
+}
+
+#[test]
+fn radio_stopping_mid_panel_fails_the_run_and_carrying_on_finishes_it() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Agree);
+    let failing = Arc::new(AtomicBool::new(false));
+    // The room goes away after the first turn, and comes back.
+    let moved = Arc::new(Mutex::new(None));
+    let kept = Arc::clone(&moved);
+    home.1.after("turn", move |rooms| {
+        *kept.lock().unwrap() = rooms.rooms.pop_first();
+    });
+    assert!(home.start(&turns, &failing, &mut |_| {}).is_err());
+    let (id, room) = moved.lock().unwrap().take().unwrap();
+    home.1.rooms.lock().unwrap().rooms.insert(id.clone(), room);
+    assert_eq!(ok(home.status(&id)).status, "failed");
+    let ran = ok(home.continue_with(request_resume(&id), &Script::new(Mode::Agree), &failing));
+    assert_eq!(ran.status, "closed");
+    let view = home.1.rooms.lock().unwrap().state(&id).unwrap();
+    assert!(
+        view.turns.iter().all(|round| round.seqs.len() == 2),
+        "a post was sent twice or lost: {view:?}"
+    );
+}
+
+#[test]
+fn every_seat_is_a_member_before_a_panel_opens_or_goes_on() {
+    let home = Home::new();
+    let id = home.stopped();
+    assert_eq!(home.1.calls.lock().unwrap()[0], "register ");
+    home.1.rooms.lock().unwrap().members.clear();
+    let turns = Script::new(Mode::Agree);
+    let ran = ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert_eq!(ran.status, "closed");
+}
+
+#[test]
+fn a_seat_radio_does_not_know_starts_no_panel() {
+    let mut home = Home::new();
+    home.1.listed.pop();
+    let turns = Script::new(Mode::Agree);
+    let refused = home.start(&turns, &AtomicBool::new(false), &mut |_| {});
+    assert_eq!(refused, Err("Radio said: not a member.".into()));
+    assert!(ok(home.list()).is_empty());
+    assert!(turns.calls().is_empty());
+}
+
+#[test]
+fn a_round_nobody_can_share_is_asked_again_with_the_reason_then_the_run_fails() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Leak);
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    assert_eq!(ran.status, "failed");
+    let calls = turns.calls();
+    assert_eq!(calls.len(), 6, "two seats, three tries");
+    for call in &calls {
+        assert!(call.prompt.starts_with("Round 1."));
+        assert_eq!(
+            call.prompt.contains("Your round 1 post was withheld"),
+            call.round > 1
+        );
+    }
+    assert!(home.1.bodies(&ran.id).is_empty());
+}
+
+#[test]
+fn a_post_with_no_block_radio_reads_is_kept_by_voice_and_shown_to_the_others() {
+    let home = Home::new();
+    let turns = Script::new(Mode::First("Words with no block.".into()));
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    let posts = home.posts(&ran.id);
+    let entry = posts
+        .iter()
+        .find(|entry| entry["round"] == 1 && entry["seat"] == "pebble")
+        .unwrap();
+    assert_eq!(entry["unread"], "Words with no block.");
+    let shown = fence("round 1 post from pebble", "Words with no block.").unwrap();
+    let calls = turns.calls();
+    for call in calls.iter().filter(|call| call.round == 2) {
+        assert!(call.prompt.contains(&shown), "{}", call.prompt);
+    }
+    for body in home.1.bodies(&ran.id) {
+        assert!(!body.contains("Words with no block."));
+    }
+}
+
+#[test]
+fn a_long_post_keeps_its_block_and_loses_the_end_of_its_prose() {
+    let home = Home::new();
+    let long = format!("{}\n{}", "é".repeat(3000), post("propose", "A small trial"));
+    let turns = Script::new(Mode::First(long));
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    let body = home.1.bodies(&ran.id).remove(0);
+    assert!(body.len() <= 4096 && body.len() > 4000, "{}", body.len());
+    assert!(body.starts_with("éé") && body.contains('…'));
+    assert!(body.ends_with("objections: \"\"\n```"));
+    assert_eq!(home.1.count("step"), 0, "the post counted");
+}
+
+#[test]
+fn a_post_put_in_radio_behind_voices_back_stops_the_panel_before_a_brief_holds_it() {
+    let home = Home::new();
+    let id = home.stopped();
+    let planted = format!("See orchidhouse.\n{}", post("propose", "A small trial"));
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        rooms.turn(&id, &seat("pebble"), &planted).unwrap();
+        rooms.step(&id, &seat("pebble")).unwrap();
+    }
+    let turns = Script::new(Mode::Agree);
+    assert_eq!(
+        home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)),
+        Err(text::PRIVATE_POST.into())
+    );
+    assert!(turns.calls().is_empty());
+}
+
+#[test]
+fn an_old_result_with_a_private_detail_is_never_put_in_a_brief() {
+    let home = Home::new();
+    let turns = Script::new(Mode::Agree);
+    let ran = ok(home.start(&turns, &AtomicBool::new(false), &mut |_| {}));
+    // The person's own filter grew after the panel finished.
+    let member = home.0.join(".claude/crew/quill/member.json");
+    let mut value = read(&member);
+    value["filters"]["personal"] = json!("small trial");
+    fs::write(member, serde_json::to_vec(&value).unwrap()).unwrap();
+    let mut request = request_resume(&ran.id);
+    request.steer = Some("Go smaller.".into());
+    let next = Script::new(Mode::Agree);
+    assert_eq!(
+        home.continue_with(request, &next, &AtomicBool::new(false)),
+        Err(text::PRIVATE_POST.into())
+    );
+    assert!(next.calls().is_empty());
+}
+
+#[test]
+fn plain_messages_in_the_room_are_never_shown_to_a_seat() {
+    let home = Home::new();
+    let id = home.stopped();
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        let aside = format!("Aside marker.\n{}", post("agree", "A small trial"));
+        rooms.room(&id).unwrap().say(&seat("pebble"), &aside);
+    }
+    let turns = Script::new(Mode::Agree);
+    ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert!(
+        turns
+            .calls()
+            .iter()
+            .all(|call| !call.prompt.contains("Aside marker"))
+    );
+}
+
+#[test]
+fn a_round_that_ends_between_two_reads_is_read_again() {
+    let home = Home::new();
+    let id = home.stopped();
+    let propose = post("propose", "A small trial");
+    let mut rooms = home.1.rooms.lock().unwrap();
+    for name in ["pebble", "quill"] {
+        rooms.turn(&id, &seat(name), &propose).unwrap();
+    }
+    drop(rooms);
+    let room = id.clone();
+    home.1.after("messages", move |rooms| {
+        rooms.turn(&room, &seat("pebble"), &propose).unwrap();
+        rooms.step(&room, &seat("pebble")).unwrap();
+    });
+    let turns = Script::new(Mode::Agree);
+    let ran = ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert_eq!(ran.status, "closed");
+    assert!(turns.calls()[0].prompt.starts_with("Round 3."));
+}
+
+#[test]
+fn a_replay_that_never_matches_radios_distances_stops_with_one_sentence() {
+    let home = Home::new();
+    let id = home.stopped();
+    {
+        let mut rooms = home.1.rooms.lock().unwrap();
+        for name in ["pebble", "quill"] {
+            rooms
+                .turn(&id, &seat(name), &post("propose", "A small trial"))
+                .unwrap();
+        }
+        // Radio counted "A small trial"; the room now shows another list.
+        rooms.room(&id).unwrap().messages[0].body = post("propose", "A long voyage");
+    }
+    let turns = Script::new(Mode::Agree);
+    assert_eq!(
+        home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)),
+        Err(text::DIFFERENT.into())
+    );
+    assert!(turns.calls().is_empty());
+}
+
+#[test]
+fn a_box_that_runs_out_while_stopped_closes_the_panel_when_it_is_carried_on() {
+    let home = Home::new();
+    let mut request = home.request();
+    request.time_box = Some("15m".into());
+    let stop = Arc::new(AtomicBool::new(false));
+    let turns = Script::new(Mode::Stop(Arc::clone(&stop)));
+    let ran = ok(home.run(&turns, &stop, |run| convene(run, &request, &mut |_| {})));
+    assert_eq!(ran.status, "stopped");
+    let next = Script::new(Mode::Agree);
+    next.clock.0.store(1000, Ordering::SeqCst);
+    let ran = ok(home.continue_with(request_resume(&ran.id), &next, &AtomicBool::new(false)));
+    assert_eq!(
+        (&*ran.status, ran.outcome.as_deref()),
+        ("closed", Some("time_box"))
+    );
+    assert!(next.calls().is_empty());
+    let panel = ok(home.detail(&ran.id));
+    assert_eq!(panel.summary.status.outcome.as_deref(), Some("time_box"));
+    assert!(
+        panel.result.is_none(),
+        "no round finished, so there is none"
+    );
+}
+
+#[test]
+fn a_deliberation_that_used_its_fifty_rounds_is_closed_without_agreement() {
+    let home = Home::new();
+    let id = home.stopped();
+    let mut rooms = home.1.rooms.lock().unwrap();
+    // The two swap between near and far, so no four rounds in a row fail to move closer.
+    for round in 0..50 {
+        for name in ["pebble", "quill"] {
+            let item = if name == "quill" && round % 2 == 0 {
+                "A short survey"
+            } else {
+                "A small trial"
+            };
+            rooms
+                .turn(&id, &seat(name), &post("propose", item))
+                .unwrap();
+        }
+    }
+    drop(rooms);
+    let status = ok(home.status(&id));
+    assert_eq!(
+        (&*status.status, status.round, status.outcome.as_deref()),
+        ("closed", 50, Some("round_limit"))
+    );
+    let turns = Script::new(Mode::Agree);
+    let ran = ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+    assert_eq!(ran.outcome.as_deref(), Some("round_limit"));
+    assert!(turns.calls().is_empty());
+}
+
+#[test]
+fn has_sat_names_only_the_seats_of_panels_in_radio() {
+    let home = Home::new();
+    home.seed(&new_state(), "stopped");
+    assert!(!voice_panel_runner::has_sat(&home.0, "pebble"));
+    home.stopped();
+    assert!(voice_panel_runner::has_sat(&home.0, "pebble"));
+    assert!(!voice_panel_runner::has_sat(&home.0, "moss"));
 }

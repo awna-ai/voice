@@ -390,9 +390,11 @@ pub fn forget_in(home: &Path, request: dto::ForgetRequest) -> Result<dto::Said> 
     } else {
         format!("{} files", forgotten.files)
     };
-    Ok(said(format!(
-        "Deleted {count}. {name}'s own folder is untouched."
-    )))
+    let mut line = format!("Deleted {count}. {name}'s own folder is untouched.");
+    if let Some(stays) = crate::panels::left_in_radio(home, &listed.member) {
+        line.push_str(&format!(" {stays}"));
+    }
+    Ok(said(line))
 }
 pub fn claude_code_status(request: dto::SlugRequest) -> Result<dto::ClaudeCodeStatus> {
     let home = home(STATUS)?;

@@ -40,7 +40,7 @@ fn closed(h: &Home) -> String {
 }
 
 #[test]
-fn panel_convene_prints_id_rounds_outcome_and_result_path() {
+fn panel_convene_prints_id_rounds_outcome_and_result() {
     let h = Home::new(true);
     let question = h.path.join("question.md");
     fs::write(
@@ -73,17 +73,23 @@ fn panel_convene_prints_id_rounds_outcome_and_result_path() {
         "first line must be the panel id: {text}"
     );
     assert!(text.contains("closed: agreed"), "{text}");
-    let result = h
-        .path
-        .join(".claude/voice/panels")
-        .join(id)
-        .join("result.md");
-    assert!(text.contains(&result.display().to_string()), "{text}");
-    assert!(result.is_file());
+    let (_, markdown) = h
+        .radio
+        .as_ref()
+        .unwrap()
+        .rooms
+        .lock()
+        .unwrap()
+        .result(id)
+        .unwrap();
+    assert!(
+        text.ends_with(&format!("closed: agreed\n\n{}\n", markdown.trim_end())),
+        "{text}"
+    );
     assert!(text.lines().count() >= 4, "round progress missing: {text}");
+    let room = h.path.join(".claude/voice/panels").join(id);
     let convene: serde_json::Value =
-        serde_json::from_slice(&fs::read(result.parent().unwrap().join("convene.json")).unwrap())
-            .unwrap();
+        serde_json::from_slice(&fs::read(room.join("convene.json")).unwrap()).unwrap();
     assert_eq!(convene["question"], "Which trial should we try?");
     assert!(
         convene["background"]
@@ -251,4 +257,57 @@ fn panel_convene_continues_after_failed_skill_refresh() {
                 .unwrap()
     );
     assert!(text.contains("closed: agreed"), "{text}");
+}
+
+#[test]
+fn forgetting_a_panels_assistant_says_what_stays_in_radio() {
+    let h = Home::new(true);
+    closed(&h);
+    let member = h.path.join(".claude/crew/pebble");
+    let out = run(&h, &["forget", member.to_str().unwrap(), "--yes"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.ends_with("\nWhat Pebble wrote in panels stays in Radio on this computer.\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_panel_with_radio_stopped_says_so_and_starts_nothing() {
+    let mut h = Home::new(true);
+    h.radio = None;
+    let question = h.path.join("question.md");
+    fs::write(&question, "Which trial should we try?").unwrap();
+    let file = question.to_str().unwrap();
+    let out = run(
+        &h,
+        &[
+            "panel",
+            "convene",
+            "--question-file",
+            file,
+            "--kind",
+            "text",
+            "--seat",
+            "pebble",
+            "--seat",
+            "quill",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stderr(&out).trim(), voice_api::panels::text::RADIO_DOWN);
+    assert!(!h.path.join(".claude/voice/panels").exists());
+}
+
+#[test]
+fn reopening_a_panel_from_before_radio_is_bad_input() {
+    let h = Home::new(true);
+    let id = h.old_panel("member");
+    let steer = h.path.join("steer.md");
+    fs::write(&steer, "Try a smaller trial.").unwrap();
+    let steer = steer.to_str().unwrap();
+    let out = run(&h, &["panel", "resume", &id, "--steer-file", steer]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(stderr(&out).trim(), voice_api::panels::text::OLD_PANEL);
 }

@@ -13,7 +13,9 @@ export function outcomeWords(outcome: string): string {
   switch (outcome) {
     case 'agreed': return 'They agreed.'
     case 'deadlock': return "They couldn't agree."
-    case 'open': return 'Time ran out before they agreed.'
+    case 'open':
+    case 'time_box': return 'Time ran out before they agreed.'
+    case 'round_limit': return 'They used all their rounds before they agreed.'
     default: return "This result's outcome couldn't be read."
   }
 }

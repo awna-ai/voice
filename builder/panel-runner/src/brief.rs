@@ -1,6 +1,7 @@
 //! Fence every untrusted part of an assistant's turn as data.
 use crate::{
     guard::{forwarded, scrub},
+    notes::Withheld,
     run::Convened,
     text,
 };
@@ -25,7 +26,7 @@ pub fn make_brief(
     previous: &BTreeMap<String, String>,
     steers: &[String],
     reports: &[RoundReport],
-    withheld: &BTreeMap<String, Vec<String>>,
+    withheld: &Withheld,
 ) -> (String, String) {
     let system = text::brief_system(
         &clean(&member.name, 64),
@@ -41,11 +42,8 @@ pub fn make_brief(
     if let Some(previous) = &convene.where_left_off {
         section(&mut parts, text::WHERE_LEFT_OFF, &scrub(previous));
     }
-    if let Some(categories) = withheld
-        .get(seat)
-        .filter(|categories| !categories.is_empty())
-    {
-        parts.push(text::withheld(state.round_no, categories));
+    if let Some((round, categories)) = withheld.get(seat) {
+        parts.push(text::withheld(*round, categories));
     }
     if state.round_no > 0 {
         for name in &state.crew {

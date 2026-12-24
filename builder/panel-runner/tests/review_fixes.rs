@@ -1,6 +1,7 @@
 //! Public-API regressions for forwarded posts and saved member names.
 #![cfg(unix)]
 
+mod support;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -12,13 +13,14 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+use support::FakeRadio;
 use voice_agent::ledger::{Cap, Session};
 use voice_core::crew::{Decisions, NewMember, new_member_embedded};
-use voice_panel_runner::{Clock, Convene, Resume, Turn, Turns, convene, detail, resume, status};
+use voice_panel_runner::{Clock, Convene, Ran, Resume, Run, Turn, Turns, convene, resume};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-struct Home(PathBuf);
+struct Home(PathBuf, FakeRadio);
 impl Home {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
@@ -27,7 +29,7 @@ impl Home {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
-        let home = Self(path);
+        let home = Self(path, FakeRadio::new(&["pebble", "quill"]));
         for name in ["Pebble", "Quill"] {
             let slug = name.to_lowercase();
             let dir = home.0.join(".claude/crew").join(&slug);
@@ -54,24 +56,39 @@ impl Home {
         home
     }
 
-    fn start(&self, turns: &Script) -> String {
-        let ran = convene(
-            &self.0,
-            &Convene {
-                question: "Which small trial should we try?".into(),
-                background: String::new(),
-                kind: "list:1".into(),
-                seats: vec!["pebble".into(), "quill".into()],
-                time_box: Some("deadlock".into()),
-            },
-            &|_, _| true,
-            &|_| true,
+    fn run<T>(&self, turns: &Script, act: impl FnOnce(&Run<'_>) -> T) -> T {
+        act(&Run {
+            home: &self.0,
+            consented: &|_, _| true,
+            refresh_mirror: &|_| true,
+            rooms: &self.1,
             turns,
-            &FakeClock,
-            &AtomicBool::new(false),
-            &mut |_| {},
-        )
-        .unwrap();
+            clock: &FakeClock,
+            stop: &AtomicBool::new(false),
+        })
+    }
+    fn convene(&self, question: &str, background: &str, turns: &Script) -> Result<Ran, String> {
+        let request = Convene {
+            question: question.into(),
+            background: background.into(),
+            kind: "list:1".into(),
+            seats: vec!["pebble".into(), "quill".into()],
+            time_box: Some("deadlock".into()),
+        };
+        self.run(turns, |run| convene(run, &request, &mut |_| {}))
+    }
+    fn reconsider(&self, id: &str, steer: &str, turns: &Script) -> Result<Ran, String> {
+        let request = Resume {
+            id: id.into(),
+            steer: Some(steer.into()),
+            time_box: None,
+        };
+        self.run(turns, |run| resume(run, &request, &mut |_| {}))
+    }
+    fn start(&self, turns: &Script) -> String {
+        let ran = self
+            .convene("Which small trial should we try?", "", turns)
+            .unwrap();
         assert_eq!(ran.status, "closed");
         ran.id
     }
@@ -148,22 +165,25 @@ fn withheld(prose: &str, category: &str, forbidden: &str) {
     );
     let turns = Script::new(first.clone());
     let id = home.start(&turns);
-    let panel = detail(&home.0, &id).unwrap();
+    let panel = voice_panel_runner::detail(&home.0, &id, &home.1).unwrap();
     assert_eq!(
         panel.rounds[0].withheld.get("pebble"),
         Some(&vec![category.to_owned()]),
         "round-1 post must be withheld as {category}"
     );
     let room = home.room(&id);
-    assert_eq!(read(&room.join("withheld/r1-pebble.json"))["text"], first);
-    let transcript = fs::read_to_string(room.join("transcript.jsonl")).unwrap();
-    let entry: Value = transcript
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .find(|entry| entry["round"] == 1 && entry["seat"] == "pebble")
-        .unwrap();
-    assert_eq!(entry["text"], "");
-    assert!(entry["block"].is_null());
+    assert_eq!(
+        read(&room.join("withheld/p1-r1-pebble.json"))["text"],
+        first
+    );
+    let notes = fs::read_to_string(room.join("notes.jsonl")).unwrap();
+    assert!(!notes.contains(forbidden) && !notes.contains("\"unread\""));
+    assert!(
+        home.1
+            .bodies(&id)
+            .iter()
+            .all(|body| !body.contains(forbidden))
+    );
     let prompts = turns.prompts.lock().unwrap();
     let later: Vec<_> = prompts
         .iter()
@@ -218,7 +238,13 @@ fn clean_control_post_is_still_shared() {
     let home = Home::new();
     let turns = Script::new(post("Try\u{1}a small trial."));
     let id = home.start(&turns);
-    assert!(detail(&home.0, &id).unwrap().rounds[0].withheld.is_empty());
+    assert!(
+        voice_panel_runner::detail(&home.0, &id, &home.1)
+            .unwrap()
+            .rounds[0]
+            .withheld
+            .is_empty()
+    );
     let prompts = turns.prompts.lock().unwrap();
     let second: Vec<_> = prompts
         .iter()
@@ -259,44 +285,25 @@ fn matched_invalid_name(name: &str) {
     let turns = Script::new(post("A modest trial."));
     let id = home.start(&turns);
     let room = home.room(&id);
-    for (file, field) in [("convene.json", "seats"), ("state.json", "crew")] {
-        let path = room.join(file);
-        let mut value = read(&path);
-        value[field][0] = json!(name);
-        fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
-    }
-    assert_eq!(
-        read(&room.join("convene.json"))["seats"],
-        read(&room.join("state.json"))["crew"]
-    );
+    let path = room.join("convene.json");
+    let mut value = read(&path);
+    value["seats"][0] = json!(name);
+    fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
     let before = snapshot(&home.0);
     assert_eq!(
-        status(&home.0, &id).unwrap_err(),
+        voice_panel_runner::status(&home.0, &id, &home.1).unwrap_err(),
         voice_panel_runner::text::READ_STATE
     );
     assert_eq!(snapshot(&home.0), before, "status changed files");
     assert_eq!(
-        detail(&home.0, &id).unwrap_err(),
+        voice_panel_runner::detail(&home.0, &id, &home.1).unwrap_err(),
         voice_panel_runner::text::READ_STATE
     );
     assert_eq!(snapshot(&home.0), before, "detail changed files");
     let unused = Script::new(post("A modest trial."));
     assert_eq!(
-        resume(
-            &home.0,
-            &Resume {
-                id,
-                steer: Some("Try a smaller trial.".into()),
-                time_box: None
-            },
-            &|_, _| true,
-            &|_| true,
-            &unused,
-            &FakeClock,
-            &AtomicBool::new(false),
-            &mut |_| {},
-        )
-        .unwrap_err(),
+        home.reconsider(&id, "Try a smaller trial.", &unused)
+            .unwrap_err(),
         voice_panel_runner::text::READ_STATE
     );
     assert_eq!(snapshot(&home.0), before, "resume changed files");
@@ -377,27 +384,11 @@ fn decoded_block_values_check_forwarded_forms() {
 fn reopened_result_is_scrubbed_before_fencing() {
     let home = Home::new();
     let id = home.start(&Script::new(post("A modest trial.")));
-    fs::write(
-        home.room(&id).join("result.md"),
-        "Earlier\u{e0041}\u{ad}\u{fe0f} proposal.",
-    )
-    .unwrap();
+    // Words the daemon would answer: whatever is in them, a brief holds them scrubbed.
+    *home.1.markdown.lock().unwrap() = Some("Earlier\u{e0041}\u{ad}\u{fe0f} proposal.".into());
     let turns = Script::new(post("A modest trial."));
-    resume(
-        &home.0,
-        &Resume {
-            id,
-            steer: Some("Try a smaller trial.".into()),
-            time_box: None,
-        },
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        &FakeClock,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .unwrap();
+    home.reconsider(&id, "Try a smaller trial.", &turns)
+        .unwrap();
     let prompts = turns.prompts.lock().unwrap();
     assert!(!prompts.is_empty());
     for prompt in prompts.iter() {
@@ -495,22 +486,7 @@ fn invisible_boundary_question_is_refused_without_writes() {
     let home = Home::new();
     let before = snapshot(&home.0);
     let turns = Script::new(post("A modest trial."));
-    let result = convene(
-        &home.0,
-        &Convene {
-            question: "Should x\u{200b}/Users/rowan/ go?".into(),
-            background: String::new(),
-            kind: "list:1".into(),
-            seats: vec!["pebble".into(), "quill".into()],
-            time_box: Some("deadlock".into()),
-        },
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        &FakeClock,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    );
+    let result = home.convene("Should x\u{200b}/Users/rowan/ go?", "", &turns);
     assert!(result.is_err(), "question path must be refused");
     assert_eq!(snapshot(&home.0), before, "refused question wrote files");
     assert!(turns.prompts.lock().unwrap().is_empty());
@@ -522,20 +498,7 @@ fn invisible_boundary_steer_is_refused_without_writes() {
     let id = home.start(&Script::new(post("A modest trial.")));
     let before = snapshot(&home.0);
     let turns = Script::new(post("A modest trial."));
-    let result = resume(
-        &home.0,
-        &Resume {
-            id,
-            steer: Some("see\u{200b}/Users/rowan/x".into()),
-            time_box: None,
-        },
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        &FakeClock,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    );
+    let result = home.reconsider(&id, "see\u{200b}/Users/rowan/x", &turns);
     assert!(result.is_err(), "steer path must be refused");
     assert_eq!(snapshot(&home.0), before, "refused steer wrote files");
     assert!(turns.prompts.lock().unwrap().is_empty());
@@ -545,42 +508,15 @@ fn invisible_boundary_steer_is_refused_without_writes() {
 fn saved_inputs_are_scrubbed_before_cleaning() {
     let home = Home::new();
     let turns = Script::new(post("A modest trial."));
-    let ran = convene(
-        &home.0,
-        &Convene {
-            question: "Which tri\u{200b}al?".into(),
-            background: "A modest tri\u{200b}al.".into(),
-            kind: "list:1".into(),
-            seats: vec!["pebble".into(), "quill".into()],
-            time_box: Some("deadlock".into()),
-        },
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        &FakeClock,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .unwrap();
+    let ran = home
+        .convene("Which tri\u{200b}al?", "A modest tri\u{200b}al.", &turns)
+        .unwrap();
     let metadata = read(&home.room(&ran.id).join("convene.json"));
     assert_eq!(metadata["question"], "Which trial?");
     assert_eq!(metadata["background"], "A modest trial.");
-    resume(
-        &home.0,
-        &Resume {
-            id: ran.id.clone(),
-            steer: Some("Try a tri\u{200b}al.".into()),
-            time_box: None,
-        },
-        &|_, _| true,
-        &|_| true,
-        &turns,
-        &FakeClock,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .unwrap();
-    let transcript = fs::read_to_string(home.room(&ran.id).join("transcript.jsonl")).unwrap();
+    home.reconsider(&ran.id, "Try a tri\u{200b}al.", &turns)
+        .unwrap();
+    let transcript = fs::read_to_string(home.room(&ran.id).join("notes.jsonl")).unwrap();
     let steer = transcript
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())

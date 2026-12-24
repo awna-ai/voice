@@ -26,6 +26,8 @@ zeroize = "=1.9.1"
 libc = "=0.2.191"
 
 [dev-dependencies]
+radio-client = { git = "https://github.com/awna-ai/radio", tag = "v0.4.0" }
+radio-panels = { git = "https://github.com/awna-ai/radio", tag = "v0.4.0" }
 voice-agent = { path = "../agent", features = ["test-stubs"] }
 
 [features]
