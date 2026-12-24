@@ -12,6 +12,16 @@ fn one(answer: Value) -> FakeRadio {
     FakeRadio::answering(&[answer])
 }
 
+/// Every request line the fake kept, each for an op `hello` asks Radio for.
+fn used(fake: FakeRadio) -> Vec<Value> {
+    let requests = fake.requests();
+    for request in &requests {
+        let op = request["op"].as_str().unwrap();
+        assert!(USED_OPS.contains(&op), "hello doesn't ask for {op}");
+    }
+    requests
+}
+
 fn message(error: Error) -> String {
     match error {
         Error::Invalid(message) => message,
@@ -123,7 +133,7 @@ fn each_link_op_sends_only_its_own_fields() {
         .unwrap();
     assert_eq!(radio.deliveries(Some(2), Some(10)).unwrap()[0].id, 3);
     assert_eq!(
-        fake.requests(),
+        used(fake),
         vec![
             json!({"op": "register", "app": "voice", "app_version": env!("CARGO_PKG_VERSION"),
                 "members": [{"kind": "assistant", "name": "quill"}], "v": 1}),
@@ -640,7 +650,7 @@ fn each_deliberation_op_sends_only_its_own_fields() {
     let quill = json!({"kind": "assistant", "name": "quill"});
     let moss = json!({"kind": "assistant", "name": "moss"});
     assert_eq!(
-        fake.requests(),
+        used(fake),
         vec![
             json!({"op": "deliberation_convene", "room": "panel-1", "title": "Which?", "author": robin,
                 "kind": "list", "n": 3, "seats": [quill, moss], "time_box": "15m", "v": 1}),
@@ -702,7 +712,7 @@ fn a_rooms_messages_are_read_page_by_page_to_the_end() {
     );
     assert_eq!(read[2].body, "post 5");
     assert_eq!(
-        fake.requests(),
+        used(fake),
         vec![
             json!({"op": "read", "room": "panel-1", "since": 0, "v": 1}),
             json!({"op": "read", "room": "panel-1", "since": 2, "v": 1}),
