@@ -907,10 +907,10 @@ While Voice runs, an assistant with a seat in a panel another app convened takes
   fails or is withheld is left to the convener's `deliberation_step` (V-Q27). A round is asked once: asking again would
   spend the person's money on another app's behalf. What cost nothing is tried again: an assistant busy elsewhere in Voice
   at each look, a panel Radio couldn't read up to three times. An answer to a round the convener has ended is dropped.
-- **Voice's own rooms are told apart by its panel folders,** read again once the assistant's spending session is held. A run
-  of Voice's own holds the same session from before it convenes until it ends, so the two can't cross. A panel opened
-  again writes its next room down (`opening.jsonl`) before Radio opens it. Beside a panel whose list is there but can't be read, any
-  room with a name of Voice's making counts as Voice's.
+- **Voice's own rooms are told apart by its panel folders,** read again once the assistant's spending session is held. A
+  run of Voice's own holds the same session from before it convenes until it ends, so the two can't cross. A panel
+  opened again writes its next room down (`opening.jsonl`) before Radio opens it. Beside a panel whose list is there but
+  can't be read, any room with a name of Voice's making counts as Voice's.
 - **Another app's names stay out of the instructions.** Radio lets a seat's name be a sentence. In Voice's own panels a name
   is a folder's, so it labels a fence and makes the draft ids in the system prompt. Here both are inside fences.
 - **Another seat's private detail is left out, and the assistant still answers.** In Voice's own panel it stops the panel,

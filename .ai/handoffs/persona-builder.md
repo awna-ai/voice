@@ -33,6 +33,9 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier, delta pass** (Opus, at `4c1bc5c0`): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: a stray file or a
   panel that never opened made every room with a name of Voice's making count as Voice's. Accepted: a turn the person
   posts between two reads milliseconds apart is shown as a post of theirs.
+- **Verifier, second delta pass** (Opus, at `df0280d2`): PASS, five nits. Accepted: a panel reopened by an unreleased build
+  before fix-up 1 that then loses its `convene.json` isn't known as Voice's; damage in the moment between the look and the
+  turn costs that seat one round in silence; a doubt is said once per room until Voice restarts.
 - **Limits:** the brief has the room's title only, at most 120 characters, since Radio has no field for a background. One
   slow answer delays the next look, up to ten minutes.
 - **Left:** VF83 (`6cS2ONxP`): the person sees, limits and can turn off these turns. Seats on other Macs are VO16.8.
