@@ -133,6 +133,14 @@ pub const PARITY: &[Parity] = &[
         cli: &[&["radio", "history"]],
     },
     Parity {
+        app: "radio_start",
+        cli: &[&["radio", "install"]],
+    },
+    Parity {
+        app: "radio_restart",
+        cli: &[&["radio", "restart"]],
+    },
+    Parity {
         app: "claude_code_folders",
         cli: &[&["folders"]],
     },
@@ -377,6 +385,8 @@ mod tests {
             ("radio_send_history", "send"),
             ("radio_take_deliveries", "take"),
             ("radio_history_status", "history"),
+            ("radio_start", "install"),
+            ("radio_restart", "restart"),
         ] {
             let row = PARITY.iter().find(|row| row.app == app);
             assert!(row.is_some(), "{app} must have CLI parity");

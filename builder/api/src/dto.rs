@@ -1398,6 +1398,18 @@ pub struct RadioNameRequest {
     pub name: String,
 }
 
+/// One request from Radio's own screen; `radio::screen` decides what may go through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct RadioCallRequest {
+    pub op: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub request: serde_json::Map<String, serde_json::Value>,
+}
+/// Radio's own answer to its screen, passed on as it is.
+pub type RadioAnswer = serde_json::Value;
+
 impl std::fmt::Debug for Invite {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Invite")

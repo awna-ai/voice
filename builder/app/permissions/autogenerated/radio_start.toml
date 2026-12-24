@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-radio-start"
+description = "Enables the radio_start command without any pre-configured scope."
+commands.allow = ["radio_start"]
+
+[[permission]]
+identifier = "deny-radio-start"
+description = "Denies the radio_start command without any pre-configured scope."
+commands.deny = ["radio_start"]

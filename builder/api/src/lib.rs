@@ -60,6 +60,7 @@ mod roles_files;
 pub mod reader_client;
 
 pub mod radio;
+pub use radio::screen::{radio_call, radio_person, radio_restart, radio_show_log, radio_start};
 
 pub mod permissions;
 pub use permissions::*;

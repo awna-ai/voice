@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-radio-show-log"
+description = "Enables the radio_show_log command without any pre-configured scope."
+commands.allow = ["radio_show_log"]
+
+[[permission]]
+identifier = "deny-radio-show-log"
+description = "Denies the radio_show_log command without any pre-configured scope."
+commands.deny = ["radio_show_log"]

@@ -3,7 +3,7 @@ use clap::Subcommand;
 use std::io::{IsTerminal, Read, Write};
 use voice_api::{
     dto, pairing,
-    radio::{Radio, install, shipped_radio, status_lines, text},
+    radio::{Radio, install, restart, shipped_radio, status_lines, text},
     sending,
 };
 use voice_core::error::{Error, Result};
@@ -15,6 +15,8 @@ pub enum RadioCommand {
     Status,
     /// Install or update Radio from Voice's own copy
     Install,
+    /// Restart the Radio on this computer
+    Restart,
     /// Show or set this computer's VPN address
     Address { ip: Option<String> },
     /// Make a join code for another computer
@@ -276,6 +278,7 @@ pub fn run(command: RadioCommand) -> Result<std::process::ExitCode> {
             });
         }
         RadioCommand::Install => println!("{}", install(&home)?),
+        RadioCommand::Restart => println!("{}", restart(&home)?),
         RadioCommand::Address { ip } => {
             let address = match ip {
                 Some(ip) => pairing::set_link_address(&home, &ip),

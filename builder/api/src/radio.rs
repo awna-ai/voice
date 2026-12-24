@@ -13,6 +13,8 @@ use std::{
 };
 use voice_core::error::{Error, Result};
 
+pub mod screen;
+
 /// Voice's app name in Radio.
 pub const APP: &str = "voice";
 /// The kind of member each of Voice's assistants is in Radio.
@@ -67,6 +69,10 @@ pub mod text {
     pub const INSTALL_TOO_LONG: &str =
         "Radio took too long to install, so Voice stopped it. Try again.";
     pub const NOT_RUNNING: &str = "Radio isn't running on this computer.";
+    pub const RESTARTED: &str = "Radio restarted.";
+    pub const RESTART_FAILED: &str = "Radio couldn't be restarted. Try again in a moment.";
+    pub const NO_LOG: &str = "Radio hasn't written a log on this computer yet.";
+    pub const LOG_NOT_SHOWN: &str = "Voice couldn't show Radio's log.";
     pub const NO_HOME: &str = "Voice can't find your home folder, so it can't reach Radio.";
     pub const NO_ANSWER: &str = "Radio didn't answer. Try again in a moment.";
     pub const REFUSED: &str = "Radio refused, without saying why.";
@@ -148,6 +154,12 @@ pub fn install_on_start() -> std::thread::JoinHandle<Result<&'static str>> {
     })
 }
 
+/// Restarts the Radio that is installed, whichever app installed it: `radio restart` acts on its
+/// launch agent, so Voice runs its own copy, which it has checked nobody else can change.
+pub fn restart(home: &Path) -> Result<&'static str> {
+    restart_within(&shipped_radio(home)?, INSTALL_WAIT)
+}
+
 fn in_background(
     install: impl FnOnce() -> Result<&'static str> + Send + 'static,
 ) -> std::thread::JoinHandle<Result<&'static str>> {
@@ -155,22 +167,53 @@ fn in_background(
 }
 
 fn install_within(radio: &Path, handler: &Path, wait: Duration) -> Result<&'static str> {
-    let invalid = |sentence: &str| Error::Invalid(sentence.into());
+    let install = [
+        "install",
+        "--app",
+        APP,
+        "--app-version",
+        env!("CARGO_PKG_VERSION"),
+        "--handler",
+    ];
+    let sentence = match run_copy(radio, |copy| copy.args(install).arg(handler), wait)? {
+        // 4: installed, but older rooms weren't brought in; Voice passes none.
+        Ended::Exited(Some(0 | 4)) => return Ok(text::INSTALLED),
+        Ended::Exited(Some(1)) => text::INSTALL_FAILED,
+        Ended::Exited(Some(2)) => text::INSTALL_REFUSED,
+        Ended::Exited(Some(3)) => text::NO_SCREEN,
+        Ended::Exited(_) => text::INSTALL_STOPPED,
+        Ended::TooLong => text::INSTALL_TOO_LONG,
+    };
+    Err(Error::Invalid(sentence.into()))
+}
+
+fn restart_within(radio: &Path, wait: Duration) -> Result<&'static str> {
+    match run_copy(radio, |copy| copy.arg("restart"), wait)? {
+        Ended::Exited(Some(0)) => Ok(text::RESTARTED),
+        _ => Err(Error::Invalid(text::RESTART_FAILED.into())),
+    }
+}
+
+enum Ended {
+    /// Its exit code; none when a signal ended it, or its end can't be read.
+    Exited(Option<i32>),
+    /// Voice stopped it at the deadline.
+    TooLong,
+}
+
+/// Runs a copy of Radio that Voice has checked, with nothing of Voice's environment but the home.
+fn run_copy(
+    radio: &Path,
+    arguments: impl FnOnce(&mut Command) -> &mut Command,
+    wait: Duration,
+) -> Result<Ended> {
+    let no_copy = || Error::Invalid(text::NO_COPY.into());
     // Only an absolute path: a bare name would be looked up on PATH.
     if !radio.is_absolute() {
-        return Err(invalid(text::NO_COPY));
+        return Err(no_copy());
     }
     copy_to_run(radio)?;
-    let mut child = Command::new(radio)
-        .args([
-            "install",
-            "--app",
-            APP,
-            "--app-version",
-            env!("CARGO_PKG_VERSION"),
-            "--handler",
-        ])
-        .arg(handler)
+    let mut child = arguments(&mut Command::new(radio))
         // Radio reads its home and a launchctl override from its environment: hand it only the home.
         .env_clear()
         .envs(std::env::var_os("HOME").map(|home| ("HOME", home)))
@@ -181,31 +224,23 @@ fn install_within(radio: &Path, handler: &Path, wait: Duration) -> Result<&'stat
         // Its own process group, so giving up stops whatever it started too.
         .process_group(0)
         .spawn()
-        .map_err(|_| invalid(text::NO_COPY))?;
+        .map_err(|_| no_copy())?;
     let deadline = Instant::now() + wait;
-    let status = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => return Ok(Ended::Exited(status.code())),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             waited => {
                 // SAFETY: kill takes no pointers; a negative pid names the child's own group.
                 unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
                 let _ = child.wait();
-                return Err(invalid(if waited.is_err() {
-                    text::INSTALL_STOPPED
+                return Ok(if waited.is_err() {
+                    Ended::Exited(None)
                 } else {
-                    text::INSTALL_TOO_LONG
-                }));
+                    Ended::TooLong
+                });
             }
         }
-    };
-    match status.code() {
-        // 4: installed, but older rooms weren't brought in; Voice passes none.
-        Some(0 | 4) => Ok(text::INSTALLED),
-        Some(1) => Err(invalid(text::INSTALL_FAILED)),
-        Some(2) => Err(invalid(text::INSTALL_REFUSED)),
-        Some(3) => Err(invalid(text::NO_SCREEN)),
-        _ => Err(invalid(text::INSTALL_STOPPED)),
     }
 }
 
@@ -693,15 +728,15 @@ pub(crate) fn shown(line: String) -> String {
 /// Radio's refusals are fixed ASCII phrases; show one only when it is one short line of them.
 fn refusal(phrase: Option<&str>) -> String {
     match phrase {
-        Some(phrase)
-            if !phrase.is_empty()
-                && phrase.chars().count() <= PHRASE_MAX
-                && phrase.chars().all(|c| c == ' ' || c.is_ascii_graphic()) =>
-        {
-            format!("Radio said: {phrase}.")
-        }
+        Some(phrase) if plain_phrase(phrase) => format!("Radio said: {phrase}."),
         _ => text::REFUSED.into(),
     }
+}
+
+fn plain_phrase(phrase: &str) -> bool {
+    !phrase.is_empty()
+        && phrase.chars().count() <= PHRASE_MAX
+        && phrase.chars().all(|c| c == ' ' || c.is_ascii_graphic())
 }
 
 /// `voice radio status`: where Voice's copy is, whether Radio answers, and the linked computers.

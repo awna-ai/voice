@@ -197,6 +197,33 @@ pub fn radio_history_status(
 }
 
 #[tauri::command(async)]
+pub fn radio_start() -> Result<(), voice_api::dto::Failure> {
+    voice_api::radio_start()
+}
+
+#[tauri::command(async)]
+pub fn radio_restart() -> Result<(), voice_api::dto::Failure> {
+    voice_api::radio_restart()
+}
+
+#[tauri::command(async)]
+pub fn radio_person() -> Result<String, voice_api::dto::Failure> {
+    voice_api::radio_person()
+}
+
+#[tauri::command(async)]
+pub fn radio_call(
+    request: voice_api::dto::RadioCallRequest,
+) -> Result<voice_api::dto::RadioAnswer, voice_api::dto::Failure> {
+    voice_api::radio_call(request)
+}
+
+#[tauri::command(async)]
+pub fn radio_show_log() -> Result<(), voice_api::dto::Failure> {
+    voice_api::radio_show_log()
+}
+
+#[tauri::command(async)]
 pub fn claude_code_folders(
     request: voice_api::dto::SlugRequest,
 ) -> Result<voice_api::dto::ClaudeCodeFolders, voice_api::dto::Failure> {

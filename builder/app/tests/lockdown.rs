@@ -76,6 +76,11 @@ fn lockdown_1_command_lists_agree_in_order() {
             "radio_send_history",
             "radio_take_deliveries",
             "radio_history_status",
+            "radio_start",
+            "radio_restart",
+            "radio_person",
+            "radio_call",
+            "radio_show_log",
             "flights_status",
             "flights_runs",
             "flights_held",
@@ -157,7 +162,8 @@ fn lockdown_1_command_lists_agree_in_order() {
     );
     assert_eq!(
         PARITY.iter().map(|row| row.app).collect::<Vec<_>>(),
-        // Flight's companion owns these operations; they have no Voice CLI equivalent.
+        // Flight's companion and Radio's own `radio` command own these operations; they have no
+        // Voice CLI equivalent.
         expected
             .iter()
             .copied()
@@ -169,6 +175,9 @@ fn lockdown_1_command_lists_agree_in_order() {
                     "flights_held_item",
                     "flights_approve",
                     "flights_decline",
+                    "radio_person",
+                    "radio_call",
+                    "radio_show_log",
                 ]
                 .contains(command)
             })

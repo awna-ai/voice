@@ -303,6 +303,32 @@ fn install_says_each_exit_code_plainly() {
 }
 
 #[test]
+fn restart_runs_the_checked_copy_and_says_how_it_went() {
+    for (exit, expected) in [
+        ("exit 0", Ok(text::RESTARTED)),
+        ("exit 1", Err(text::RESTART_FAILED)),
+        ("exit 3", Err(text::RESTART_FAILED)),
+        ("exit 4", Err(text::RESTART_FAILED)),
+        ("kill -9 $$", Err(text::RESTART_FAILED)),
+    ] {
+        let scratch = Scratch::new();
+        let (radio, args) = fake_copy(&scratch, exit);
+        let got = restart_within(&radio, Duration::from_secs(60)).map_err(message);
+        assert_eq!(got, expected.map_err(str::to_owned), "{exit}");
+        assert_eq!(fs::read_to_string(args).unwrap(), "restart\n");
+    }
+    let scratch = Scratch::new();
+    let (radio, args) = fake_copy(&scratch, "exit 0");
+    fs::set_permissions(&radio, fs::Permissions::from_mode(0o775)).unwrap();
+    let got = restart_within(&radio, Duration::from_secs(60));
+    assert_eq!(message(got.unwrap_err()), text::COPY_UNSAFE);
+    assert!(!args.exists());
+    let (slow, _) = fake_copy(&scratch, "sleep 30");
+    let got = restart_within(&slow, Duration::from_millis(500));
+    assert_eq!(message(got.unwrap_err()), text::RESTART_FAILED);
+}
+
+#[test]
 fn install_refuses_a_missing_linked_or_odd_copy_before_running() {
     let scratch = Scratch::new();
     let (real, args) = fake_copy(&scratch, "exit 0");
