@@ -722,6 +722,23 @@ fn a_rooms_messages_are_read_page_by_page_to_the_end() {
 }
 
 #[test]
+fn a_room_past_the_limit_is_not_read_to_the_end() {
+    let page = |from: u64, count: u64| {
+        json!({"ok": true,
+        "messages": (from..from + count).map(room_message).collect::<Vec<_>>()})
+    };
+    let limit = ROOM_MESSAGES_MAX as u64;
+    let full = FakeRadio::answering(&[page(1, limit), json!({"ok": true, "messages": []})]);
+    let read = full.radio().room_messages("panel-1").unwrap();
+    assert_eq!(read.len(), ROOM_MESSAGES_MAX);
+    full.requests();
+    let over = FakeRadio::answering(&[page(1, limit), page(limit + 1, 1)]);
+    let error = over.radio().room_messages("panel-1").unwrap_err();
+    assert_eq!(message(error.sentence()), text::ROOM_TOO_LONG);
+    assert_eq!(over.requests().len(), 2);
+}
+
+#[test]
 fn a_page_that_does_not_move_on_ends_the_read() {
     // Two answers only: a third read would find nobody listening and say so instead.
     for second in [

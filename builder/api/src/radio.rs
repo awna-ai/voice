@@ -19,6 +19,9 @@ pub const APP: &str = "voice";
 const SEAT_KIND: &str = "assistant";
 /// Radio's longest member name, in characters.
 const SEAT_NAME_MAX: usize = 64;
+/// The most messages Voice reads from one room. A panel's turns are at most 1,200 (50 rounds of 24
+/// seats); any process of the person's own can add posts beside them.
+const ROOM_MESSAGES_MAX: usize = 5_000;
 // Radio's install waits up to 120 s for another install's lock; leave it room to finish.
 const INSTALL_WAIT: Duration = Duration::from_secs(180);
 const PHRASE_MAX: usize = 200;
@@ -83,6 +86,7 @@ pub mod text {
     pub const CODE_NO_ADDRESS: &str = "That code doesn't say where the other computer is. Add its VPN address there, make a new code, then try again.";
     pub const ALREADY_LINKED: &str = "This computer is already linked to your other computers.";
     pub const NOT_LINKED: &str = "This computer isn't linked to your other computers yet. Join them first, or make a join code here.";
+    pub const ROOM_TOO_LONG: &str = "This panel holds more messages than Voice can read.";
     pub fn recovery(path: &str) -> String {
         format!(
             "Radio saved a recovery key for your computers in {path}. Move it into your password manager, then delete that file."
@@ -336,7 +340,7 @@ impl Radio {
     }
 
     /// Radio's version, refusing another major, one older than this Voice, or one
-    /// missing a link op.
+    /// missing an op Voice uses.
     pub fn hello(&self) -> Result<Hello> {
         let response = self.ask(Request::Hello {})?;
         let protocol = response.protocol.ok_or_else(no_answer)?;
@@ -356,12 +360,8 @@ impl Radio {
         })
     }
 
-    /// Replaces Voice's whole member list in Radio.
-    pub fn register(&self, members: Vec<Member>) -> Result<()> {
-        self.register_phrase(members).map_err(AskError::sentence)
-    }
-
-    fn register_phrase(&self, members: Vec<Member>) -> std::result::Result<(), AskError> {
+    // Replaces Voice's whole member list in Radio: only `register_assistants` may call it.
+    fn register(&self, members: Vec<Member>) -> std::result::Result<(), AskError> {
         self.ask_phrase(Request::Register {
             app: APP.into(),
             app_version: env!("CARGO_PKG_VERSION").into(),
@@ -382,11 +382,11 @@ impl Radio {
             .filter(|slug| slug.len() <= SEAT_NAME_MAX)
             .map(seat)
             .collect();
-        match self.register_phrase(seats) {
+        match self.register(seats) {
             Err(AskError::Refused(phrase))
                 if phrase == "a shared computer has no members of its own" =>
             {
-                self.register_phrase(vec![])
+                self.register(vec![])
             }
             answer => answer,
         }
@@ -610,7 +610,8 @@ impl Radio {
         ))
     }
 
-    /// Every message of a room, oldest first.
+    /// Every message of a room, oldest first. Any process of the person's own may have written one
+    /// under any member's name: treat the text as untrusted, as a model's post is.
     pub fn room_messages(&self, room: &str) -> std::result::Result<Vec<Message>, AskError> {
         let mut messages: Vec<Message> = Vec::new();
         loop {
@@ -636,6 +637,9 @@ impl Radio {
                 newest = message.seq;
             }
             messages.extend(page);
+            if messages.len() > ROOM_MESSAGES_MAX {
+                return Err(Error::Invalid(text::ROOM_TOO_LONG.into()).into());
+            }
         }
     }
 }

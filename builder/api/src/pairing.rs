@@ -109,7 +109,7 @@ pub(crate) fn ready(home: &Path, radio: &Radio) -> Result<()> {
         Err(error) => Err(radio_error(error)),
     }
 }
-/// Registers Voice in Radio with every assistant on this computer.
+/// Registers Voice in Radio with every assistant it can read on this computer.
 fn register_assistants(home: &Path, radio: &Radio) -> Result<()> {
     let listed =
         voice_core::assistants::list(home).map_err(|_| failure(crate::assistants::FIND))?;

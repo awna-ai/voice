@@ -205,13 +205,16 @@ fn naming_and_linking_register_every_assistant() {
     assistant(&h.0, "wren", "Wren", false);
     assistant(&h.0, "lark", "Lark", true);
     // Radio's names stop at 64 characters, and one it can't hold would refuse the whole list.
-    let long = "a".repeat(65);
-    let folder = h.0.join(".claude/crew").join(&long);
-    fs::create_dir_all(&folder).unwrap();
+    let (longest, too_long) = ("a".repeat(64), "b".repeat(65));
     let member = fs::read_to_string(h.0.join(".claude/crew/wren/member.json")).unwrap();
-    fs::write(folder.join("member.json"), member.replace("wren", &long)).unwrap();
-    assert_eq!(voice_core::assistants::list(&h.0).unwrap().len(), 3);
-    let members = json!([{"kind":"assistant","name":"lark"},{"kind":"assistant","name":"wren"}]);
+    for slug in [&longest, &too_long] {
+        let folder = h.0.join(".claude/crew").join(slug);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("member.json"), member.replace("wren", slug)).unwrap();
+    }
+    assert_eq!(voice_core::assistants::list(&h.0).unwrap().len(), 4);
+    let members = json!([{"kind":"assistant","name":"lark"},
+        {"kind":"assistant","name":longest}, {"kind":"assistant","name":"wren"}]);
     let fake = FakeRadio::answering(&[
         link_hello(),
         json!({"ok":true}),
