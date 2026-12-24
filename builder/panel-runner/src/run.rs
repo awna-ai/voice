@@ -569,17 +569,14 @@ impl Panel<'_> {
         }
         let mut previous = told.unread;
         previous.extend(held.posts.clone());
+        let interjections = crate::interjections::check(&held.interjections, &filters);
         Ok(asked
             .iter()
             .map(|seat| {
                 let seen = crate::notes::seen(&self.notes, self.part(), &seat.member.slug);
                 let mut steers: Vec<_> =
                     told.steers.iter().cloned().map(Steer::Direction).collect();
-                steers.extend(crate::interjections::since(
-                    &held.interjections,
-                    seen,
-                    &filters,
-                ));
+                steers.extend(crate::interjections::since(&interjections, seen));
                 make_brief(
                     &seat.member.slug,
                     &seat.member,

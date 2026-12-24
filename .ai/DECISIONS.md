@@ -876,5 +876,7 @@ The person can post in a panel's room while it runs, and each seat's next brief 
 - **A private detail leaves the post out and never stops the panel.** Radio keeps the post for good, so stopping, as for
   an assistant's post that got past the guard, would end the panel. The brief says how many were left out and why. The
   person isn't told yet.
+- **Only the panel's newest room is read.** A post made after the last turn of a finished panel reaches nobody, even
+  when a new direction opens the panel again: that direction is where the person says it.
 - **Only `human` counts:** the person at this computer. A person on another computer has another kind, and rooms of a
   network aren't read here yet.

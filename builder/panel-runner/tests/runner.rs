@@ -263,6 +263,8 @@ enum Mode {
     First(String),
     Propose,
     Fail,
+    /// The first seat can't answer its first round.
+    FailFirst,
     Leak,
     Stop(Arc<AtomicBool>),
 }
@@ -304,7 +306,8 @@ impl Turns for Script {
         if let Mode::Stop(stop) = &self.mode {
             stop.store(true, Ordering::SeqCst);
         }
-        if matches!(self.mode, Mode::Fail) {
+        let first = round == 1 && seat == "pebble";
+        if matches!(self.mode, Mode::Fail) || matches!(self.mode, Mode::FailFirst) && first {
             return Turn {
                 error: Some("The assistant could not answer.".into()),
                 ..Turn::default()
@@ -1925,7 +1928,16 @@ fn a_post_already_shown_is_not_shown_again_when_a_stopped_panel_goes_on() {
 }
 
 #[test]
-fn a_seat_whose_answer_was_withheld_is_shown_the_post_again() {
+fn a_seat_whose_answer_did_not_count_is_shown_the_post_again() {
+    for mode in [
+        Mode::First("See orchidhouse.".into()),
+        Mode::First("Words with no block.".into()),
+        Mode::FailFirst,
+    ] {
+        shown_again_to_the_first_seat(mode);
+    }
+}
+fn shown_again_to_the_first_seat(mode: Mode) {
     let home = Home::new();
     let id = home.stopped();
     {
@@ -1933,7 +1945,7 @@ fn a_seat_whose_answer_was_withheld_is_shown_the_post_again() {
         let room = rooms.room(&id).unwrap();
         room.say(&person("Robin"), "Mind the cost.");
     }
-    let turns = Script::new(Mode::First("See orchidhouse.".into()));
+    let turns = Script::new(mode);
     ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
     assert_eq!(
         told(&turns, &shown("Robin", "Mind the cost.")),
@@ -1961,6 +1973,31 @@ fn a_post_with_a_private_detail_is_left_out_with_the_reason_and_the_panel_goes_o
     assert_eq!(told(&turns, &shown("Robin", "Mind the cost.")), both(&[1]));
     for hidden in ["example.com", "orchidhouse", "Ask a neighbour."] {
         assert_eq!(told(&turns, hidden), both(&[]), "{hidden}");
+    }
+}
+
+#[test]
+fn a_rule_about_how_a_text_starts_finds_it_in_a_post_a_name_or_a_computer() {
+    for (rule, name, body) in [
+        ("^the old pier", "Robin", "The old pier is shut."),
+        ("^robin$", "Robin", "Mind the cost."),
+        ("^stand-in$", "Robin", "Mind the cost."),
+    ] {
+        let home = Home::new();
+        let id = home.stopped();
+        let member = home.0.join(".claude/crew/quill/member.json");
+        let mut value = read(&member);
+        value["filters"]["personal"] = json!(rule);
+        fs::write(member, serde_json::to_vec(&value).unwrap()).unwrap();
+        {
+            let mut rooms = home.1.rooms.lock().unwrap();
+            rooms.room(&id).unwrap().say(&person(name), body);
+        }
+        let turns = Script::new(Mode::Agree);
+        ok(home.continue_with(request_resume(&id), &turns, &AtomicBool::new(false)));
+        assert_eq!(told(&turns, body), both(&[]), "{rule}");
+        let line = "1 post from the person in the room is left out: it had private.";
+        assert_eq!(told(&turns, line), both(&[1]), "{rule}");
     }
 }
 

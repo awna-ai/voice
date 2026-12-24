@@ -14,14 +14,15 @@ this, each seat's next brief shows it.
    answering has a lower number than some of their turns, so comparing with the turn's own number would lose it. So each
    counted turn's line in `notes.jsonl` keeps `seen`: the newest message when its brief was made. A seat whose answer
    failed, was withheld or couldn't be read had no turn, so its next brief shows the posts again. A line without `seen`
-   (a panel from before this, or a run that ended before it was saved) counts as nothing seen.
+   (a panel from before this, or a run that ended before it was saved) is passed over for the seat's earlier one, or none:
+   a post may then be shown twice, never lost.
 3. **How they are shown.** In room order, each in a fence of its own labelled *the person in the room*, never *steer from
    the convener*. The first line inside the fence is the name and the computer: both are anyone's words, so they stay out
    of the label. They go in through `make_brief`'s `steers`, which now says what each one is.
 4. **The guard.** Each post, its name and computer included, is checked as a post read back from Radio is, with every
    seat's filters. A finding leaves that post out, and one line says how many and why. It doesn't stop the panel: the
    post stays in the room for good, so the panel could never go on.
-5. **The cap** is 8 KiB a brief. The newest are kept, and one line says how many earlier ones are left out.
+5. **The cap** is 8 KiB of posts a brief, their fences not counted. The newest are kept, and one line says how many earlier ones are left out.
 6. **No turn, no vote.** Radio counts only `deliberation_turn`, and the replay reads only the turns Radio counted.
 
 ## What does not change
@@ -36,4 +37,5 @@ The five panel commands, their DTOs, the screens, and what is read from a room t
 
 ## Follow-up
 
-The person isn't told when a post of theirs is left out: only the brief says so. Filed as a card of its own.
+The person isn't told when a post of theirs is left out, or reached a finished panel after its last turn: only the brief
+says so, or nothing does. Filed as VF82 (`fQtWVmGw`).

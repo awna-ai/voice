@@ -135,11 +135,13 @@ fn posts_left_out(count: usize, earlier: &str) -> String {
     };
     format!("{count} {earlier}{posts} from the person in the room {are} left out:")
 }
+/// Why the guard kept posts of the person from a brief, never with the detail itself.
 pub fn private_left_out(count: usize, categories: &[&str]) -> String {
     let they = if count == 1 { "it" } else { "they" };
     let line = posts_left_out(count, "");
     format!("{line} {they} had {}.", categories.join(", "))
 }
+/// How many of the person's posts a brief has no space for.
 pub fn earlier_left_out(count: usize) -> String {
     let line = posts_left_out(count, "earlier ");
     format!("{line} only the newest fit.")
