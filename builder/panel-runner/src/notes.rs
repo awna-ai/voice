@@ -150,3 +150,30 @@ pub(crate) fn of_round(
         .collect();
     (withheld, failed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_seat_whose_second_try_was_shared_is_not_told_its_first_was_withheld() {
+        let post = |seat: &str, withheld: &[&str]| Note::Post {
+            part: 0,
+            round: 1,
+            seat: seat.into(),
+            withheld: withheld.iter().map(|word| (*word).into()).collect(),
+            unread: None,
+            error: None,
+            usage: None,
+            at: String::new(),
+        };
+        let mut notes = vec![post("pebble", &["email"]), post("quill", &["path"])];
+        assert_eq!(told(&notes, 0, 0).withheld.len(), 2);
+        notes.extend([post("pebble", &[]), post("quill", &["email"])]);
+        let withheld = told(&notes, 0, 1).withheld;
+        assert_eq!(
+            withheld,
+            BTreeMap::from([("quill".into(), (1, vec!["email".into()]))])
+        );
+    }
+}
