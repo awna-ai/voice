@@ -12,11 +12,11 @@ One record per slice, newest first. Paraphrase only; no real person.
   `voice_api::radio::screen` forwards only the 17 requests and the fields in Radio's README, and a post only as the
   person on this computer (the name every assistant learns from, or "You"). `radio_start`, `radio_restart` (also
   `voice radio restart`) and `radio_show_log` stand behind the screen's buttons.
-- **A choice the plan left open:** Restart runs Voice's own checked copy of `radio restart`, not the installed file. The
+- **A departure from the plan:** the plan asks for the installed copy's `radio restart`; Voice runs its own checked copy. The
   command acts on the launch agent, so it restarts whichever Radio is installed, and the installed file's place is not
   part of Radio's contract.
 - **Dependency intake:** the three packages are the team's own, MIT, fixed to a commit by the lock file. The lock gains
-  their tree (`reka-ui`, `@floating-ui/*`, `@vueuse/*`, `@internationalized/*`, `@tanstack/vue-virtual`), none with an
+  their tree (mainly `reka-ui`, `@floating-ui/*`, `@vueuse/*`, `@internationalized/*`, `@tanstack/vue-virtual`), none with an
   install script; `tabler-vue` alone builds itself, allowed at one commit. The app's script is 355 KB (107 KB packed).
   The build and the gate now ask for pnpm 11.
 - **Verified:** red first on the assertions, then green: `voice-api` `radio::` 47, `lockdown` 11, the screens 916, the
@@ -26,17 +26,17 @@ One record per slice, newest first. Paraphrase only; no real person.
   the real bridge listed rooms, showed a post holding HTML as plain text, a panel, the log and the stopped state; the
   bridge posted as the person, and refused a post as an assistant, `networks` and `register`. Rendered headless, light
   and dark.
-- **Security review** (sub-task, `git diff origin/main...HEAD` at `d44e62f9`, 37 files, +1,156 -62): nothing above low;
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `d44e62f9`, 37 files, +1,158 -62): nothing above low;
   two lows and three nits. Taken: the pnpm floor, the SECURITY.md row's list of what a script in the page would gain, the
   name rule, the two rows' disagreement. Accepted: no second question in a system window before a computer is let in,
   trusted or removed, or a code made (the approved screen asks before a removal, and only Voice's own pages can load);
   Voice puts no cap of its own on a code's life.
 - **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, two should-fixes on the person's name, both taken, with six nits.
-  Accepted: `voice radio restart` has one sentence for every failure; the log's alert shows at the top of the page; a
+  Accepted: `voice radio restart` has one sentence for every failure of the restart itself; the log's alert shows at the top of the page; a
   name changed from the command line while the screen is open needs the screen opened again. A second
   Verifier pass (Opus) on fix-up 1: PASS-WITH-SHOULD-FIX, three on wording (the pnpm version that can read `allowBuilds`,
   what stops an unlisted build script, two gains missing from the SECURITY.md list), taken in the next commit. Accepted:
-  the scripts check only pnpm's major version, so 11.0 to 11.4 pass the check and then fail in the install.
+  the scripts check only pnpm's major version, so 11 releases before 11.5.3 pass the check and then fail in the install.
 - **Not verified:** the installed app on a Mac (Start, Restart and *Open the file* from the window), a second computer on
   the Computers tab, and Linux. Owed as a walk.
 - **Skills:** ✅ tdd-skill; ✅ security-and-hardening; ✅ project-config; ⚠️ frontend, design-guide and tabler-ui were not

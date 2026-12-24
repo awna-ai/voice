@@ -17,7 +17,7 @@ Card: RU2.2 (label `phase: RU`). Spec: plan RU § RU2.2 and the approved Voice m
   name Radio keeps as it is (its own rule: at most 64 bytes, trimmed, no invisible character); otherwise "You". The
   bridge checks each post against it, and reads it only for a post.
 - **The buttons.** `radio_start` installs Voice's copy, which starts Radio; `radio_restart` runs that copy's
-  `radio restart`; `radio_show_log` shows Radio's log in its folder. Voice's own copy is used, not the installed one:
+  `radio restart`; `radio_show_log` shows Radio's log in its folder. The plan asks for the installed copy; Voice's own is used instead:
   `radio restart` acts on the launch agent, so any copy restarts the running Radio, Voice already checks that
   nobody else can change its copy, and the installed copy's place is not part of Radio's contract.
 - **The screen, `Radio.vue`.** Reached from the assistants page as mocked: a Radio card beside Panels, and *Open rooms*
