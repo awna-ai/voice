@@ -102,3 +102,16 @@ panel briefs) still takes its query on the command line. Known limit: the protec
 writing valid JSON, with a line break as `\n`. A real line break followed by a line
 `END_OF_TEXT` ends the heredoc early and every line after it runs as shell code; the commands
 refusing the cut-off JSON does not stop that.
+
+A child Voice starts on a Mac can still keep one of Voice's connections open (VF86, measured 2026-12-25).
+macOS opens a socket and marks it "not for children" in two steps, and `awna-run`'s start lock covers child
+starts and pipes, not sockets. A child started between the two steps holds that connection for as long as it
+runs; a Claude Code call may run 15 minutes. It could also read or write on it, whatever its sandbox says
+about the network (not tested); no program Voice starts looks for one. Voice's own answers and errors are not
+held up: the other end's answer and its close still reach Voice, and so does a timeout. What is late is the
+other end seeing Voice's close. Radio's client and the proxy's tunnels shut the connection down before they
+close it, which no child can hold up; Flight reads one line and doesn't wait for the close. A person would
+notice in one case: a model server of their own that serves one kept-open connection at a time answers the
+next request only when that child ends. The gap is rare: none of 3,000 child starts hit it beside 1,903
+ordinary connections, and 60 of 3,000 did beside a loop that did nothing but open sockets. The fix
+belongs in `awna-run` (KT1.1i): the child itself drops every descriptor but its own three.

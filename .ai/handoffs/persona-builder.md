@@ -2,6 +2,45 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF86: a child Voice starts on a Mac can keep one of Voice's connections open: measured, the fix is `awna-run`'s (2026-12-25, lane: V2)
+
+- **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-25T092018-0500-r2`. No code changed. The measurement was a throwaway
+  test, written by Claude and removed; its source and logs are in `~/.local/state/flightdeck-lane-v/vf86/` on Mimi.
+- **The question:** VF85's Verifier read that sockets are outside `awna-run`'s start lock, and nobody had reproduced it.
+- **How:** the test replaced `socket` and `accept`, as `builder/test-support/pipe_window.rs` does for `pipe`, and started a
+  6 s child through `awna_run::spawn` inside the gap. `lsof` confirmed the child held the socket. Each case also ran with no
+  child. Built on `4120ba29` (`awna-run` 0.2.0; 0.3.0 changes only pipes).
+
+| What Voice does | What it got | When the other end saw it close |
+|---|---|---|
+| Asks a model server, which answers | the answer, in 1 ms | 6,001 ms late |
+| Asks a model server, which stays silent (1 s limit) | the timeout, at 1,002 ms | 4,999 ms late |
+| **Asks a server that serves one kept-open connection at a time, twice** | **the second answer after 6,010 ms, not 1 ms** | when the child ended |
+| Asks Flight for its status | the answer, at once | 6,012 ms late; Flight reads one line and doesn't wait for it |
+| Asks Radio (`hello`) | the answer, at once | on time: the client shuts its writing side down before it closes |
+| The proxy refuses a host (403) | the refusal, at once | on time |
+| The proxy is full (503, the 17th connection) | the refusal, at once | 6,020 ms: this path drops the socket without a shutdown |
+| The proxy's tunnel; `stop` with a client connected | everything, at once | on time |
+| The proxy stops | at once | its old port still accepts, and nobody answers, until the child ends |
+
+- **What a person would see:** nothing, except with a model server of their own that takes one kept-open connection at a
+  time: the next reply waits for the unrelated child, up to that child's 15-minute limit. I know of no common server like
+  that; `mlx_lm.server`'s source, read today, takes connections in parallel.
+- **How rare:** without stretching the gap, 0 of 3,000 child starts hit it beside 1,903 connections. The control, a loop that
+  only opens sockets, gave 60 of 3,000 beside 386,987.
+- **The fix, tried:** the child marks every descriptor past its own three before it becomes the new program. Every
+  model-server and proxy case then matched its run with no child, and the loop gave 0 of 3,000 (beside 901,149 sockets).
+  The Flight, Radio and tunnel cases were not run with it. It belongs in `awna-run`, where it covers `ureq`'s own
+  connections too, so it is filed as KT1.1i (https://trello.com/c/bh4G8hlf). A lock is the wrong tool here: held while a
+  connection opens, it would hold up every start.
+- **Next, once KT1.1i's tag is out:** pin it in the four manifests that name `awna-run` (agent, api, ingest, save), and
+  add the one-at-a-time server as the red-then-green test. Clippy then needs no rule against bare sockets. Take the limit
+  out of `.ai/SECURITY.md`.
+- **Not verified:** a real Claude Code child, a real model server, the hosted and GitHub calls (read: the same `ureq`
+  client), and the installed app.
+- **Skills:** ✅ debugging-and-error-recovery (reproduced before deciding), security-and-hardening; ⚠️ tdd-skill (the red case is
+  measured, the test waits for the fix).
+
 ## VF85: the history reader's answer is no longer lost when an assistant starts beside it (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T080232-0500-r1`. Codex wrote the test and the change in two
