@@ -115,7 +115,9 @@ Known limits: in Voice's own code clippy refuses the standard library's starts a
 `posix_spawn` or `fork` (only the history reader's file uses one on a Mac), and nothing checks a library: a child one
 starts its own way at that moment could still take a pipe, a saved credential's included, or a socket. None that Voice
 calls on a Mac was found (2026-12-25). And `security` has no time limit, so a locked keychain can keep it waiting on its
-password prompt. It holds nothing else of Voice's while it waits. When what waits is a sign-in or a sign-out, it
-holds up the others until the prompt is answered: a GitHub one waits too, a Claude one is refused as busy.
+password prompt. It holds nothing else of Voice's while it waits, but the call that asked can hold a lock of Voice's until
+the prompt is answered: while a GitHub sign-in or sign-out waits, other GitHub ones, *Cancel* included, wait too; while a
+Claude one waits, other Claude ones are refused as busy; and while a build or the weekly learning waits to read the Console
+key, that assistant's other locked steps are refused as busy, or no other weekly check runs (read from the code).
 Tests: `keychain_inheritance.rs` and `pipe_inheritance.rs` in `builder/save/tests/`,
 `socket_inheritance.rs` and `pipe_inheritance.rs` in `builder/agent/tests/`.
