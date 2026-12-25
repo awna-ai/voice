@@ -300,6 +300,68 @@ class Hardening(unittest.TestCase):
         self.assertEqual(events[0]['session'], 'abc123')
         self.assertEqual(events[0]['body'], '**Sam picked (b):** Newest first\n1. Apply the order.')
 
+    def test_pending_job_answer_carries_run_and_body(self):
+        events = self.pending_queue(
+            '🎛️ CONTROL-Q JOB · t · job run helper/2026-09-01-r1 (Autonomous on)\n'
+            '🎛️ CONTROL-A JOB · t · Desk · answered by Sam\nKeep the queue.\n')
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0], {
+            'kind': 'control-a', 'project': 'project', 'key': 'JOB', 'line': 2,
+            'answer': '🎛️ CONTROL-A JOB · t · Desk · answered by Sam',
+            'session': None, 'run': 'helper/2026-09-01-r1', 'body': 'Keep the queue.',
+            'id': 'project:JOB:A:2'})
+
+    def test_pending_job_answer_requires_configured_answerer_and_not_member(self):
+        for answerer, name in (('Desk', 'Ada'), ('Elsewhere', 'Sam')):
+            with self.subTest(answerer=answerer, name=name):
+                events = self.pending_queue(
+                    '🎛️ CONTROL-Q JOB · t · job run helper/2026-09-01-r1 (Autonomous on)\n'
+                    f'🎛️ CONTROL-A JOB · t · {answerer} · answered by {name}\nKeep it.\n')
+                self.assertEqual(events, [])
+
+    def test_pending_session_answer_dict_is_unchanged_and_session_wins(self):
+        for extra in ('', ' · job run helper/r1 (Autonomous on)'):
+            with self.subTest(extra=extra):
+                events = self.pending_queue(
+                    '🎛️ CONTROL-Q SESSION · t · session abc123 (Autonomous on)' + extra + '\n'
+                    '🎛️ CONTROL-A SESSION · t · Desk · answered by Sam\nKeep it.\n')
+                self.assertEqual(events, [{
+                    'kind': 'control-a', 'project': 'project', 'key': 'SESSION', 'line': 2,
+                    'answer': '🎛️ CONTROL-A SESSION · t · Desk · answered by Sam',
+                    'session': 'abc123', 'body': 'Keep it.', 'id': 'project:SESSION:A:2'}])
+
+    def test_pending_job_answer_requires_autonomous_field(self):
+        for origin in ('lane IN (Autonomous on)', 'job run helper/r1',
+                       'prose job run helper/r1 (Autonomous on)'):
+            with self.subTest(origin=origin):
+                events = self.pending_queue(
+                    f'🎛️ CONTROL-Q JOB · t · {origin}\n'
+                    '🎛️ CONTROL-A JOB · t · Desk · answered by Sam\nKeep it.\n')
+                self.assertEqual(events, [])
+
+    def test_pending_new_job_question_supersedes_answer(self):
+        events = self.pending_queue(
+            '🎛️ CONTROL-Q JOB · t · job run helper/r1 (Autonomous on)\n'
+            '🎛️ CONTROL-A JOB · t · Desk · answered by Sam\nOld answer.\n'
+            '🎛️ CONTROL-Q JOB · t · job run helper/r2 (Autonomous on)\nNew question.\n')
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]['kind'], 'control-q')
+        self.assertEqual(events[0]['line'], 4)
+        self.assertEqual(events[0]['body'], 'New question.')
+
+    def test_pending_job_answer_keeps_private_filters(self):
+        for private in ('my therapist', '123456789'):
+            with self.subTest(private=private):
+                question = '🎛️ CONTROL-Q JOB · t · job run helper/r1 (Autonomous on)\n'
+                answer = '🎛️ CONTROL-A JOB · t · Desk · answered by Sam'
+                self.assertEqual(self.pending_queue(question + answer + ' · ' + private + '\n'), [])
+                events = self.pending_queue(question + answer + '\n' + private + '\n')
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0]['kind'], 'control-a')
+                self.assertIsNone(events[0]['body'])
+                self.assertTrue(events[0]['body_withheld'])
+                self.assertNotIn(private, json.dumps(events))
+
     def test_pending_private_body_is_withheld_but_event_is_emitted(self):
         for kind in ('Q', 'A'):
             for private in ('my therapist', '123456789'):

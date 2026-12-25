@@ -2261,6 +2261,115 @@ class Compartments(unittest.TestCase):
         return {"timestamp": "2026-10-20T10:00:00Z", "work": "~/projects/work/notes/x.md",
                 "question": "Keep the review queue?", "ada_pick": "Keep it", "sam_answer": "Keep it", **changes}
 
+    def record_day_log(self, work, *, stdin=False, cwd=None):
+        flags = ("--cwd", str(cwd or self.h.root))
+        if stdin:
+            values = {"work": str(work), "kind": "decided", "category": "scope", "tier": "high",
+                      "question": "Keep the queue?", "pick": "Keep it"}
+            return subprocess.run([sys.executable, str(CREW), "--member", self.member,
+                                   "record", "--stdin", *flags], input=json.dumps(values), text=True,
+                                  capture_output=True, cwd=self.h.root,
+                                  env={**os.environ, "HOME": str(TEST_HOME)}, timeout=subprocess_timeout())
+        return self.h.crew(self.member, "record", "--work", str(work), "--kind", "decided",
+                           "--category", "scope", "--tier", "high", "--question", "Keep the queue?",
+                           "--ada-pick", "Keep it", *flags)
+
+    def test_record_day_log_uses_declared_compartment_by_flags_and_stdin(self):
+        for stdin in (False, True):
+            with self.subTest(stdin=stdin):
+                (self.h.root / "state/live.jsonl").unlink(missing_ok=True)
+                work = self.h.root.resolve() / "state/autonomous/work/2026-09-01.md"
+                proc = self.record_day_log(work, stdin=stdin)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                rows = [json.loads(line) for line in self.h.read("state/live.jsonl").splitlines()]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["compartment"], "work")
+                self.assertEqual(rows[0]["work"], str(work))
+                self.assertEqual(rows[0]["fence_folder"], self.c.fold(self.c.encode(work)))
+                self.assertNotIn("fence_folder_resolved", rows[0])
+                (self.h.root / "state/live.jsonl").unlink()
+
+    def test_record_day_log_project_and_declared_name_precedence(self):
+        work = self.h.root / "state/autonomous/p-app/2026-09-01.md"
+        for declared, expected in ((False, "p:app"), (True, "p-app")):
+            with self.subTest(declared=declared):
+                (self.h.root / "state/live.jsonl").unlink(missing_ok=True)
+                if declared:
+                    self.config["compartments"]["p-app"] = {"folders": []}
+                    self.save_config()
+                proc = self.record_day_log(work)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(self.h.read("state/live.jsonl"))["compartment"], expected)
+                (self.h.root / "state/live.jsonl").unlink()
+
+    def test_record_day_log_resolves_state_link_and_parent_components(self):
+        state = self.h.root / "state"
+        for folder in ("work", "client"):
+            (state / "autonomous" / folder).mkdir(parents=True, exist_ok=True)
+        link = self.h.root / "state-link"
+        link.symlink_to(state, target_is_directory=True)
+        for work in (link / "autonomous/work/x.md", state / "autonomous/client/../work/x.md"):
+            with self.subTest(work=str(work)):
+                (state / "live.jsonl").unlink(missing_ok=True)
+                proc = self.record_day_log(work)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                row = json.loads(self.h.read("state/live.jsonl"))
+                self.assertEqual(row["compartment"], "work")
+                self.assertEqual(row["work"], str(work))
+                if work.is_relative_to(link):
+                    self.assertEqual(row["fence_folder"], self.c.fold(self.c.encode(work)))
+                    self.assertEqual(row["fence_folder_resolved"],
+                                     self.c.fold(self.c.encode(state.resolve() / "autonomous/work/x.md")))
+                else:
+                    self.assertEqual(row["fence_folder"],
+                                     self.c.fold(self.c.encode(state / "autonomous/work/x.md")))
+                (state / "live.jsonl").unlink()
+
+    def test_record_day_log_fenced_compartments_refuse_without_writing(self):
+        for folder in ("fenced", "p-garden-club"):
+            with self.subTest(folder=folder):
+                proc = self.record_day_log(self.h.root / "state/autonomous" / folder / "x.md")
+                self.assertEqual(proc.returncode, 4, proc.stderr)
+                self.assertEqual(proc.stderr.strip(), "crew_decisions: refusing: fenced")
+                self.assertEqual(proc.stdout, "")
+                self.assertFalse((self.h.root / "state/live.jsonl").exists())
+
+    def test_record_day_log_unknown_compartment_refuses_without_naming_it(self):
+        proc = self.record_day_log(self.h.root / "state/autonomous/nowhere/x.md")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stderr.strip(),
+                         "crew_decisions: record: the day log's folder is not a known compartment")
+        self.assertNotIn("nowhere", proc.stderr + proc.stdout)
+        self.assertFalse((self.h.root / "state/live.jsonl").exists())
+
+    def test_record_day_log_keeps_cwd_and_work_fence_precedence(self):
+        work = self.h.root / "state/autonomous/nowhere/x.md"
+        proc = self.record_day_log(work, cwd=TEST_HOME / "garden-club")
+        self.assertEqual(proc.returncode, 4, proc.stderr)
+        self.config["fenced"].append(str(work.parent))
+        self.save_config()
+        proc = self.record_day_log(work)
+        self.assertEqual(proc.returncode, 4, proc.stderr)
+        self.assertFalse((self.h.root / "state/live.jsonl").exists())
+
+    def test_record_day_log_unrelated_paths_keep_path_compartment(self):
+        for relative in ("state/autonomous/2026-09-01.md", "other/autonomous/work/x.md"):
+            with self.subTest(relative=relative):
+                work = self.h.root / relative
+                where = self.h.crew(self.member, "where", "--cwd", str(work), "--json")
+                self.assertEqual(where.returncode, 0, where.stderr)
+                proc = self.record_day_log(work)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(self.h.read("state/live.jsonl"))["compartment"],
+                                 json.loads(where.stdout)["compartment"])
+                (self.h.root / "state/live.jsonl").unlink()
+
+    def test_record_day_log_without_map_has_no_compartment(self):
+        self.member = self.h.member(ADA)
+        proc = self.record_day_log(self.h.root / "state/autonomous/work/2026-09-01.md")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("compartment", json.loads(self.h.read("state/live.jsonl")))
+
     def test_record_mode_is_last_after_compartment_and_resolved_folder(self):
         home = self.h.root.resolve() / "home"
         target = home / "projects/work"
@@ -5226,6 +5335,40 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(json.loads(self.h.read("seen.json")),
                                  [["client", "app:APP-1:1"], ["client", "app:APP-2:A:3"]])
                 (self.h.root / "seen.json").unlink()
+
+    def test_pending_job_answer_uses_queue_compartment_and_is_seen_once(self):
+        queues = self.h.root / "queues"
+        folder = queues / "app"
+        folder.mkdir(parents=True)
+        target = self.h.root / "other/queue.md"
+        target.parent.mkdir()
+        target.write_text("🎛️ CONTROL-Q JOB · t · job run helper/2026-09-01-r1 (Autonomous on)\n"
+                          "🎛️ CONTROL-A JOB · t · Ari · answered by Robin\nKeep the queue.\n")
+        (folder / "queue.md").symlink_to(target)
+        self.config["compartments"]["client"]["folders"].append(str(folder))
+        self.config["compartments"]["work"]["folders"].append(str(target.parent))
+        self.save_config()
+        member = self.h.member({**ADA, "compartments": "compartments.json", "queue_answerer": "Ari"})
+        flags = ("pending", "--projects", str(self.h.projects), "--queues", str(queues),
+                 "--seen", "seen.json", "--compartment")
+        other = self.h.crew(member, *flags, "work")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertEqual(other.stdout, "")
+        self.assertFalse((self.h.root / "seen.json").exists())
+        proc = self.h.crew(member, *flags, "client")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rows = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["kind"], "control-a")
+        self.assertEqual(rows[0]["compartment"], "client")
+        self.assertIsNone(rows[0]["session"])
+        self.assertEqual(rows[0]["run"], "helper/2026-09-01-r1")
+        self.assertEqual(rows[0]["body"], "Keep the queue.")
+        self.assertEqual(json.loads(self.h.read("seen.json")), [["client", "app:JOB:A:2"]])
+        for compartment in ("client", "work"):
+            proc = self.h.crew(member, *flags, compartment)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout, "")
 
     def test_pending_compartments_and_fenced_queues(self):
         self.h.session(ENCODED_HOME + "-projects-work", "s", {
