@@ -284,12 +284,22 @@ dependencies = [
 
 [[package]]
 name = "awna-keystore"
-version = "0.1.0"
-source = "git+https://github.com/awna-ai/kit?tag=awna-keystore-v0.1.0#20afd4ca7d0fb627af60ec39b4620530d3283998"
+version = "0.2.2"
+source = "git+https://github.com/awna-ai/kit?tag=awna-keystore-v0.2.2#33a0244a77ac6efc39ef2cef35290c7bf848f630"
 dependencies = [
+ "awna-run 0.4.0 (git+https://github.com/awna-ai/kit?tag=awna-keystore-v0.2.2)",
  "keyring-core",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "awna-run"
+version = "0.4.0"
+source = "git+https://github.com/awna-ai/kit?tag=awna-keystore-v0.2.2#33a0244a77ac6efc39ef2cef35290c7bf848f630"
+dependencies = [
+ "libc",
  "zeroize",
 ]
 
@@ -4577,7 +4587,7 @@ name = "voice-agent"
 version = "0.1.2"
 dependencies = [
  "awna-agents",
- "awna-run",
+ "awna-run 0.4.0 (git+https://github.com/awna-ai/kit?tag=awna-run-v0.4.0)",
  "libc",
  "serde",
  "serde_json",
@@ -4593,7 +4603,7 @@ dependencies = [
 name = "voice-api"
 version = "0.1.2"
 dependencies = [
- "awna-run",
+ "awna-run 0.4.0 (git+https://github.com/awna-ai/kit?tag=awna-run-v0.4.0)",
  "libc",
  "radio-client",
  "radio-panels",
@@ -4687,7 +4697,7 @@ dependencies = [
 name = "voice-ingest"
 version = "0.1.2"
 dependencies = [
- "awna-run",
+ "awna-run 0.4.0 (git+https://github.com/awna-ai/kit?tag=awna-run-v0.4.0)",
  "flate2",
  "libc",
  "regex",
@@ -4721,7 +4731,7 @@ name = "voice-save"
 version = "0.1.2"
 dependencies = [
  "awna-keystore",
- "awna-run",
+ "awna-run 0.4.0 (git+https://github.com/awna-ai/kit?tag=awna-run-v0.4.0)",
  "base64 0.23.1",
  "libc",
  "serde",
