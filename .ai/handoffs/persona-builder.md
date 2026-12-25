@@ -2,6 +2,38 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF83: an assistant answers in other apps' panels only once you turn it on, up to a number of turns a day (2026-12-24, lane: V2)
+
+- **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-24T223621-0500-r2`. Codex wrote the specs and the code from
+  `plans/briefs/VF83-other-apps-panels-switch.md`; Claude briefed, added two specs and reviewed.
+- **The change** (`05bc67e1` red specs, `1fbdd143`, `3bd4714b` fix-up 1): each assistant has a switch, off until the person chooses,
+  and a number of turns a day, 20 unless changed (V-Q46, both parts a). The turns are counted on the ledger under the step
+  `guest-panel-turn` and checked again under the assistant's lock. The Assistants page shows the switch, the number, today's
+  turns, whether it is answering now, and what it missed and why; the first request before any choice is a notice there.
+  `voice other-panels show` and `set` do it in a terminal. "Already working" names such a turn. The permission text is version 4.
+- **What the person will notice after updating:** every assistant asks for permission once more, and until then nothing
+  reads, builds or learns for it (the weekly job included). And seats in other apps' panels wait for the switch.
+- **Dependency intake:** none.
+- **Verified:** red first, each on its own assertion (10 in `seat_watch`, 2 in `step_use`, 10 in the command's, 41 on the screen);
+  then green: `voice-core`, `-agent`, `-panel-runner`, `-api`, `-cli` and `-app` in full, and 1,001 screen tests. 19 mutants, one per claim, all killed, one of
+  them on a subscription sign-in.
+- **Security review** (sub-task, Opus, `git diff origin/main...HEAD` at `1fbdd143`, 46 files, +2,056 -53): nothing critical, high or medium;
+  five lows. Taken in fix-up 1: a choice outlived the permission it was made under, so an assistant made again under an old
+  name answered at once; the record of missed rounds refused new ones when full; two sentences in the security model.
+  Accepted, and written there: the page sends the switch and the number together from a read up to 5 s old, so it can put back a choice just changed in a terminal.
+- **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, seven, six taken in fix-up 1: tests for permission withdrawn during a
+  turn and for a panic, a count shown when the ledger can't be read, the used-up line after midnight, a typed number lost
+  by the switch, and focus. Accepted: a turn that is turned off while the model answers was paid for, and the page doesn't say so.
+- **Verifier, delta pass** (Opus): PASS at `3bd4714b`, nothing to fix; she broke the new tests ten ways and all were caught. Her nit,
+  accepted: no test holds that saving the number ends the edit.
+- **Planning miss:** the brief first left out the command line, which this repo pairs with every app command. Codex
+  exempted the two commands from that test; the review caught it, and the command was built instead (section A7).
+- **Limits:** what was missed is kept in memory only. The command line can't see that the app is answering, so it still says
+  "already working". Nobody has measured how many turns a usual panel takes; if real ones reach 20, the card asks for the count.
+- **Not verified:** the installed app, a real model's turn, a real midnight, a second running copy of Voice, a screen reader.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ frontend, tabler-ui, code-quality through Codex's brief and
+  the review; ❌ plain-language, design-guide not loaded.
+
 ## RU2.4: assistants answer the seats other apps give them (2026-12-24, lane: V1)
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T145421-0500-r1`. Built by Claude directly from
