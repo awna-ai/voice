@@ -84,6 +84,9 @@ pub fn read_consent(home: &Path, slug: &str) -> dto::Consent {
 }
 /// The shared private record writer; the caller validates the member first.
 pub fn write_consent(home: &Path, slug: &str) -> voice_core::error::Result<dto::Consent> {
+    if !read_consent(home, slug).agreed {
+        remove_private(home, slug, crate::panels::elsewhere::FILE)?;
+    }
     let record = Record {
         version: consent::VERSION,
         agreed_on: local_day(SystemTime::now()),

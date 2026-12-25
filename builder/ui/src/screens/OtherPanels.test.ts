@@ -40,13 +40,19 @@ it('shows the first request notice', async () => {
   expect(button(wrapper, 'Turn it on').classes()).toContain('btn-primary')
   expect(button(wrapper, 'Keep it off').classes()).toContain('btn-secondary')
 })
-it.each([['Turn it on', true], ['Keep it off', false]] as const)('saves the notice choice %s with the saved number', async (label, enabled) => {
-  const { backend, wrapper } = mountPanels(notice, { setOtherPanels: vi.fn().mockResolvedValue({ ...notice, chosen: true, on: enabled }) })
+it.each([['Turn it on', true, true], ['Keep it off', false, true], ['Turn it on', true, false]] as const)('saves the notice choice %s with the saved number, removed=%s', async (label, enabled, removed) => {
+  const { backend, wrapper } = mountPanels(notice, { setOtherPanels: vi.fn().mockResolvedValue(removed ? { ...notice, chosen: true, on: enabled } : notice) })
   await flushPromises()
   expect(wrapper.findAll('button').map(item => item.text())).toContain(label)
-  await button(wrapper, label).trigger('click'); await flushPromises()
+  document.body.append(wrapper.element)
+  try {
+    const action = wrapper.get<HTMLButtonElement>(enabled ? '.btn-primary' : '.btn-secondary')
+    action.element.focus()
+    await action.trigger('click'); await flushPromises()
+    expect(document.activeElement).toBe(removed ? wrapper.get('input[type="checkbox"]').element : action.element)
+  } finally { wrapper.element.remove() }
   expect(backend.setOtherPanels).toHaveBeenCalledExactlyOnceWith({ slug: 'example', on: enabled, dailyTurns: 20 })
-  expect(wrapper.find('.alert-info').exists()).toBe(false)
+  expect(wrapper.find('.alert-info').exists()).toBe(!removed)
 })
 it.each([off, { ...on, dailyTurns: 31 }])('switches immediately using the saved number: %j', async view => {
   const { backend, wrapper } = mountPanels(view, { setOtherPanels: vi.fn().mockResolvedValue({ ...view, on: !view.on, chosen: true }) })
@@ -85,8 +91,8 @@ it.each([
   [{ ...on, turnsToday: 20 }, "Example has used today's 20 turns, so it stays silent in other apps' panels until tomorrow."],
   [{ ...on, turnsToday: 21 }, "Example has used today's 20 turns, so it stays silent in other apps' panels until tomorrow."],
   [{ ...off, lastDay: '2026-12-23' }, 'Last turn: 2026-12-23.'],
-  [{ ...on, missedAtLimit: 1 }, "Since Voice was opened, Example missed 1 turn because today's turns were used up."],
-  [{ ...on, missedAtLimit: 2 }, "Since Voice was opened, Example missed 2 turns because today's turns were used up."],
+  [{ ...on, missedAtLimit: 1 }, "Since Voice was opened, Example missed 1 turn because that day's turns were used up."],
+  [{ ...on, missedAtLimit: 2 }, "Since Voice was opened, Example missed 2 turns because that day's turns were used up."],
   [{ ...on, missed: 1, lastMissed: 'The app closed the round.' }, 'Since Voice was opened, Example missed 1 turn for another reason. The last one: The app closed the round.'],
   [{ ...on, missed: 2, lastMissed: 'The app closed the round.' }, 'Since Voice was opened, Example missed 2 turns for another reason. The last one: The app closed the round.'],
   [{ ...off, chosen: true, askedWhileOff: 1 }, 'Since Voice was opened, other apps asked Example for 1 turn while this was off.'],
@@ -194,4 +200,32 @@ it('allows only one save at a time and pauses reads until it finishes', async ()
   expect(backend.otherPanels).toHaveBeenCalledTimes(1)
   expect(backend.setOtherPanels).toHaveBeenCalledTimes(1)
   saving.resolve(on); await flushPromises()
+})
+
+it.each([
+  [{ ...on, turnsToday: 20 }, '20 of 20 turns used today.'],
+  [{ ...on, turnsToday: 20 }, "Example has used today's 20 turns"],
+  [{ ...on, lastDay: '2001-01-02' }, 'Last turn:'],
+] satisfies [OtherPanels, string][])('hides uncertain usage with a problem: %s', async (view, line) => {
+  const { wrapper } = mountPanels({ ...view, problem: 'Usage cannot be read.' }); await flushPromises()
+  expect(wrapper.text()).not.toContain(line)
+})
+
+it('keeps a typed number through switching off and on', async () => {
+  const { wrapper } = mountPanels(on, { setOtherPanels: vi.fn()
+    .mockResolvedValueOnce({ ...on, on: false }).mockResolvedValueOnce(on) })
+  await flushPromises()
+  await wrapper.get('input[type="number"]').setValue('79')
+  await wrapper.get('input[type="checkbox"]').setValue(false); await flushPromises()
+  await wrapper.get('input[type="checkbox"]').setValue(true); await flushPromises()
+  expect(wrapper.get('input[type="number"]').element).toHaveProperty('value', '79')
+})
+
+it.each(['problem', 'failure'])('places the %s alert just outside the polite region', async kind => {
+  const { wrapper } = mountPanels({ ...on, problem: kind === 'problem' ? 'Usage cannot be read.' : null },
+    kind === 'failure' ? { otherPanels: vi.fn().mockRejectedValue({ message: 'Try again.' }) } : {})
+  await flushPromises()
+  const alert = wrapper.get('[role="alert"]').element
+  expect(alert.closest('[aria-live]')).toBeNull()
+  expect(wrapper.get('[aria-live="polite"]').element.nextElementSibling).toBe(alert)
 })

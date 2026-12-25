@@ -38,8 +38,15 @@ pub(crate) fn record(home: &Path, slug: &str, room: &str, round: u32, reason: Re
     let mut all = held();
     let seen = all.entry(key(home, slug)).or_default();
     let round = (room.to_owned(), round);
-    if seen.missed.len() >= 1000 && !seen.missed.contains_key(&round) {
-        return;
+    if seen.missed.len() >= 1000
+        && !seen.missed.contains_key(&round)
+        && let Some(oldest) = seen
+            .missed
+            .iter()
+            .min_by_key(|(_, (sequence, _))| sequence)
+            .map(|(round, _)| round.clone())
+    {
+        seen.missed.remove(&oldest);
     }
     seen.next = seen.next.saturating_add(1);
     seen.missed.insert(round, (seen.next, reason));
@@ -92,5 +99,45 @@ pub(super) fn show(home: &Path, slug: &str, shown: &mut OtherPanels) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answering_ends_when_the_holder_panics() {
+        let home = Path::new("panic-holder");
+        let result = std::panic::catch_unwind(|| {
+            let _holder = Answering::start(home, "ari");
+            assert!(answering(home, "ari"));
+            panic!("the holder panicked");
+        });
+        assert!(result.is_err());
+        assert!(!answering(home, "ari"));
+    }
+
+    #[test]
+    fn newest_round_replaces_the_oldest_at_capacity() {
+        let home = Path::new("bounded-rounds");
+        for round in 0..1001 {
+            let reason = Reason::Other(format!("Reason {round}."));
+            record(home, "ari", "room", round, reason);
+        }
+        let mut shown = serde_json::from_str(
+            r#"{
+            "on":false,"dailyTurns":20,"chosen":false,"answering":false,
+            "turnsToday":0,"askedWhileOff":0,"missedAtLimit":0,"missed":0
+        }"#,
+        )
+        .unwrap();
+        show(home, "ari", &mut shown);
+        assert_eq!(shown.missed, 1000);
+        assert_eq!(shown.last_missed.as_deref(), Some("Reason 1000."));
+        let all = held();
+        let missed = &all[&key(home, "ari")].missed;
+        assert!(!missed.contains_key(&("room".into(), 0)));
+        assert!(missed.contains_key(&("room".into(), 1)));
     }
 }

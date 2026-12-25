@@ -164,6 +164,8 @@ fn refused_number(number: &str) {
 #[test]
 fn damaged_setting_is_shown_with_a_problem_and_replaced_at_twenty() {
     let f = Fixture::new(true);
+    let line = b"{\"day\":\"2001-01-02\",\"step\":\"guest-panel-turn\",\"cost_usd\":0}\n";
+    write_private(&f.home, "ari", "runs.jsonl", line).unwrap();
     write_private(&f.home, "ari", "other-panels.json", b"{").unwrap();
     let shown = f.run("show", &[]);
     assert!(
@@ -171,12 +173,18 @@ fn damaged_setting_is_shown_with_a_problem_and_replaced_at_twenty() {
         "{}",
         String::from_utf8_lossy(&shown.stderr)
     );
-    assert_eq!(String::from_utf8(shown.stdout).unwrap(), OFF);
+    assert_eq!(
+        String::from_utf8(shown.stdout).unwrap(),
+        "Answer in other apps' panels: off.\n"
+    );
     assert_eq!(
         String::from_utf8(shown.stderr).unwrap(),
         format!("{PROBLEM}\n")
     );
-    assert_eq!(stdout(f.run("set", &["on"])), ON);
+    assert_eq!(
+        stdout(f.run("set", &["on"])),
+        format!("{ON}Last turn: 2001-01-02.\n")
+    );
     assert_eq!(
         f.saved(),
         serde_json::json!({"on": true, "daily_turns": 20})

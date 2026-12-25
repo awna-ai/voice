@@ -1195,3 +1195,27 @@ fn fixup3_unknown_filter_is_not_compiled() {
         private
     );
 }
+
+#[test]
+fn other_panels_choice_lasts_only_while_permission_is_agreed() {
+    for (agreed, expected) in [
+        (None, (false, false, 20)),
+        (Some(false), (false, false, 20)),
+        (Some(true), (true, true, 7)),
+    ] {
+        let home = Home::new();
+        let h = home.path();
+        new_assistant_in(h, &h.join(".claude"), request()).unwrap();
+        if agreed.is_some() {
+            write_consent(h, "ari").unwrap();
+        }
+        let saved = br#"{"on":true,"daily_turns":7}"#;
+        voice_ingest::private::write_private(h, "ari", "other-panels.json", saved).unwrap();
+        if agreed == Some(false) {
+            clear_consent(h, "ari").unwrap();
+        }
+        assert!(write_consent(h, "ari").unwrap().agreed);
+        let shown = other_panels_in(h, slug("ari")).unwrap();
+        assert_eq!((shown.on, shown.chosen, shown.daily_turns), expected);
+    }
+}

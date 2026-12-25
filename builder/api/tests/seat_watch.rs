@@ -51,6 +51,8 @@ else:
         setting = open(os.path.join(here, "switch-off")).read()
         with open(setting, "w") as choice:
             json.dump({"on": False, "daily_turns": 20}, choice)
+    if os.path.exists(os.path.join(here, "withdraw-consent")):
+        os.remove(open(os.path.join(here, "withdraw-consent")).read())
     if os.path.exists(os.path.join(here, "wait")):
         import time
         open(os.path.join(here, "waiting"), "w").write("ready")
@@ -479,6 +481,25 @@ fn turning_off_during_the_answer_posts_nothing_and_leaves_no_trace() {
         desk.state(ROOM).posted,
         [],
         "turning off during the answer must drop the post"
+    );
+    assert_eq!(
+        desk.left("pebble"),
+        None,
+        "a dropped answer must not record having sat"
+    );
+}
+
+#[test]
+fn withdrawing_permission_during_the_answer_posts_nothing_and_leaves_no_trace() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    let consent = desk.home.path.join(".claude/state/pebble/consent.json");
+    desk.flag("withdraw-consent", consent.to_str().unwrap());
+    desk.look().unwrap();
+    assert_eq!(desk.prompts().len(), 1);
+    assert_eq!(
+        desk.state(ROOM).posted,
+        [],
+        "withdrawing permission must drop the post"
     );
     assert_eq!(
         desk.left("pebble"),

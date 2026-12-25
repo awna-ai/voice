@@ -63,14 +63,16 @@ pub fn run(command: OtherPanelsCommand) -> Result<()> {
 fn print_setting(shown: &OtherPanels) {
     let on = if shown.on { "on" } else { "off" };
     println!("Answer in other apps' panels: {on}.");
-    println!(
-        "{} of {} turns used today.",
-        shown.turns_today, shown.daily_turns
-    );
-    if shown.turns_today == 0
-        && let Some(day) = &shown.last_day
-    {
-        println!("Last turn: {day}.");
+    if shown.problem.is_none() {
+        println!(
+            "{} of {} turns used today.",
+            shown.turns_today, shown.daily_turns
+        );
+        if shown.turns_today == 0
+            && let Some(day) = &shown.last_day
+        {
+            println!("Last turn: {day}.");
+        }
     }
     if let Some(problem) = &shown.problem {
         eprintln!("{problem}");

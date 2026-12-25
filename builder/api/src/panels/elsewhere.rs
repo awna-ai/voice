@@ -13,7 +13,7 @@ use voice_ingest::private::{read_private_optional, write_private};
 mod seen;
 pub(crate) use seen::{Answering, Reason, answered, answering, record};
 
-const FILE: &str = "other-panels.json";
+pub(crate) const FILE: &str = "other-panels.json";
 pub(crate) const SETTING_PROBLEM: &str =
     "Voice can't read this setting, so it answers nowhere. Choose again to replace it.";
 pub(crate) const LEDGER_PROBLEM: &str =

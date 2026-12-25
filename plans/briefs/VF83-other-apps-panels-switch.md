@@ -46,6 +46,7 @@ names only. Comments say why, once, and only where the code can't.
   Both go through `history::readable` (so: a known assistant, with permission). A `daily_turns` outside 1 to 1000 is
   refused with `Choose a whole number from 1 to 1,000.` A failed save says
   `Voice couldn't save your choice. Check there's space on this computer, then try again.`
+- Giving permission when it is not currently agreed removes the saved choice first; a failed removal writes no permission. Agreeing while already agreed keeps the choice.
 - **Saving takes no state lock, on purpose**: a turn holds that lock for up to ten minutes, and turning the switch off has
   to work during one. The request carries both values, so there is nothing to read back and merge.
 - DTOs in `dto.rs` (camelCase, `TS` export, the request with `deny_unknown_fields`):
@@ -63,7 +64,7 @@ names only. Comments say why, once, and only where the code can't.
   code around does). Never a panel's title, question or seat name. It holds: whether it is answering; the missed rounds, keyed by
   (room, round) with why: off, at the limit, or other; and the newest other reason.
 - A round recorded again replaces its entry, so it counts once however often Voice looks. A round answered later is removed.
-  At most 1,000 rounds per assistant are kept; past that, new ones aren't added.
+  At most 1,000 rounds per assistant are kept; a new one replaces the oldest entry (lowest sequence number).
 - "Answering" is a guard value whose drop ends it, so a panic can't leave it on.
 
 ### A4. The watcher (`panels/watch.rs`)
@@ -108,7 +109,7 @@ names only. Comments say why, once, and only where the code can't.
   `builder/cli/src/other_panels.rs`, over `voice_api::other_panels_in` and `set_other_panels_in` with the member's slug. With no
   `--daily-turns` the saved number is kept; a setting that can't be read is replaced, at 20 unless a number is given.
 - Both print, on standard output: `Answer in other apps' panels: on.` (or `off.`), then `{n} of {m} turns used today.`, then, only with none
-  today and an earlier one, `Last turn: {day}.`. A `problem` goes to standard error. `show` exits 0 with a problem shown. A refused `set` prints the API's
+  today and an earlier one, `Last turn: {day}.`. With a `problem`, omit the count and Last turn; the problem goes to standard error. `show` exits 0 with a problem shown. A refused `set` prints the API's
   sentence and exits as the neighbouring commands do for a refusal.
 - It doesn't show whether the assistant is answering or what it missed: those live in the app's memory. The command's help says so in one line.
 - `PARITY` rows for both; no exemption in `lockdown.rs`.
@@ -153,18 +154,19 @@ The tests to write, each with values written by hand:
   - heading, an `h3` with class `h4`: `Other apps' panels`
   - the switch's label (Tabler `form-check form-switch`): `Answer in other apps' panels`; under it, secondary text: `Other apps on this computer can ask {name} to
     answer in their panels. Each answer uses your own Claude plan.`
-  - when on: a number field `Most turns a day` (1 to 1000, whole) with `Save`; the switch saves at once with the saved number. An invalid
+  - when on: a number field `Most turns a day` (1 to 1000, whole) with `Save`; the switch saves at once with the saved number and keeps a number being typed. Only saving the number clears that edit. An invalid
     number disables Save and shows `Choose a whole number from 1 to 1,000.`
   - `{name} is answering in another app's panel now.`; `{n} of {m} turns used today.` (when on, or when any were used today); at or over the limit and on: `{name} has used today's {m} turns, so it stays
     silent in other apps' panels until tomorrow.`; `Last turn: {lastDay}.` (only when no turn was used today)
-  - missed, on one line: `Since Voice was opened, {name} missed {n} turn(s) because today's turns were used up.` and
+    Hide the used-today, used-up and Last turn lines while `problem` is set.
+  - missed, on one line: `Since Voice was opened, {name} missed {n} turn(s) because that day's turns were used up.` and
     `Since Voice was opened, {name} missed {n} turn(s) for another reason. The last one: {lastMissed}` ("1 turn", "2 turns").
     Off and chosen, with `askedWhileOff` over 0: `Since Voice was opened, other apps asked {name} for {n} turn(s) while this was off.`
   - the notice (`alert alert-info`), when off, not chosen and `askedWhileOff` over 0: `Another app asked {name} to answer in a panel. {name} answers there only if you
-    turn this on.` with `Turn it on` (primary) and `Keep it off` (secondary)
+    turn this on.` with `Turn it on` (primary) and `Keep it off` (secondary); after either choice, focus the switch only if the notice disappeared
   - `problem` in an `alert alert-warning`; a failed call in an `alert alert-danger`, through `failureMessage`: reading `Voice couldn't read this setting. Try again.`, saving
     `Voice couldn't save your choice. Try again.`
-- What the backend sends is shown as text only. Labels are tied to their fields with ids that hold the slug, and the changing lines are in an `aria-live="polite"` region.
+- What the backend sends is shown as text only. Labels are tied to their fields with ids that hold the slug, and the changing lines are in an `aria-live="polite"` region. The two `role="alert"` blocks sit just after that region.
 - Tests: `OtherPanels.test.ts`, one behaviour each, at the mounted component over `fakeBackend`: the notice and both its buttons with the exact
   request; the switch; saving a number; the invalid number; each status line; a poll with fake timers that doesn't
   overwrite typing; the late read dropped; the unmount; the two errors. In `Assistants.test.ts`: shown with permission, absent without. `tauri-backend.test.ts` rows for both.

@@ -933,9 +933,11 @@ The two picks are V-Q46's: the switch starts off for each assistant, and the num
   the ledger before it starts. So the number holds across a restart, a killed call and a second copy of Voice, on every
   sign-in. The check that holds is the one made once the assistant's session is held; the one before it only saves
   starting Claude Code. Every paid call counts, an answer that was withheld or came too late included.
+- **A new yes starts at off.** Giving permission when there is none removes an old choice first, so a new assistant of the same
+  name, or one opened from a saved copy, never answers because of a choice made before. A later version of the text does the same.
 - **Saving the switch takes no lock.** A turn holds the assistant's lock for up to ten minutes, and turning it off has to
   work during one. The answer that comes back after that is dropped, not posted.
-- **What was missed lives in memory only,** as RU2.4's memory of a seat does, and holds no title, question or name of the
-  other app's. It starts again when Voice is opened again.
+- **What was missed lives in memory only,** as RU2.4's memory of a seat does, and holds no title, question or seat name
+  of the other app's, only its room's id. It starts again when Voice is opened again.
 - **The permission text names these turns, so it is version 4:** a yes given to an earlier version is asked again, once.
   Until then nothing is read or spent for that assistant, as at versions 2 and 3.
