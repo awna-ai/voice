@@ -2,6 +2,34 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## KT3V.4: on a Mac, a saved credential stays in its own pipe (2026-12-25, lane: V1)
+
+- **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T153523-0500-r1`. Codex wrote the tests in one dispatch from
+  `plans/briefs/KT3V.4-keychain-own-pipe.md`; Claude briefed, pinned, wrote the documents and reviewed.
+- **The change** (`3462307d` red spec, `60a6a51a` pin and documents): `awna-keystore` 0.1.0 to 0.2.2 in
+  `builder/save/Cargo.toml`. It starts `/usr/bin/security` through `awna-run` 0.4.0: under the start lock, holding only
+  its own three descriptors. No product code changed. This ends the limit VF78b, VF85 and VF86 left open.
+- **Red, then green** (`builder/save/tests/keychain_inheritance.rs`, a stand-in for `security`, never the real Keychain):
+  load and save beside another child, `git` beside `security`, and a GitHub call's connection beside `security`. On 0.1.0
+  all four fail (118 s); on 0.2.2 all pass (4 s). On 0.2.1, which has only the lock, the connection test alone fails, so
+  the tests hold both halves of the fix (all measured).
+- **`Cargo.lock` holds `awna-run` 0.4.0 twice:** Cargo tells git packages apart by tag, and the kit's keystore brings the
+  same commit (`33a0244a`) under its own. Both copies share one start lock on a Mac (one `_awna_run_start_lock_v1` in the
+  test binary, by `nm`). `cargo update` also moved three unrelated packages' edges; they were put back.
+- **The value limit:** Voice's own is 1,024 bytes, on save and on load, under both the old macOS limit and the new one.
+- **Moved:** VF86's `socket` hook, to `builder/test-support/socket_window.rs`, shared by both socket tests.
+- **Dependency intake:** the kit's own package, already a dependency; no package new to the tree.
+- **The real `security`:** a read and a delete of an item that doesn't exist, through a throwaway test, both right.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `60a6a51a`, 8 files, +409 -67): two low, both
+  wording in `.ai/SECURITY.md`, both taken: what else waits on a locked keychain, and what clippy doesn't refuse.
+- **Verifier** (Fable, at `60a6a51a`): PASS, no should-fix. She reran the tests on all three versions, and nine more times
+  on 0.2.2 with three copies at once under load, with no failure. Four nits: two are the wording above. Two are left: the
+  connection test would hang if Voice never connected at all, and the `git` test alone doesn't prove the shared lock (the
+  load and save tests do).
+- **Not verified:** the installed app, a real save, a locked keychain's prompt, and Linux and Windows beyond the
+  type check of the package.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
+
 ## VF86, the fix: a child Voice starts on a Mac no longer keeps one of Voice's connections (2026-12-25, lane: V2)
 
 - **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-25T141901-0500-r2`. Codex wrote the test and the test repair in two

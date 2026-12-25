@@ -111,7 +111,11 @@ becomes its program; the history reader's own start does the same. If macOS can'
 child doesn't start. The pipes to and from these children, a saved credential's among them, are made under one start
 lock, so one of them can't take another's.
 
-Known limits: clippy refuses a bare start or a bare pipe in Voice's own code, not in a library's. And `security` has no
-time limit, so a locked keychain can keep the one call that asked it waiting on its password prompt; it holds nothing
-else of Voice's while it waits. Tests: `keychain_inheritance.rs` and `pipe_inheritance.rs` in `builder/save/tests/`,
+Known limits: in Voice's own code clippy refuses the standard library's starts and pipes and `libc::pipe`, not a raw
+`posix_spawn` or `fork` (only the history reader's file uses one on a Mac), and nothing checks a library: a child one
+starts its own way at that moment could still take a pipe, a saved credential's included, or a socket. None that Voice
+calls on a Mac was found (2026-12-25). And `security` has no time limit, so a locked keychain can keep it waiting on its
+password prompt. It holds nothing else of Voice's while it waits. When what waits is a sign-in or a sign-out, it
+holds up the others until the prompt is answered: a GitHub one waits too, a Claude one is refused as busy.
+Tests: `keychain_inheritance.rs` and `pipe_inheritance.rs` in `builder/save/tests/`,
 `socket_inheritance.rs` and `pipe_inheritance.rs` in `builder/agent/tests/`.
