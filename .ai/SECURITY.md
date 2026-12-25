@@ -103,26 +103,18 @@ writing valid JSON, with a line break as `\n`. A real line break followed by a l
 `END_OF_TEXT` ends the heredoc early and every line after it runs as shell code; the commands
 refusing the cut-off JSON does not stop that.
 
-A child Voice starts on a Mac can still keep one of Voice's connections open, or the proxy's listening socket
-(VF86, measured 2026-12-25). On macOS a program opens a socket and marks it "not for children" in two steps,
-and `awna-run`'s start lock covers child starts and pipes, not sockets. A child started between the two holds
-that socket for as long as it, or anything it leaves running, lives; a Claude Code call may run 15 minutes.
-The gap is rare: none of 3,000 child starts hit it beside 1,903 ordinary connections, and 60 of 3,000 did
-beside a loop that did nothing but open sockets.
+On a Mac one child Voice starts can still keep one of Voice's connections open, or the proxy's listening
+socket: the keychain's `security`, until it starts through `awna-run` too (KT3V.4). macOS opens a socket and
+marks it "not for children" in two steps, and a child started between the two holds that socket for as long as
+it lives. Every other child Voice's code starts (Claude Code, a person's own command, `git`) goes through
+`awna-run` 0.4.0, which leaves it only its own stdin, stdout and stderr, whatever Voice opened at that moment
+(VF86); the history reader's own start does the same. If macOS can't list or mark those descriptors, the child
+doesn't start.
 
-What it means for privacy: that child could read or write on the connection, which would be an exception to
-its sandbox's network limit and to the rule that some data stays on the person's own machines (not tested).
-The person's own model server, Flight and Radio are reached in the clear. No program Voice starts is known to
-look for such a socket; Claude Code and a person's own command were not checked.
-
-What a person would notice: where Voice asks, its answers, errors and timeouts still come on time; only the
-other end sees Voice's close late. That matters for a model server of the person's own that serves one
-kept-open connection at a time (the next reply waits for the child, measured), or works on one request at a
-time (after a timeout it doesn't learn that Voice gave up, so the retry waits; read, not tested). Radio's
-client and the proxy's tunnels shut the connection down before closing it, which no child can hold up, and
-Flight reads one line and doesn't wait. The proxy's answer when it is full, and a connection it accepts as it
-stops, are dropped without a shutdown, so Claude Code sees their close only when the child ends.
-
-The fix belongs in `awna-run` (KT1.1i): the child itself drops every descriptor but its own three. It covers
-only children `awna-run` starts, so this limit stays until the keychain's `security` child starts there too
-(KT3V.4). The history reader already gets only its own three.
+What is left is rare, and usually short. With every child still able to hit the gap, none of 3,000 starts did beside
+1,903 ordinary connections, and 60 of 3,000 did beside a loop that did nothing but open sockets (measured
+2026-12-25). `security` normally ends at once, but it has no time limit, so a locked keychain can keep it, and a
+socket it caught, waiting on its password prompt. It is Apple's own program and is not known to look for one. A
+person could then notice a late answer from a model server of their own that serves one connection or one
+request at a time. The same child can also catch the pipe on which macOS reports a failed start, and hold up
+Voice's other starts until it ends (`awna-run`'s documented limit; not measured here).
