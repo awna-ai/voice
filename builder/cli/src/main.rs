@@ -27,6 +27,7 @@ mod ask;
 mod assistants;
 mod calendar;
 mod growth;
+mod other_panels;
 mod panel;
 mod provider;
 mod radio;
@@ -514,6 +515,11 @@ enum Command {
     Provider {
         #[command(subcommand)]
         command: provider::ProviderCommand,
+    },
+    /// Show or choose answers in other apps' panels; answering and missed turns are shown only in the app
+    OtherPanels {
+        #[command(subcommand)]
+        command: other_panels::OtherPanelsCommand,
     },
     /// Show or set how much building this assistant may use.
     Limit {
@@ -3402,6 +3408,7 @@ fn run(cli: Cli) -> Result<std::process::ExitCode> {
         Some(Command::Audit { command }) => audit(command),
         Some(Command::SelfHosted { command }) => self_hosted(command),
         Some(Command::Provider { command }) => provider::run(command),
+        Some(Command::OtherPanels { command }) => other_panels::run(command),
         Some(Command::Limit { command }) => match command {
             LimitCommand::Show { member_dir } => limit_show(member_dir),
             LimitCommand::Set {

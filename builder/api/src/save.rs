@@ -563,7 +563,7 @@ pub fn take_newest_in(
         voice_ingest::private::lock_existing_state(home, &found.member.slug).map_err(|error| {
             match error {
                 Error::Invalid(ref message) if message == voice_ingest::private::BUSY => {
-                    failure(&crate::use_it::busy(name))
+                    failure(&crate::use_it::busy(home, &found.member.slug, name))
                 }
                 Error::Io { ref source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
                     failure(&text::not_a_member(name))

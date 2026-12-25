@@ -7,6 +7,7 @@ import type { PracticeOption } from '../types/generated/PracticeOption'
 import type { Assistant } from '../types/generated/Assistant'
 import type { WaitingClosed } from '../types/generated/WaitingClosed'
 import type { WaitingChangeView } from '../types/generated/WaitingChangeView'
+import OtherPanels from './OtherPanels.vue'
 import ChangePoints from './review/ChangePoints.vue'
 import Badge from './roles/Badge.vue'
 import RolesTable from './roles/RolesTable.vue'
@@ -268,6 +269,7 @@ async function showFolder(assistant: Assistant) {
               <div class="mt-2"><RolesCheck :assistant="assistant" :roles="roleMaps[assistant.slug]!.roles" :check="roleMaps[assistant.slug]!.check" @assign="emit('roles', assistant)" /></div>
             </div>
             <p v-else-if="roleMaps[assistant.slug]">{{ noRoles(assistant.name) }}</p>
+            <OtherPanels v-if="assistant.consent.agreed" :assistant="assistant" />
             <div v-if="waiting[assistant.slug] && (waiting[assistant.slug]!.view.change || waiting[assistant.slug]!.view.refused || waiting[assistant.slug]!.line || waiting[assistant.slug]!.error)" class="mb-3" aria-live="polite">
               <div v-if="waiting[assistant.slug]!.view.refused" class="alert alert-warning small" role="alert">{{ waiting[assistant.slug]!.view.refused }}</div>
               <p v-else-if="waiting[assistant.slug]!.line" :class="waiting[assistant.slug]!.lineClass">{{ waiting[assistant.slug]!.line }}</p>

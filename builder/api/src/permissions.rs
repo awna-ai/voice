@@ -63,7 +63,7 @@ fn lock(home: &Path, slug: &str) -> Result<private::StateLock> {
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             failure(text::NO_STATE_FOR_GRANTS)
         }
-        Error::Invalid(text) if text == private::BUSY => failure(history::BUSY),
+        Error::Invalid(text) if text == private::BUSY => history::busy(home, slug),
         _ => failure(PERMISSION_SAVE),
     })
 }

@@ -70,6 +70,8 @@
     "allow-set-spending-limit",
     "allow-assistant-provider",
     "allow-set-assistant-provider",
+    "allow-other-panels",
+    "allow-set-other-panels",
     "allow-interview-status",
     "allow-draft-interview",
     "allow-save-interview-answers",

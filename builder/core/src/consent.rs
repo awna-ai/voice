@@ -1,4 +1,4 @@
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The private permission record, shared by the app and CLI so both reject damaged records.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -33,6 +33,7 @@ pub const SECTIONS: &[Section] = &[
         lines: &[
             "To build your assistant, Voice sends parts of your history to Claude through your own Claude Code, signed in to your own Claude account. The terms of your Claude account apply, as they do to anything else you send through Claude Code.",
             "This uses your own Claude plan's usage, and a build can use a lot of it. Voice stops for the day when it reaches your daily limit or, signed in with a Claude subscription, when Claude Code says your plan is nearly used up. You can stop it at any time.",
+            "Other apps on this computer can ask your assistant to answer in their panels. It does that only once you turn it on, and each answer uses your own Claude plan too, up to the number of turns a day you choose.",
         ],
     },
     Section {
@@ -44,7 +45,7 @@ pub const SECTIONS: &[Section] = &[
     },
 ];
 /// SHA-1 (hex) of `plain_text()`. When changing the wording, bump VERSION and update this.
-pub const WORDING_SHA1: &str = "f8a42f9c0c167f415415fae9e6d30c875be4de40";
+pub const WORDING_SHA1: &str = "79ae5f3b106c92af59f227a2851f19ab65a6e118";
 pub fn plain_text() -> String {
     let mut text = format!("{TITLE}\n\n");
     for (index, section) in SECTIONS.iter().enumerate() {
@@ -110,6 +111,6 @@ mod tests {
             "This uses your own Claude plan's usage, and a build can use a lot of it. Voice stops for the day when it reaches your daily limit or, signed in with a Claude subscription, when Claude Code says your plan is nearly used up. You can stop it at any time."
         ));
         assert!(!text.contains("when it reaches a daily limit, and you can stop"));
-        assert_eq!(VERSION, 3);
+        assert_eq!(VERSION, 4);
     }
 }

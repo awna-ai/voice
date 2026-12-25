@@ -34,20 +34,6 @@ pub struct Used {
 
 pub const LIMIT: &str = "limit.json";
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct StepUse {
-    pub today: u32,
-    pub last_day: Option<String>,
-}
-
-// VF83 Phase A: compile-only seam; counting is left to the implementation phase.
-pub fn step_use(_home: &Path, _slug: &str, _step: &str) -> Result<StepUse> {
-    Ok(StepUse {
-        today: 0,
-        last_day: None,
-    })
-}
-
 const LEDGER: &str = "runs.jsonl";
 /// The largest typed daily or step limit, in estimated US dollars.
 const MOST_USD: f64 = 1000.0;
@@ -442,21 +428,7 @@ impl Session {
 
     /// The ledger's lines, each checked to be a ledger line; any other line stops all spending.
     fn ledger_lines(&self) -> Result<Vec<String>> {
-        let Some(bytes) = read_private_optional(&self.home, &self.slug, LEDGER)? else {
-            return Ok(Vec::new());
-        };
-        let text = String::from_utf8(bytes).map_err(|_| self.damaged())?;
-        let text = text.strip_suffix('\n').unwrap_or(&text);
-        if text.is_empty() {
-            return Ok(Vec::new());
-        }
-        text.split('\n')
-            .map(|raw| {
-                parse_line(raw)
-                    .map(|_| raw.to_owned())
-                    .ok_or_else(|| self.damaged())
-            })
-            .collect()
+        ledger_lines(&self.home, &self.slug)
     }
 
     /// The sum of today's `cost_usd`.
@@ -478,6 +450,55 @@ impl Session {
         }
         Ok((spent, stopped))
     }
+}
+
+/// One step's calls today and the newest day it was called.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StepUse {
+    pub today: u32,
+    pub last_day: Option<String>,
+}
+
+/// Count one step's calls without the state lock: each write replaces the whole ledger file.
+pub fn step_use(home: &Path, slug: &str, step: &str) -> Result<StepUse> {
+    let today = local_day(SystemTime::now());
+    let mut used = StepUse {
+        today: 0,
+        last_day: None,
+    };
+    for raw in ledger_lines(home, slug)? {
+        let line: Value = serde_json::from_str(&raw).expect("validated ledger line");
+        if line.get("step").and_then(Value::as_str) != Some(step) {
+            continue;
+        }
+        let day = line["day"].as_str().expect("validated ledger day");
+        if day == today {
+            used.today = used.today.saturating_add(1);
+        }
+        if used.last_day.as_deref().is_none_or(|last| day > last) {
+            used.last_day = Some(day.to_owned());
+        }
+    }
+    Ok(used)
+}
+
+fn ledger_lines(home: &Path, slug: &str) -> Result<Vec<String>> {
+    let damaged = || {
+        Error::Invalid(text::ledger_damaged(
+            &home.join(".claude/state").join(slug).join(LEDGER),
+        ))
+    };
+    let Some(bytes) = read_private_optional(home, slug, LEDGER)? else {
+        return Ok(Vec::new());
+    };
+    let text = String::from_utf8(bytes).map_err(|_| damaged())?;
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    text.split('\n')
+        .map(|raw| parse_line(raw).map(|_| raw.to_owned()).ok_or_else(damaged))
+        .collect()
 }
 
 /// A ledger line's day, cost and plan stop, or `None` when it is not a ledger line.

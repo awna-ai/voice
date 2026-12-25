@@ -54,6 +54,15 @@ pub(crate) fn readable(home: &Path, slug: &str) -> Result<Member> {
 type Result<T> = std::result::Result<T, Failure>;
 pub(crate) const BUSY: &str =
     "Voice is already working on this assistant. Wait for it to finish, then try again.";
+pub(crate) fn busy(home: &Path, slug: &str) -> Failure {
+    if crate::panels::elsewhere::answering(home, slug) {
+        failure(
+            "This assistant is answering in another app's panel. Wait for it to finish, then try again.",
+        )
+    } else {
+        failure(BUSY)
+    }
+}
 pub(crate) const SAVE: &str =
     "Voice couldn't save what it read. Check there's space on this computer, then try again.";
 pub(crate) const FOLDERS: &str =
@@ -72,7 +81,7 @@ pub(crate) fn locked_after(
     let member = readable(home, slug)?;
     between();
     let lock = private::lock_existing_state(home, slug).map_err(|e| match e {
-        Error::Invalid(text) if text == private::BUSY => failure(BUSY),
+        Error::Invalid(text) if text == private::BUSY => busy(home, slug),
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             failure(PERMISSION)
         }

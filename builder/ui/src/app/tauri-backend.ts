@@ -1,3 +1,4 @@
+import type { OtherPanels } from '../types/generated/OtherPanels'
 import type { FlightsStatus } from '../types/generated/FlightsStatus'
 import type { FlightRun } from '../types/generated/FlightRun'
 import type { HeldSummary } from '../types/generated/HeldSummary'
@@ -125,6 +126,8 @@ export const tauriBackend: Backend = {
   spendToday: request => invoke<Spend>('spend_today', { request }),
   spendingLimit: request => invoke<SpendingLimit>('spending_limit', { request }),
   setSpendingLimit: request => invoke<SpendingLimit>('set_spending_limit', { request }),
+  otherPanels: request => invoke<OtherPanels>('other_panels', { request }),
+  setOtherPanels: request => invoke<OtherPanels>('set_other_panels', { request }),
   assistantProvider: request => invoke<ProviderSetting>('assistant_provider', { request }),
   setAssistantProvider: request => invoke<ProviderSetting>('set_assistant_provider', { request }),
   interviewStatus: request => invoke<InterviewStatus>('interview_status', { request }),

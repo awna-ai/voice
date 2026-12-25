@@ -64,8 +64,14 @@ fn other_on(shown: Option<&str>, name: &str) -> String {
         ),
     }
 }
-pub(crate) fn busy(name: &str) -> String {
-    format!("Voice is already working on {name}. Wait for it to finish, then try again.")
+pub(crate) fn busy(home: &Path, slug: &str, name: &str) -> String {
+    if crate::panels::elsewhere::answering(home, slug) {
+        format!(
+            "{name} is answering in another app's panel. Wait for it to finish, then try again."
+        )
+    } else {
+        format!("Voice is already working on {name}. Wait for it to finish, then try again.")
+    }
 }
 fn no_kinds(name: &str) -> String {
     format!(
@@ -88,9 +94,9 @@ pub(crate) fn is_this(status: &install::Status, listed: &Listed) -> bool {
     status.slug == listed.member.slug
         && matches!((fs::canonicalize(&status.member_dir), fs::canonicalize(&listed.dir)), (Ok(a), Ok(b)) if a == b)
 }
-fn lock_error(error: Error, name: &str, fallback: &str) -> dto::Failure {
+fn lock_error(home: &Path, slug: &str, error: Error, name: &str, fallback: &str) -> dto::Failure {
     if matches!(error, Error::Invalid(ref message) if message == private::BUSY) {
-        failure(&busy(name))
+        failure(&busy(home, slug, name))
     } else {
         failure(fallback)
     }
@@ -331,7 +337,8 @@ pub fn make_claude_ai_files_in(
     let listed = listed(home, &request.slug)?;
     let name = &listed.member.name;
     let state = member::private_state_dir(&listed.member, home).ok_or_else(|| failure(PACK))?;
-    let _lock = lock_state(home, &request.slug).map_err(|error| lock_error(error, name, PACK))?;
+    let _lock = lock_state(home, &request.slug)
+        .map_err(|error| lock_error(home, &request.slug, error, name, PACK))?;
     if private_folder_exists(home, &request.slug, "claude-ai-new").map_err(|_| failure(PACK))? {
         fs::remove_dir_all(state.join("claude-ai-new")).map_err(|_| failure(PACK))?;
     }
@@ -375,7 +382,8 @@ pub fn forget_preview_in(home: &Path, request: dto::SlugRequest) -> Result<dto::
 pub fn forget_in(home: &Path, request: dto::ForgetRequest) -> Result<dto::Said> {
     let listed = listed(home, &request.slug)?;
     let name = &listed.member.name;
-    let _lock = lock_state(home, &request.slug).map_err(|error| lock_error(error, name, FORGET))?;
+    let _lock = lock_state(home, &request.slug)
+        .map_err(|error| lock_error(home, &request.slug, error, name, FORGET))?;
     let preview = core_forget::forget(&listed.dir, home, false).map_err(|_| failure(FORGET))?;
     if preview.files == 0 {
         let _ = fs::remove_dir(&preview.path);

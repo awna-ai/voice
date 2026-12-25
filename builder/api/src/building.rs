@@ -3,7 +3,7 @@ use crate::{
     assistants::{claude_message, home},
     chosen,
     dto::*,
-    history::{BUSY, FIND, PERMISSION, count, failure, locked, readable},
+    history::{BUSY, FIND, PERMISSION, busy, count, failure, locked, readable},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -118,7 +118,7 @@ pub(crate) fn open(home: &Path, slug: &str, subscription: bool) -> Result<Sessio
 }
 fn open_with(home: &Path, slug: &str, cap: Cap) -> Result<Session> {
     Session::open_existing(home, slug, cap).map_err(|e| match e {
-        Error::Invalid(message) if message == private::BUSY => failure(BUSY),
+        Error::Invalid(message) if message == private::BUSY => busy(home, slug),
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             failure(PERMISSION)
         }
@@ -642,7 +642,7 @@ fn set_spending_limit_after(
     let cap = Cap::new(request.daily_usd, request.call_usd).map_err(|_| failure(LIMIT_BAD))?;
     between();
     let _lock = private::lock_existing_state(home, &request.slug).map_err(|e| match e {
-        Error::Invalid(message) if message == private::BUSY => failure(BUSY),
+        Error::Invalid(message) if message == private::BUSY => busy(home, &request.slug),
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             failure(PERMISSION)
         }

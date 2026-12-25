@@ -60,6 +60,10 @@ impl From<String> for Missed {
 }
 
 /// Asks the assistant for its turn in the open round, checks it and posts it, if there is still one to take.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The guest turn keeps the caller's final permission check beside its room and memory."
+)]
 pub fn take_turn(
     home: &Path,
     rooms: &dyn Rooms,
@@ -68,7 +72,7 @@ pub fn take_turn(
     room: &str,
     title: &str,
     memory: &mut Memory,
-    _wanted: &dyn Fn() -> bool,
+    wanted: &dyn Fn() -> bool,
 ) -> Result<(), Missed> {
     let slug = &seat.member.slug;
     let filters = [&seat.filters];
@@ -95,6 +99,9 @@ pub fn take_turn(
     let (body, _) = fitted.ok_or_else(|| text::UNREADABLE.to_owned())?;
     // The convener may have stepped meanwhile, and Radio would count this in a round it wasn't written for.
     if rooms.state(room).map_err(RoomError::sentence)?.round != held.view.round {
+        return Ok(());
+    }
+    if !wanted() {
         return Ok(());
     }
     // Before the post, which can't be taken back.

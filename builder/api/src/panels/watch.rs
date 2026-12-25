@@ -1,6 +1,6 @@
 //! The seats other apps give Voice's assistants, answered while Voice runs, with or without its window.
 //! Radio has no push, so Voice looks for them.
-use super::{consented, rooms::RadioRooms, runner, text};
+use super::{consented, elsewhere, rooms::RadioRooms, runner, text};
 use crate::radio::{AskError, Radio, seat};
 use runner::{
     ClaudeTurns,
@@ -101,6 +101,7 @@ impl Watch {
         self.seats.retain(|(id, _), _| ids.contains(id.as_str()));
         let mut own = None;
         let mut due: BTreeMap<String, Due> = BTreeMap::new();
+        let mut choices = HashMap::new();
         for room in rooms {
             if self.passed.contains(&room.id) {
                 continue;
@@ -149,6 +150,15 @@ impl Watch {
                 {
                     continue;
                 }
+                if consented(home, slug) {
+                    let refused = choices
+                        .entry(slug.clone())
+                        .or_insert_with(|| elsewhere::refused(home, slug));
+                    if let Some(reason) = refused {
+                        elsewhere::record(home, slug, &room.id, round, reason.clone());
+                        continue;
+                    }
+                }
                 let turn = Due {
                     slug: slug.clone(),
                     room: room.id.clone(),
@@ -180,16 +190,17 @@ fn answer(
     let taken = match ready(home, path, fallbacks, due) {
         Err(Missed::Turn(reason)) if reason.ends_with(text::ASSISTANT_BUSY) => return None,
         Err(missed) => Err(missed),
-        Ok(None) => Ok(()),
-        Ok(Some((turns, seat))) => guest::take_turn(
+        Ok(Ready::Refused) => return None,
+        Ok(Ready::Own) => Ok(()),
+        Ok(Ready::Turn(turn)) => guest::take_turn(
             home,
             &RadioRooms::new(home),
-            &turns,
-            &seat,
+            &turn.turns,
+            &turn.seat,
             &due.room,
             &due.title,
             &mut memory,
-            &|| true,
+            &|| wanted(home, &due.slug),
         ),
     };
     if let Err(Missed::Unread(_)) = taken {
@@ -198,25 +209,62 @@ fn answer(
         memory.try_round(due.round);
     }
     if let Err(Missed::Unread(reason) | Missed::Turn(reason)) = taken {
+        elsewhere::record(
+            home,
+            &due.slug,
+            &due.room,
+            due.round,
+            elsewhere::Reason::Other(reason.clone()),
+        );
         eprintln!("{}", text::guest_missed(&due.slug, &reason));
+    } else {
+        elsewhere::answered(home, &due.slug, &due.room, due.round);
     }
     Some(memory)
 }
 
-// The assistant and its model, both held; none when the room turns out to be Voice's own.
+fn wanted(home: &Path, slug: &str) -> bool {
+    consented(home, slug) && elsewhere::choice(home, slug).is_ok_and(|choice| choice.on)
+}
+
+enum Ready {
+    Refused,
+    Own,
+    Turn(Box<GuestTurn>),
+}
+
+struct GuestTurn {
+    // Clear the status before releasing the session to another turn.
+    _answering: elsewhere::Answering,
+    turns: ClaudeTurns,
+    seat: runner::seats::Seat,
+}
+
 fn ready(
     home: &Path,
     path: Option<&OsStr>,
     fallbacks: &[PathBuf],
     due: &Due,
-) -> Result<Option<(ClaudeTurns, runner::seats::Seat)>, Missed> {
+) -> Result<Ready, Missed> {
     // Permission first: without it Claude Code isn't even looked for.
     drop(runner::seats::load_one(home, &due.slug, &consented, false)?);
     let turns = ClaudeTurns::new(home, path, fallbacks, std::slice::from_ref(&due.slug))?;
+    // This session lock also excludes turns in other copies of Voice.
+    if let Some(reason) = elsewhere::refused(home, &due.slug) {
+        elsewhere::record(home, &due.slug, &due.room, due.round, reason);
+        return Ok(Ready::Refused);
+    }
     let seat = runner::seats::load_one(home, &due.slug, &consented, true)?;
     // A run of Voice's own holds its assistants until it has written down which rooms are its own.
     let own = runner::own_rooms(home).map_err(Missed::Unread)?;
-    Ok((!own.may_hold(&due.room)).then_some((turns, seat)))
+    if own.may_hold(&due.room) {
+        return Ok(Ready::Own);
+    }
+    Ok(Ready::Turn(Box::new(GuestTurn {
+        turns: turns.for_another_app(),
+        seat,
+        _answering: elsewhere::Answering::start(home, &due.slug),
+    })))
 }
 
 /// Answers other apps' panels for as long as Voice runs.

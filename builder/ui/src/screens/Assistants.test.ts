@@ -562,3 +562,21 @@ it('practice: drops stale reads started before saving', async () => {
   expect(wrapper.get('p.text-success').text()).toBe(practiceSaved.line)
   expect(wrapper.find('fieldset').exists()).toBe(false)
 })
+
+
+it('shows other apps panels after roles and before the waiting change with permission', async () => {
+  const permitted = { ...assistant, consent: { agreed: true, agreedOn: '2026-12-23' } }
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([permitted]), roles: vi.fn().mockResolvedValue(roleMap()), waitingChange: vi.fn().mockResolvedValue(waits) })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  expect(wrapper.findAll('h3').map(item => item.text())).toContain("Other apps' panels")
+  expect(backend.otherPanels).toHaveBeenCalledExactlyOnceWith({ slug: 'example' })
+  const text = wrapper.get('.list-group-item').text()
+  expect(text.indexOf("Other apps' panels")).toBeGreaterThan(text.indexOf('RolesNew'))
+  expect(text.indexOf("Other apps' panels")).toBeLessThan(text.indexOf('A change to Example waits for you'))
+})
+it('does not mount other apps panels without permission', async () => {
+  const backend = fakeBackend({ listAssistants: vi.fn().mockResolvedValue([assistant]), otherPanels: vi.fn() })
+  const wrapper = screen(Assistants, backend); await flushPromises()
+  expect(wrapper.findAll('h3').map(item => item.text())).not.toContain("Other apps' panels")
+  expect(backend.otherPanels).not.toHaveBeenCalled()
+})

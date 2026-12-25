@@ -82,7 +82,7 @@ pub(crate) fn export_allowed(home: &Path, member: &Member, path: &Path) -> Resul
 pub fn choose_calendar_export_in(home: &Path, slug: &str, path: &Path) -> Result<CalendarExport> {
     let member = member_in(home, slug)?;
     let _lock = private::lock_existing_state(home, slug).map_err(|e| match e {
-        Error::Invalid(text) if text == private::BUSY => failure(history::BUSY),
+        Error::Invalid(text) if text == private::BUSY => history::busy(home, slug),
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             failure(NO_STATE)
         }

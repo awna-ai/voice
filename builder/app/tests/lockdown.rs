@@ -146,6 +146,8 @@ fn lockdown_1_command_lists_agree_in_order() {
             "set_spending_limit",
             "assistant_provider",
             "set_assistant_provider",
+            "other_panels",
+            "set_other_panels",
             "interview_status",
             "draft_interview",
             "save_interview_answers",

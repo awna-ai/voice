@@ -6,7 +6,7 @@ use crate::{
         CommandReach, CommandSummary, Failure, ProviderKind, ProviderRequest, ProviderSetting,
         ServerSummary, SlugRequest,
     },
-    history::{BUSY, FIND, PERMISSION, failure, readable},
+    history::{FIND, PERMISSION, busy, failure, readable},
 };
 use std::{
     ffi::OsStr,
@@ -88,7 +88,7 @@ fn set_after(
     readable(home, &request.slug)?;
     between();
     let _lock = private::lock_existing_state(home, &request.slug).map_err(|error| match error {
-        Error::Invalid(message) if message == private::BUSY => failure(BUSY),
+        Error::Invalid(message) if message == private::BUSY => busy(home, &request.slug),
         Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
             failure(PERMISSION)
         }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-other-panels"
+description = "Enables the other_panels command without any pre-configured scope."
+commands.allow = ["other_panels"]
+
+[[permission]]
+identifier = "deny-other-panels"
+description = "Denies the other_panels command without any pre-configured scope."
+commands.deny = ["other_panels"]

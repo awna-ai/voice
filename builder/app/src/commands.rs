@@ -411,6 +411,20 @@ pub fn set_assistant_provider(
 }
 
 #[tauri::command(async)]
+pub fn other_panels(
+    request: voice_api::dto::SlugRequest,
+) -> Result<voice_api::dto::OtherPanels, voice_api::dto::Failure> {
+    voice_api::panels::other_panels(request)
+}
+
+#[tauri::command(async)]
+pub fn set_other_panels(
+    request: voice_api::dto::OtherPanelsRequest,
+) -> Result<voice_api::dto::OtherPanels, voice_api::dto::Failure> {
+    voice_api::panels::set_other_panels(request)
+}
+
+#[tauri::command(async)]
 pub fn interview_status(
     request: voice_api::dto::SlugRequest,
 ) -> Result<voice_api::dto::InterviewStatus, voice_api::dto::Failure> {

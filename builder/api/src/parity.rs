@@ -233,6 +233,14 @@ pub const PARITY: &[Parity] = &[
         cli: &[&["provider", "set"]],
     },
     Parity {
+        app: "other_panels",
+        cli: &[&["other-panels", "show"]],
+    },
+    Parity {
+        app: "set_other_panels",
+        cli: &[&["other-panels", "set"]],
+    },
+    Parity {
         app: "interview_status",
         cli: &[&["interview", "draft"]],
     },

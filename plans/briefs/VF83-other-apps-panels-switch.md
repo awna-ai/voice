@@ -102,6 +102,17 @@ names only. Comments say why, once, and only where the code can't.
   assistant to answer in their panels. It does that only once you turn it on, and each answer uses your own Claude plan too, up to the number of turns a day you
   choose.` `VERSION` 4, `WORDING_SHA1` re-pinned, the pinned-version test updated.
 
+### A7. The command line (added after the first review: every app command has a `voice` one, `api/src/parity.rs`)
+
+- `voice other-panels show <member_dir>` and `voice other-panels set <member_dir> <on|off> [--daily-turns <n>]`, in
+  `builder/cli/src/other_panels.rs`, over `voice_api::other_panels_in` and `set_other_panels_in` with the member's slug. With no
+  `--daily-turns` the saved number is kept; a setting that can't be read is replaced, at 20 unless a number is given.
+- Both print, on standard output: `Answer in other apps' panels: on.` (or `off.`), then `{n} of {m} turns used today.`, then, only with none
+  today and an earlier one, `Last turn: {day}.`. A `problem` goes to standard error. `show` exits 0 with a problem shown. A refused `set` prints the API's
+  sentence and exits as the neighbouring commands do for a refusal.
+- It doesn't show whether the assistant is answering or what it missed: those live in the app's memory. The command's help says so in one line.
+- `PARITY` rows for both; no exemption in `lockdown.rs`.
+
 ### Seams for the Rust tests
 
 - `builder/api/tests/seat_watch.rs`, through `Watch::look` and the two `_in` commands (the high seam; misses the daemon
@@ -144,7 +155,7 @@ The tests to write, each with values written by hand:
     answer in their panels. Each answer uses your own Claude plan.`
   - when on: a number field `Most turns a day` (1 to 1000, whole) with `Save`; the switch saves at once with the saved number. An invalid
     number disables Save and shows `Choose a whole number from 1 to 1,000.`
-  - `{name} is answering in another app's panel now.`; `{n} of {m} turns used today.`; at or over the limit and on: `{name} has used today's {m} turns, so it stays
+  - `{name} is answering in another app's panel now.`; `{n} of {m} turns used today.` (when on, or when any were used today); at or over the limit and on: `{name} has used today's {m} turns, so it stays
     silent in other apps' panels until tomorrow.`; `Last turn: {lastDay}.` (only when no turn was used today)
   - missed, on one line: `Since Voice was opened, {name} missed {n} turn(s) because today's turns were used up.` and
     `Since Voice was opened, {name} missed {n} turn(s) for another reason. The last one: {lastMissed}` ("1 turn", "2 turns").

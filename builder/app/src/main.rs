@@ -114,6 +114,8 @@ fn main() {
             commands::set_spending_limit,
             commands::assistant_provider,
             commands::set_assistant_provider,
+            commands::other_panels,
+            commands::set_other_panels,
             commands::interview_status,
             commands::draft_interview,
             commands::save_interview_answers,

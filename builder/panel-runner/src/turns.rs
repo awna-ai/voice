@@ -56,10 +56,11 @@ pub struct ClaudeTurns {
     sessions: BTreeMap<String, Session>,
     chosen: BTreeMap<String, Chosen>,
     ceilings: Ceilings,
+    step: &'static str,
 }
 impl ClaudeTurns {
-    // VF83 Phase A: retain today's ledger step until implementation.
-    pub fn for_another_app(self) -> Self {
+    pub fn for_another_app(mut self) -> Self {
+        self.step = GUEST_STEP;
         self
     }
 
@@ -139,6 +140,7 @@ impl ClaudeTurns {
             sessions,
             chosen,
             ceilings: panel_ceilings(&ceilings),
+            step: PANEL_STEP,
         })
     }
     /// Attach the app's stop flag to model calls.
@@ -221,19 +223,27 @@ impl Turns for ClaudeTurns {
             system,
             prompt,
             self.chosen[seat].default_model(),
+            self.step,
         )
     }
 }
 
 pub const SOURCES: &[Source] = &[Source::CrewFolder, Source::Typed];
 
-fn ask(guard: &Guard, session: &Session, system: &str, prompt: &str, model: &str) -> Turn {
+fn ask(
+    guard: &Guard,
+    session: &Session,
+    system: &str,
+    prompt: &str,
+    model: &str,
+    step: &str,
+) -> Turn {
     let schema = serde_json::json!({"type":"object","properties":{"post":{"type":"string","minLength":1,"maxLength":12000}},"required":["post"],"additionalProperties":false});
     match guard.call(
         session,
         &Brief {
             sources: SOURCES,
-            step: "panel-turn",
+            step,
             system,
             prompt,
             model,
@@ -429,6 +439,7 @@ mod tests {
             "Answer briefly.",
             "Choose a step.",
             chosen.default_model(),
+            PANEL_STEP,
         );
         assert_eq!(
             turn.error.as_deref(),
@@ -468,6 +479,7 @@ mod tests {
                 "Answer briefly.",
                 "Choose a step.",
                 "sonnet",
+                PANEL_STEP,
             );
             assert_eq!(
                 turn.error.as_deref(),
@@ -536,6 +548,7 @@ mod tests {
             "Answer as Pebble.",
             "Choose a small step.",
             "sonnet",
+            PANEL_STEP,
         );
         assert_eq!(turn.error, None);
         assert_eq!(turn.post.as_deref(), Some("Try a small step."));
@@ -563,6 +576,7 @@ mod tests {
                 "Answer as Pebble.",
                 "Choose a small step.",
                 "sonnet",
+                PANEL_STEP,
             );
             if length > 12000 {
                 assert!(turn.post.is_none(), "accepted a 12,001-character post");

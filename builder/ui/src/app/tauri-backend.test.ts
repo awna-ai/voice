@@ -52,6 +52,8 @@ it.each([
   ['bringInAssistant', 'bring_in_assistant', { assistant: { name: 'Ari', pronouns: 'they/them', principal: 'Robin', principalPronouns: 'they/them' }, files: ['IDENTITY.md'] }],
   ['newAssistant', 'new_assistant', { name: 'Example', pronouns: 'they/them', principal: 'Sample', principalPronouns: 'they/them' }],
   ['showAssistantFolder', 'show_assistant_folder', { slug: 'example' }],
+  ['otherPanels', 'other_panels', { slug: 'example' }],
+  ['setOtherPanels', 'set_other_panels', { slug: 'example', on: true, dailyTurns: 27 }],
   ['agreeConsent', 'agree_consent', { slug: 'example' }],
   ['saveOptions', 'save_options', { slug: 'example' }],
   ['openLink', 'open_link', { link: 'githubSignup' }],

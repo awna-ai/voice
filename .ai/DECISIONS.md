@@ -918,3 +918,24 @@ While Voice runs, an assistant with a seat in a panel another app convened takes
 - **What a seat remembers between turns lives in memory only.** After a restart its next brief shows all of the person's
   posts again, and it may be asked once more in a round it had missed.
 - **The question is the room's title,** the only place Radio has for it: at most 120 characters, with no background.
+
+## 2026-12-24: an assistant answers in other apps' panels only once the person turns it on, up to a number of turns a day (VF83)
+
+Since RU2.4 any app on this computer could give an assistant a seat and it answered, on the person's own plan, unseen.
+The two picks are V-Q46's: the switch starts off for each assistant, and the number starts at 20 a day for each.
+
+- **No choice is off, and any choice ends the notice.** A missing `other-panels.json` means off, 20 and never chosen. The
+  first time an app gives a seat meanwhile, the Assistants page says so with the switch beside it. *Keep it off* writes the
+  file too, so the notice never comes back. A damaged file answers nowhere until the person chooses again.
+- **A round asked while off or past the number stays open.** It isn't marked as asked, so one click, a higher number or a
+  new day answers it at the next look if the other app still waits.
+- **The turns are counted on the ledger.** A turn in another app's panel has its own step, `guest-panel-turn`, and a call is on
+  the ledger before it starts. So the number holds across a restart, a killed call and a second copy of Voice, on every
+  sign-in. The check that holds is the one made once the assistant's session is held; the one before it only saves
+  starting Claude Code. Every paid call counts, an answer that was withheld or came too late included.
+- **Saving the switch takes no lock.** A turn holds the assistant's lock for up to ten minutes, and turning it off has to
+  work during one. The answer that comes back after that is dropped, not posted.
+- **What was missed lives in memory only,** as RU2.4's memory of a seat does, and holds no title, question or name of the
+  other app's. It starts again when Voice is opened again.
+- **The permission text names these turns, so it is version 4:** a yes given to an earlier version is asked again, once.
+  Until then nothing is read or spent for that assistant, as at versions 2 and 3.

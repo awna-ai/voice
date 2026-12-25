@@ -1,3 +1,5 @@
+import type { OtherPanels } from './types/generated/OtherPanels'
+import type { OtherPanelsRequest } from './types/generated/OtherPanelsRequest'
 import type { FlightsStatus } from './types/generated/FlightsStatus'
 import type { FlightRun } from './types/generated/FlightRun'
 import type { HeldSummary } from './types/generated/HeldSummary'
@@ -152,6 +154,8 @@ export interface Backend {
   spendToday(request: SlugRequest): Promise<Spend>
   spendingLimit(request: SlugRequest): Promise<SpendingLimit>
   setSpendingLimit(request: SpendingLimitRequest): Promise<SpendingLimit>
+  otherPanels(request: SlugRequest): Promise<OtherPanels>
+  setOtherPanels(request: OtherPanelsRequest): Promise<OtherPanels>
   assistantProvider(request: SlugRequest): Promise<ProviderSetting>
   setAssistantProvider(request: ProviderRequest): Promise<ProviderSetting>
   interviewStatus(request: SlugRequest): Promise<InterviewStatus>

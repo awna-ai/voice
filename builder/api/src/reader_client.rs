@@ -257,7 +257,13 @@ fn run<T: DeserializeOwned>(
     let child = reader
         .spawn(&["reader", step.name()])
         .map_err(|_| failure(reader::STOPPED))?;
-    supervise(child, &bytes, step, progress, QUIET, AFTER)
+    supervise(child, &bytes, step, progress, QUIET, AFTER).map_err(|error| {
+        if error.message == history::BUSY {
+            history::busy(home, slug)
+        } else {
+            error
+        }
+    })
 }
 
 fn supervise<T: DeserializeOwned>(

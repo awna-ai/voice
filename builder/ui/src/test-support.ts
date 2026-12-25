@@ -1,3 +1,4 @@
+import type { OtherPanels } from './types/generated/OtherPanels'
 import type { Roles } from './types/generated/Roles'
 import type { PanelDetail } from './types/generated/PanelDetail'
 import { readdirSync } from 'node:fs'
@@ -31,6 +32,7 @@ export const saveOptions: SaveOptions = {
   memberComputer: null,
 }
 export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
+  const otherPanels: OtherPanels = { on: false, dailyTurns: 20, chosen: false, answering: false, turnsToday: 0, lastDay: null, askedWhileOff: 0, missedAtLimit: 0, missed: 0, lastMissed: null, problem: null }
   const roles: Roles = { hasMap: false, skillsDir: null, roles: [], shared: [], check: { passed: false, problems: [], kinds: 0, skills: 0, shared: 0, skillsFolder: 'none' }, skillsOnComputer: [], kinds: [], version: 'none', editable: true, notEditable: null }
   const reviewStatus = { built: false, areas: [], tests: { waiting: 0, inUse: 0, retired: 0 }, byArea: [], change: null }
   return {
@@ -122,6 +124,8 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     spendToday: vi.fn().mockResolvedValue({ spentUsd: 0, dailyCapUsd: 50, usage: null }),
     spendingLimit: vi.fn().mockResolvedValue({ dailyUsd: 50, callUsd: 5 }),
     setSpendingLimit: vi.fn().mockImplementation(async request => ({ dailyUsd: request.dailyUsd, callUsd: request.callUsd })),
+    otherPanels: vi.fn().mockResolvedValue(otherPanels),
+    setOtherPanels: vi.fn<Backend['setOtherPanels']>().mockImplementation(async request => ({ ...otherPanels, on: request.on, dailyTurns: request.dailyTurns, chosen: true })),
     assistantProvider: vi.fn().mockResolvedValue({ chosen: null, inUse: 'claude-code', server: null, command: null }),
     setAssistantProvider: vi.fn().mockImplementation(async request => ({ chosen: request.provider, inUse: request.provider, server: null, command: null })),
     interviewStatus: vi.fn().mockResolvedValue({ answered: 0, thinBelow: 150, thinKinds: [], questions: [], answers: [], kept: false }),

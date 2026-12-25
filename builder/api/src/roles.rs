@@ -2,7 +2,7 @@
 use crate::{
     assistants::{failure, home, listed, opener_args},
     dto,
-    history::{BUSY, has_compartment_map},
+    history::{busy, has_compartment_map},
     roles_files::Files,
 };
 use sha2::{Digest, Sha256};
@@ -43,7 +43,7 @@ impl Current {
     fn load(home: &Path, slug: &str) -> Result<Self> {
         let found = listed(home, slug)?;
         let lock = private::lock_state(home, &found.member.slug).map_err(|error| match error {
-            Error::Invalid(text) if text == private::BUSY => failure(BUSY),
+            Error::Invalid(text) if text == private::BUSY => busy(home, &found.member.slug),
             _ => failure(READ),
         })?;
         // Existing assistants may have a linked member folder; descendants are opened relative

@@ -4,7 +4,7 @@ use crate::assistants::home;
 use crate::{
     assistants::{failure, listed},
     dto,
-    history::{BUSY, count},
+    history::{busy, count},
 };
 use std::{path::Path, time::SystemTime};
 use voice_core::{error::Error, member::Member};
@@ -27,7 +27,7 @@ pub(crate) const REFRESH_REMOVED: &str = "Voice couldn't bring your assistant's 
 fn locked(home: &Path, slug: &str) -> Result<(Member, private::StateLock)> {
     let listed = listed(home, slug)?;
     let lock = private::lock_state(home, &listed.member.slug).map_err(|error| match error {
-        Error::Invalid(text) if text == private::BUSY => failure(BUSY),
+        Error::Invalid(text) if text == private::BUSY => busy(home, &listed.member.slug),
         _ => failure(SKILLS_READ),
     })?;
     Ok((listed.member, lock))

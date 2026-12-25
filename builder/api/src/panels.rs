@@ -73,6 +73,29 @@ fn failure(message: impl Into<String>) -> Failure {
 fn consented(home: &Path, slug: &str) -> bool {
     crate::read_consent(home, slug).agreed
 }
+fn turn_failure(home: &Path, seats: &[String], message: String) -> Failure {
+    if message.ends_with(text::ASSISTANT_BUSY) {
+        for slug in seats {
+            if !elsewhere::answering(home, slug) {
+                continue;
+            }
+            let name = voice_core::assistants::find(home, slug)
+                .ok()
+                .flatten()
+                .map(|found| found.member.name)
+                .unwrap_or_else(|| slug.clone());
+            if message == text::assistant_problem(slug, text::ASSISTANT_BUSY)
+                || message == text::assistant_problem(&name, text::ASSISTANT_BUSY)
+            {
+                return failure(text::assistant_problem(
+                    &name,
+                    "This assistant is answering in another app's panel.",
+                ));
+            }
+        }
+    }
+    failure(message)
+}
 fn turns(
     home: &Path,
     path: Option<&OsStr>,
@@ -85,12 +108,12 @@ fn turns(
             if message.ends_with(text::PERMISSION) {
                 failure(text::PERMISSION)
             } else {
-                failure(message)
+                turn_failure(home, seats, message)
             }
         })?,
     );
     let turns = ClaudeTurns::new(home, path, fallbacks, seats)
-        .map_err(failure)?
+        .map_err(|message| turn_failure(home, seats, message))?
         .with_stop(Arc::clone(&running.stop));
     if seats.iter().any(|slug| !consented(home, slug)) {
         return Err(failure(text::PERMISSION));
