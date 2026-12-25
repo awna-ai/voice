@@ -107,22 +107,6 @@ pub fn spawn(
         CString::new(bytes)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in reader launch"))
     }
-    fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-        let mut ends = [0; 2];
-        // SAFETY: ends has room for both descriptors.
-        if unsafe { libc::pipe(ends.as_mut_ptr()) } == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: pipe succeeded, transferring ownership of both descriptors.
-        let pair = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-        for end in [&pair.0, &pair.1] {
-            // SAFETY: end is a live descriptor owned by pair.
-            if unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        Ok(pair)
-    }
     fn child_end(end: OwnedFd) -> io::Result<OwnedFd> {
         if end.as_raw_fd() > 2 {
             return Ok(end);
@@ -150,10 +134,11 @@ pub fn spawn(
         }
     }
 
-    let (input, stdin) = pipe()?;
-    let input = child_end(input)?;
-    let (stdout, output) = pipe()?;
-    let output = child_end(output)?;
+    // Make both pipes under the start lock so a child started at the same moment cannot inherit them.
+    let (input, stdin) = awna_run::pipe()?;
+    let input = child_end(OwnedFd::from(input))?;
+    let (stdout, output) = awna_run::pipe()?;
+    let output = child_end(OwnedFd::from(output))?;
     // SAFETY: zero is valid storage for initialization of the opaque attribute pointer.
     let mut attr = unsafe { std::mem::zeroed() };
     // SAFETY: attr is writable storage for initialization.
@@ -249,8 +234,8 @@ pub fn spawn(
     Ok(Spawned {
         pid,
         reaped: false,
-        stdin: Some(stdin.into()),
-        stdout: Some(stdout.into()),
+        stdin: Some(OwnedFd::from(stdin).into()),
+        stdout: Some(OwnedFd::from(stdout).into()),
         status: None,
     })
 }
