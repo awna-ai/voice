@@ -2,6 +2,42 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF78b: a child started beside another one no longer costs Voice its answer (2026-12-25, lane: V1)
+
+- **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T033350-0500-r1`. Codex wrote the tests and the change in four
+  dispatches from `plans/briefs/VF78b-one-start-lock.md`; Claude briefed, pinned and reviewed.
+- **The change** (`59d4f591` red specs, `ef199a73`, `9621b76f` and `23499771` fix-ups): on a Mac, a child that another thread starts at the wrong moment inherits
+  the pipe another child writes to (VF78a's record has the cause). `awna-run` 0.2.0 holds one lock around every start made
+  through it, so every child Voice's code starts now goes that way: `tmutil` under `awna_run::run`, with the same 2
+  seconds, and the 15 other bare starts (`git`, the openers, Radio's own command, `scutil`, `PlistBuddy`) through
+  `awna_run::spawn`, each with the program, arguments, environment and output it had.
+- **The guard:** clippy refuses `Command::spawn`, `output` and `status` outside tests (`clippy.toml`, and a `deny` at the top
+  of every crate, which `tests/ci_local_test.sh` checks). Run before the change, it named exactly those 16 starts.
+- **Still outside the lock:** the history reader, which makes its own pipes (VF85 `T49S2TBs`, after KT1.1h `OhJvE2vE` on the
+  kit's board), and the keychain's `security` child, until `awna-keystore` 0.2.1 (KT3V.4 `dGGEGy7V`).
+- **Dependency intake:** `awna-run` 0.1.0 to 0.2.0, the kit's own package, already a dependency; `Cargo.lock` holds the tag's
+  commit `7ff382f3`. `voice-save`, `voice-ingest` and `voice-api` now name it too. No new package.
+- **Verified:** red first, all four: a finished run ended `Unfinished`, and three `git` calls answered only after a 30 s child
+  beside them had ended. Then green. With `pipe()` paused 2 ms, the sign-in suite is green 8 of 8 in each build (29 and 36
+  tests; it was 0 of 6 before, VF78a), and red in 1 of 3 runs with only `tmutil` put back. 6 of 6 mutants killed, one of them the
+  guard's. The guard also passes on the code only Linux compiles (`--target x86_64-unknown-linux-gnu`).
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `ef199a73`, 43 files, +508 -103): nothing critical,
+  high or medium; one low, accepted: `git` is started by name with `PATH` set, so its start waits on an extra pipe while it
+  holds the lock. If the keychain's `security` child took that pipe and then waited on a password window, every start would
+  wait with it. Before, only that `git` call did. KT3V.4 puts `security` under the same lock, which ends it. Her other point,
+  that the guard doesn't name the `libc` calls, is accepted: the two places that use them are known.
+- **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX. Taken in fix-up 1: a new crate could leave the guard out, so
+  a test checks every crate root; and the backup test's witness could fail on a busy Mac. Her
+  other nits, accepted: the 2 seconds for `tmutil` start once it is started, so waiting for its turn comes on top; `tmutil`'s
+  group is also killed when it ends by itself; no gate step lints the Linux code, where this fault can't happen.
+- **Verifier, delta passes** (Opus): PASS-WITH-SHOULD-FIX at `9621b76f`: that test sat in `voice-core`, which the touched gate
+  tier doesn't run for a change to another crate. Fix-up 2 moves it to `tests/ci_local_test.sh`, which both tiers run. Then PASS
+  at `23499771`. Two nits accepted: an `allow` that names several lints at once gets past the check, and a comment in
+  `scripts/ci-local.sh` doesn't name it. Also accepted: on a very busy Mac the backup test can pass without testing the race.
+- **Not verified:** the installed app, and two assistants answering at once with a real model.
+- **Skills:** ✅ tdd-skill, security-and-hardening, flightdeck; ⚠️ code-quality and project-config through the brief and the
+  gate script, not loaded; the rest don't apply (no user-facing text or screen).
+
 ## VF83: an assistant answers in other apps' panels only once you turn it on, up to a number of turns a day (2026-12-24, lane: V2)
 
 - **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-24T223621-0500-r2`. Codex wrote the specs and the code from
