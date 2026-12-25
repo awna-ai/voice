@@ -19,11 +19,20 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **No clippy rule against bare sockets or `UnixStream::pair`:** the child drops them, whoever made them (VF85's open point).
 - **What 0.4.0 changes for Voice** (read in its changelog and checked by grep here): a child starts through `fork`, so a lock
   Voice has just let go of can look held for a moment. The state lock already tries again for 300 ms for this reason; the
-  weekly learning lock skips to its next check, and a panel's lock would say it is busy; both need the same moment in the
-  same process, and both are accepted. Voice passes no descriptor on purpose, and neither ignores nor reaps children globally.
+  weekly learning lock skips to its next check, and a panel's lock would say it is busy; both need a start in the
+  lock holder's process at the moment it lets go, and both are accepted. Voice passes no descriptor on purpose, and neither ignores nor reaps children globally.
 - **Still outside `awna-run`:** the keychain's `security` child (KT3V.4 `dGGEGy7V`, which should now take
   `awna-keystore` 0.2.2). `.ai/SECURITY.md` keeps that limit and drops the rest.
 - **Dependency intake:** the kit's own package, already a dependency; `Cargo.lock` holds the tag's commit `33a0244a`. No new package.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `497209b0`, 11 files, +268 -31): two low, both in the
+  security text, both taken: `security` can also catch another child's pipe, and could read or write what it caught.
+- **Verifier** (Fable, at `497209b0`): PASS, no should-fix. She saw the new test fail on 0.3.0 on its last assertion (15.00 s) and
+  pass on 0.4.0, and killed 5 of 5 mutants: each reader pipe, the `git` start and both starts in the folder check. With the
+  old neighbour put back, both reader mutants pass again. A start works under each sandbox profile Voice ships, and with
+  SIGCHLD ignored. Two wording nits taken. One left: if the child in the new test can't start, the message doesn't say why.
+- **Not verified:** the installed app, a real Claude Code child beside a real model server, a real keychain prompt, and Linux
+  (0.4.0's new step is macOS only).
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
 
 ## VF86: a child Voice starts on a Mac can keep one of Voice's connections open: measured, the fix is `awna-run`'s (2026-12-25, lane: V2)
 

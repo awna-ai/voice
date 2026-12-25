@@ -114,7 +114,11 @@ doesn't start.
 What is left is rare, and usually short. With every child still able to hit the gap, none of 3,000 starts did beside
 1,903 ordinary connections, and 60 of 3,000 did beside a loop that did nothing but open sockets (measured
 2026-12-25). `security` normally ends at once, but it has no time limit, so a locked keychain can keep it, and a
-socket it caught, waiting on its password prompt. It is Apple's own program and is not known to look for one. A
+socket it caught, waiting on its password prompt. A
 person could then notice a late answer from a model server of their own that serves one connection or one
-request at a time. The same child can also catch the pipe on which macOS reports a failed start, and hold up
-Voice's other starts until it ends (`awna-run`'s documented limit; not measured here).
+request at a time.
+
+`security` takes no start lock either, so it can catch a pipe made at that moment: one that carries another
+child's brief or answer, or the one on which macOS reports a failed start, which holds up Voice's other starts
+until `security` ends (`awna-run`'s documented limits; not measured here). Whatever it caught, it could read or
+write what passes through (not tested). It is Apple's own program and is not known to look.
