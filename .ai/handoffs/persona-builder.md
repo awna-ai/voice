@@ -6,22 +6,22 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 - **Who:** V1 (Mimi), run `awna-work/2026-12-24T145421-0500-r1`. Built by Claude directly from
   `plans/briefs/RU2.4-seats-in-other-apps-panels.md`: one probe showed Codex's tool host still times out.
-- **The change (`1bbfdea8`, fix-up 1 `4c1bc5c0`, and fix-up 2 with this record):** while Voice runs, window open or not, it
+- **The change (`b0b4f12e`, fix-up 1 `a6a1aac9`, and fix-up 2 with this record):** while Voice runs, window open or not, it
   looks every 5 s for deliberations on this computer that seat one of its assistants, and takes each open round's turn
   once. A turn that fails or is withheld is left to the convener's step. Voice registers its assistants when it starts, so
   another app can seat them. Its own panels' rooms are never answered.
 - **Decided at pickup:** the plan asked whether Radio needs a "turns waiting" op. No: on the v0.4.0 daemon with 302 rooms a
-  look took 1.2 ms (median of 50), and 1.7 ms with 10 of them open (measured, `1bbfdea8`).
+  look took 1.2 ms (median of 50), and 1.7 ms with 10 of them open (measured, `b0b4f12e`).
 - **Dependency intake:** none.
 - **Verified:** red first (17 of 19 end-to-end tests failed with a watcher that found nothing), then green: `seat_watch` 29,
   `voice-panel-runner` 198, `voice-app` 45, clippy; `voice-api` in full before the reviews. 37 mutants on `seat_watch`: 32
   killed. The five that live: a turn that panics counts as tried; two rooms on equal rounds; a seat that posted between
   the look and the read; a counted post by no seat, which Radio never lists; and paging, which has its own test since.
 - **Live, on the installed v0.4.0 daemon in a scratch home** (a throwaway harness, not committed; the answers came from the
-  tests' Claude substitute). At `1bbfdea8`: another app convened, the person's post reached the brief, a failed turn left
+  tests' Claude substitute). At `b0b4f12e`: another app convened, the person's post reached the brief, a failed turn left
   the round to the convener's step, and the panel ended agreed in three rounds. On fix-up 2's code: a `text` panel whose
   other seats were a person and one named with an instruction; the name was only inside fences.
-- **Security review** (sub-task, `git diff origin/main...HEAD` at `1bbfdea8`, 24 files, +1281 -109): nothing critical or high,
+- **Security review** (sub-task, `git diff origin/main...HEAD` at `b0b4f12e`, 24 files, +1281 -109): nothing critical or high,
   two mediums, eight lows. Taken in fix-up 1: another app's seat names no longer reach the instructions or a fence's label;
   a reopened panel's room is written down before Radio opens it; a damaged panel's rooms are left alone; an answer to a
   round that ended is dropped; *Forget* is told before the post; busy means busy only before the model is asked. Accepted
@@ -30,12 +30,15 @@ One record per slice, newest first. Paraphrase only; no real person.
   couldn't read is tried three times, a shared computer registers none, and most of the missing tests. Accepted: the
   daemon runs are by hand, as for Voice's own panels; the start's loop is held only by a source check; more than six
   assistants at once, and permission withdrawn between the two checks, have no test.
-- **Verifier, delta pass** (Opus, at `4c1bc5c0`): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: a stray file or a
+- **Verifier, delta pass** (Opus, at `a6a1aac9`): PASS-WITH-SHOULD-FIX, one should-fix, taken in fix-up 2: a stray file or a
   panel that never opened made every room with a name of Voice's making count as Voice's. Accepted: a turn the person
   posts between two reads milliseconds apart is shown as a post of theirs.
-- **Verifier, second delta pass** (Opus, at `df0280d2`): PASS, five nits. Accepted: a panel reopened by an unreleased build
+- **Verifier, second delta pass** (Opus, at `86ac99aa`): PASS, five nits. Accepted: a panel reopened by an unreleased build
   before fix-up 1 that then loses its `convene.json` isn't known as Voice's; damage in the moment between the look and the
   turn costs that seat one round in silence; a doubt is said once per room until Voice restarts.
+- **Rebased onto VF78a's `main`** (2026-12-25 UTC, run `awna-work/2026-12-24T195059-0500-r1`): the code is unchanged, and only this
+  file conflicted. **Verifier** (Opus, at `afd4b57f`): PASS. Her nit, accepted: until VF78b lands, a Claude Code run that VF78a's
+  cause ends early uses up that round's turn, and the round is left to the convener's step.
 - **Limits:** the brief has the room's title only, at most 120 characters, since Radio has no field for a background. One
   slow answer delays the next look, up to ten minutes.
 - **Left:** VF83 (`6cS2ONxP`): the person sees, limits and can turn off these turns. Seats on other Macs are VO16.8.
