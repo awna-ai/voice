@@ -2,6 +2,29 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF86, the fix: a child Voice starts on a Mac no longer keeps one of Voice's connections (2026-12-25, lane: V2)
+
+- **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-25T141901-0500-r2`. Codex wrote the test and the test repair in two
+  dispatches from `plans/briefs/VF86-sockets-stay-with-voice.md`; Claude briefed, pinned, wrote the documents and reviewed.
+- **The change** (`ff61e3e7` red spec, `11b51d4d` pin, `694b1aa8` test repair): `awna-run` 0.3.0 to 0.4.0 (KT1.1i) in the four
+  manifests that name it. On a Mac each child marks every descriptor above its own three close-on-exec before it becomes
+  the new program. No product code changed.
+- **What a person gets:** a model server of their own that serves one connection at a time answers the next question at
+  once, whatever else Voice started beside the first.
+- **Red, then green:** the new test asks such a server twice through `SelfHosted::check` and starts a 60 s child in the
+  first call's gap. On 0.3.0 the second question ran into its 15 s limit; on 0.4.0 the test takes 0.01 s (measured).
+- **The pipe tests had gone hollow, and are repaired:** VF78b's and VF85's tests start a neighbour through `awna-run`, which
+  now drops the pipe itself. With either of the reader's two pipes made outside the lock, the test still passed (measured).
+  The neighbour is now a stand-in for a copy older than 0.4.0: it takes the shared lock and passes on what it inherited.
+- **No clippy rule against bare sockets or `UnixStream::pair`:** the child drops them, whoever made them (VF85's open point).
+- **What 0.4.0 changes for Voice** (read in its changelog and checked by grep here): a child starts through `fork`, so a lock
+  Voice has just let go of can look held for a moment. The state lock already tries again for 300 ms for this reason; the
+  weekly learning lock skips to its next check, and a panel's lock would say it is busy; both need the same moment in the
+  same process, and both are accepted. Voice passes no descriptor on purpose, and neither ignores nor reaps children globally.
+- **Still outside `awna-run`:** the keychain's `security` child (KT3V.4 `dGGEGy7V`, which should now take
+  `awna-keystore` 0.2.2). `.ai/SECURITY.md` keeps that limit and drops the rest.
+- **Dependency intake:** the kit's own package, already a dependency; `Cargo.lock` holds the tag's commit `33a0244a`. No new package.
+
 ## VF86: a child Voice starts on a Mac can keep one of Voice's connections open: measured, the fix is `awna-run`'s (2026-12-25, lane: V2)
 
 - **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-25T092018-0500-r2`. No code changed. The measurement was a throwaway
