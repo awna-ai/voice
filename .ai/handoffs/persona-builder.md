@@ -2,6 +2,36 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF84: `pending` skips an old transcript before working out where it belongs (2026-12-25, lane: V1)
+
+- **Who:** V1 (Mimi, runner 2), run `awna-work/2026-12-25T033349-0500-r2`. Codex wrote the code and the tests from
+  `plans/briefs/VF84-pending-skips-old-files-first.md`; Claude measured, briefed and reviewed.
+- **The change** (`f93944db`, tests in `0067fdb0`): in a folder that passed the fence check, a regular file older than the
+  window is skipped on its own age, once its name is checked against the fences. A link still gets the whole check. A
+  folder's fence answer comes from its resolved path alone, without working out its compartment's name. Declared
+  folders, folder prefixes and a fence key's clusters are worked out once.
+- **Why it was slow only for the scheduled job:** macOS runs a background job on its slow cores. The same call on `main` took
+  7 to 8 s at normal priority and 40 to 47 s under `taskpolicy -b`, which matches the processor time the card measured.
+- **Measured** (5,607 folders, `taskpolicy -b`, load average 12 to 20): before 40.3 and 46.2 s; after 23.8 and 20.0 s, with
+  processor time down from 38 to 41 s to 18 to 20 s. The aim was under 30 s. Time still grows with the number of
+  folders, about half as fast.
+- **Same answers:** on this Mac's real history old and new printed the same 11 lines for a 240-hour window, byte for byte, and
+  `folders --json` gave the same row for all 5,607 folders.
+- **Not taken from the card:** `key_producers` and `fence_encodings` were already kept, so they were left alone.
+- **Dependency intake:** none.
+- **Verified:** each new test red first, on its own assertion; `tests/crew_decisions_test.py` in full on Python 3.12 and 3.9.
+  13 mutants: 10 killed at once; the other three showed missing tests, added in fix-up 2, which kill them.
+- **Security review** (sub-task, Opus, `git diff origin/main...HEAD` at `f93944db`, 3 files, +340 -27): nothing critical, high or
+  medium. She ran old and new on 1,500 random trees: same output, and no path looked at that the old code didn't. One low,
+  accepted: a folder's resolved path is used for all its files, so someone who swaps that folder for a link during the scan
+  gets one look at a fenced file's age, never its content, and it takes the person's own write access.
+- **Verifier** (Fable, at `0067fdb0`): PASS-WITH-SHOULD-FIX. Old and new gave the same output and exit code over 16 argument
+  sets on four invented trees, and the new code looked at nothing the old one didn't. Her should-fix, a test for a relative
+  transcripts folder, and two nits on the tests are in fix-up 3 (`334eaa75`). Accepted: when a declared folder's parent can't be
+  searched, one contrived setup that used to stop with an error now ends normally; no test holds a file that vanishes mid-scan.
+- **Not verified:** a day of the scheduled job without a 120 s stop. It can only be read a day after the computer that runs it
+  has this version. Nothing ran on Linux or a case-sensitive disk.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
 ## VF78b: a child started beside another one no longer costs Voice its answer (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T033350-0500-r1`. Codex wrote the tests and the change in four
