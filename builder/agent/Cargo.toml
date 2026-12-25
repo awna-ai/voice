@@ -27,3 +27,6 @@ claude-subscription = []
 
 [dev-dependencies]
 voice-agent = { path = ".", features = ["test-stubs"] }
+
+[lints]
+workspace = true

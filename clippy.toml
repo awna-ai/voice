@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "std::process::Command::spawn", reason = "start it with awna_run::spawn or awna_run::run: a child started any other way can take another run's pipe on a Mac" },
+    { path = "std::process::Command::output", reason = "start it with awna_run::spawn or awna_run::run: a child started any other way can take another run's pipe on a Mac" },
+    { path = "std::process::Command::status", reason = "start it with awna_run::spawn or awna_run::run: a child started any other way can take another run's pipe on a Mac" },
+]

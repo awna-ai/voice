@@ -699,7 +699,9 @@ pub fn show_assistant_folder(request: dto::SlugRequest) -> Result<()> {
     show_assistant_folder_in(&home(FIND)?, request, |dir| {
         let (program, args) = opener_args(dir);
         // Wait to reap the child; ignore its exit code (explorer can open the folder and exit 1).
-        Command::new(program).args(args).status().map(|_| ())
+        awna_run::spawn(Command::new(program).args(args))?
+            .wait()
+            .map(|_| ())
     })
 }
 fn ready_status(status: claude::Status) -> dto::ClaudeStatus {

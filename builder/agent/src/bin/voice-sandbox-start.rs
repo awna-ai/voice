@@ -1,5 +1,6 @@
 //! Runs first inside Voice's Linux sandbox (VL1.3c): closes every inherited descriptor from 3 up,
 //! lets only the named programs start, then becomes the program. See `sandbox::start`.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 fn main() {
     #[cfg(target_os = "linux")]

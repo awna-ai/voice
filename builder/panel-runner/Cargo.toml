@@ -19,3 +19,6 @@ libc = "=0.2.191"
 
 [dev-dependencies]
 voice-agent = { path = "../agent", features = ["test-stubs"] }
+
+[lints]
+workspace = true

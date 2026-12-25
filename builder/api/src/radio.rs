@@ -212,18 +212,19 @@ fn run_copy(
         return Err(no_copy());
     }
     copy_to_run(radio)?;
-    let mut child = arguments(&mut Command::new(radio))
-        // Radio reads its home and a launchctl override from its environment: hand it only the home.
-        .env_clear()
-        .envs(std::env::var_os("HOME").map(|home| ("HOME", home)))
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // Its own process group, so giving up stops whatever it started too.
-        .process_group(0)
-        .spawn()
-        .map_err(|_| no_copy())?;
+    let mut child = awna_run::spawn(
+        arguments(&mut Command::new(radio))
+            // Radio reads its home and a launchctl override from its environment: hand it only the home.
+            .env_clear()
+            .envs(std::env::var_os("HOME").map(|home| ("HOME", home)))
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // Its own process group, so giving up stops whatever it started too.
+            .process_group(0),
+    )
+    .map_err(|_| no_copy())?;
     let deadline = Instant::now() + wait;
     loop {
         match child.try_wait() {

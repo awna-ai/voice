@@ -1,6 +1,7 @@
 //! Runs a panel of the person's own assistants on this computer, as deliberations in its Radio.
 //! Every post is untrusted.
 //! No tools are available in any turn.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub mod brief;
 pub mod guard;

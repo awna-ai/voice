@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 use clap::{CommandFactory, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use voice_agent::{

@@ -10,3 +10,6 @@ voice-core = { path = "../core" }
 voice-ingest = { path = "../ingest" }
 regex = "=1.13.1"
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true

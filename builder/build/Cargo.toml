@@ -17,3 +17,6 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 voice-agent = { path = "../agent", features = ["test-stubs"] }
+
+[lints]
+workspace = true

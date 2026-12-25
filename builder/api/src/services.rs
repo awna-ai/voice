@@ -169,13 +169,17 @@ pub fn app_of(voice: &Path) -> Option<App> {
     if !fs::metadata(&plist).ok()?.is_file() {
         return None;
     }
-    let output = Command::new("/usr/libexec/PlistBuddy")
-        .args(["-c", "Print :CFBundleExecutable"])
-        .arg(plist)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let output = awna_run::spawn(
+        Command::new("/usr/libexec/PlistBuddy")
+            .args(["-c", "Print :CFBundleExecutable"])
+            .arg(plist)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?
+    .wait_with_output()
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -275,14 +279,16 @@ impl Processes for System {
     }
     fn open_hidden(&self, bundle: &Path) -> io::Result<()> {
         use std::process::{Command, Stdio};
-        let status = Command::new("/usr/bin/open")
-            .args(["-g", "-j"])
-            .arg(bundle)
-            .args(["--args", BACKGROUND_ARG])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
+        let status = awna_run::spawn(
+            Command::new("/usr/bin/open")
+                .args(["-g", "-j"])
+                .arg(bundle)
+                .args(["--args", BACKGROUND_ARG])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )?
+        .wait()?;
         if status.success() {
             Ok(())
         } else {

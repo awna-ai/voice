@@ -18,3 +18,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 
 [features]
 claude-subscription = ["voice-api/claude-subscription"]
+
+[lints]
+workspace = true

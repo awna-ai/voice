@@ -1,6 +1,7 @@
 //! The providers Voice drives for its model calls, behind one tool-less trait: today
 //! Claude Code and a model server on the person's own machines. Later providers join this list.
 //! Every call spends against a daily cap and leaves one ledger line.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub mod agents;
 pub mod chosen;

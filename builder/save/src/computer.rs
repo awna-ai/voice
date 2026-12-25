@@ -13,14 +13,16 @@ pub fn name() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         use std::process::{Command, Stdio};
-        if let Ok(output) = Command::new("/usr/sbin/scutil")
-            .args(["--get", "ComputerName"])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
+        if let Ok(output) = awna_run::spawn(
+            Command::new("/usr/sbin/scutil")
+                .args(["--get", "ComputerName"])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .and_then(|child| child.wait_with_output())
             && output.status.success()
             && let Ok(value) = String::from_utf8(output.stdout)
         {

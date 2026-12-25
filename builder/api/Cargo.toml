@@ -29,3 +29,6 @@ voice-agent = { path = "../agent", features = ["test-stubs"] }
 
 [features]
 claude-subscription = ["voice-agent/claude-subscription"]
+
+[lints]
+workspace = true

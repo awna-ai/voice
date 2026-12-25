@@ -437,7 +437,9 @@ pub fn make_claude_ai_files(request: dto::SlugRequest) -> Result<dto::ClaudeAiFi
 pub fn show_claude_ai_files(request: dto::SlugRequest) -> Result<()> {
     show_claude_ai_files_in(&home(SHOW)?, request, |dir| {
         let (program, args) = opener_args(dir);
-        Command::new(program).args(args).status().map(|_| ())
+        awna_run::spawn(Command::new(program).args(args))?
+            .wait()
+            .map(|_| ())
     })
 }
 pub fn forget_preview(request: dto::SlugRequest) -> Result<dto::ForgetPreview> {

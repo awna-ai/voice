@@ -46,10 +46,7 @@ impl Git {
         command
     }
     pub fn check_version(&self) -> Result<()> {
-        let output = self
-            .command(Env::User)
-            .arg("--version")
-            .output()
+        let output = output(self.command(Env::User).arg("--version"), "--version", None)
             .map_err(|_| Error::Invalid(text::NEEDS_GIT.into()))?;
         let version = String::from_utf8_lossy(&output.stdout);
         let mut parts = version
@@ -70,13 +67,15 @@ impl Git {
         if !folder.exists() {
             return Ok(None);
         }
-        let output = self
-            .command(Env::User)
-            .arg("-C")
-            .arg(folder)
-            .args(["rev-parse", "--show-toplevel", "--absolute-git-dir"])
-            .output()
-            .map_err(|_| failed("rev-parse"))?;
+        let output = output(
+            self.command(Env::User).arg("-C").arg(folder).args([
+                "rev-parse",
+                "--show-toplevel",
+                "--absolute-git-dir",
+            ]),
+            "rev-parse",
+            None,
+        )?;
         if !output.status.success() {
             return Ok(None);
         }
@@ -178,7 +177,7 @@ fn output(command: &mut Command, subcommand: &str, input: Option<&[u8]>) -> Resu
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    let mut child = command.spawn().map_err(|_| failed(subcommand))?;
+    let mut child = awna_run::spawn(command).map_err(|_| failed(subcommand))?;
     let writer = input.map(|bytes| {
         let mut stdin = child.stdin.take().expect("piped stdin");
         let bytes = bytes.to_vec();

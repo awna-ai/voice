@@ -15,3 +15,6 @@ sha1_smol = "=1.0.1"
 
 [lib]
 name = "voice_core"
+
+[lints]
+workspace = true

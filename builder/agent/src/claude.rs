@@ -396,10 +396,7 @@ fn ensure_profile(home: &Path, #[cfg(target_os = "macos")] tmutil: &Path) -> Res
 /// Best effort: a failed exclusion stays silent and is tried again at the next find.
 #[cfg(target_os = "macos")]
 fn exclude_from_backup(folder: &Path, tmutil: &Path) {
-    use std::{
-        ffi::CString,
-        os::unix::{ffi::OsStrExt, process::CommandExt},
-    };
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let Ok(path) = CString::new(folder.as_os_str().as_bytes()) else {
         return;
     };
@@ -420,35 +417,17 @@ fn exclude_from_backup(folder: &Path, tmutil: &Path) {
     }
     // VF3 fact 5, measured 2026-11-09: addexclusion without -p sets this attribute
     // without admin rights. Exclude only Claude Code's profile, never the whole app folder.
-    let Ok(mut child) = Command::new(tmutil)
-        .arg("addexclusion")
-        .arg(folder)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-    else {
-        return;
-    };
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return,
-            Ok(None) if started.elapsed() < Duration::from_secs(2) => {
-                thread::sleep(Duration::from_millis(20))
-            }
-            _ => {
-                // SAFETY: the unreaped child leads its own process group.
-                unsafe {
-                    libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-                }
-                let _ = child.wait();
-                return;
-            }
-        }
-    }
+    awna_run::run(
+        &awna_run::Launch::new(tmutil)
+            .arg("addexclusion")
+            .arg(folder),
+        Stdin::Null,
+        Stdout::Null,
+        Stderr::Null,
+        Kill::after(Duration::from_secs(2)),
+        None,
+        None,
+    );
 }
 
 // Claude Code 2.1.292's bundle, read 2026-11-08: Console is api_key; both
@@ -898,7 +877,7 @@ fn open_command(link: &str) -> Command {
 }
 
 fn open_in_browser(link: &str) -> std::io::Result<()> {
-    let status = open_command(link).status()?;
+    let status = awna_run::spawn(&mut open_command(link))?.wait()?;
     if status.success() {
         Ok(())
     } else {

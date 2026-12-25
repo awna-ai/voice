@@ -75,10 +75,14 @@ fn junk(path: &Path) -> bool {
 /// Tracked files of a clone, otherwise a walk excluding ignored paths and OS junk.
 pub fn tracked_or_walked(folder: &Path) -> Result<Vec<PathBuf>> {
     let folder = folder.canonicalize().map_err(|e| io(folder, e))?;
-    let tracked = git(&folder)
-        .args(["ls-files", "-z", "--", "."])
-        .output()
-        .map_err(|e| io(&folder, e))?;
+    let tracked = awna_run::spawn(
+        git(&folder)
+            .args(["ls-files", "-z", "--", "."])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .and_then(|child| child.wait_with_output())
+    .map_err(|e| io(&folder, e))?;
     let paths = if tracked.status.success() {
         nul_paths(&tracked.stdout)
             .map(|p| folder.join(p))
@@ -86,13 +90,14 @@ pub fn tracked_or_walked(folder: &Path) -> Result<Vec<PathBuf>> {
     } else {
         let mut paths = vec![];
         walk(&folder, &mut paths)?;
-        let mut child = git(&folder)
-            .args(["check-ignore", "--no-index", "-z", "--stdin"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| io(&folder, e))?;
+        let mut child = awna_run::spawn(
+            git(&folder)
+                .args(["check-ignore", "--no-index", "-z", "--stdin"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .map_err(|e| io(&folder, e))?;
         let mut input = Vec::new();
         for path in &paths {
             input.extend_from_slice(path.as_os_str().as_bytes());

@@ -1,4 +1,5 @@
 //! The growth loop’s records and rule checks.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 pub mod diff;
 pub mod edit;
 pub mod keep;

@@ -669,7 +669,9 @@ pub fn save_options(request: dto::SlugRequest) -> Result<dto::SaveOptions> {
 pub fn open_link(request: dto::LinkRequest) -> Result<()> {
     open_link_in(request, |url| {
         let (program, args) = link_opener_args(url);
-        Command::new(program).args(args).status().map(|_| ())
+        awna_run::spawn(Command::new(program).args(args))?
+            .wait()
+            .map(|_| ())
     })
 }
 pub fn github_sign_in_start() -> Result<dto::SignInCode> {

@@ -146,9 +146,8 @@ pub fn radio_restart() -> Result<()> {
 pub fn radio_show_log() -> Result<()> {
     show_log_in(&home(text::NO_HOME)?, |log| {
         let (program, args) = opener_args(log);
-        std::process::Command::new(program)
-            .args(args)
-            .status()
+        awna_run::spawn(std::process::Command::new(program).args(args))?
+            .wait()
             .map(drop)
     })
 }

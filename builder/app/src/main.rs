@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 mod commands;
 mod lifecycle;
 mod navigation;

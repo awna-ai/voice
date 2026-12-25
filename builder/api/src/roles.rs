@@ -337,7 +337,9 @@ pub fn read_taste(request: dto::TasteRequest) -> Result<dto::TasteText> {
 pub fn show_taste_file(request: dto::TasteRequest) -> Result<()> {
     show_taste_file_in(&home(READ)?, request, |path| {
         let (program, args) = opener_args(path);
-        Command::new(program).args(args).status().map(|_| ())
+        awna_run::spawn(Command::new(program).args(args))?
+            .wait()
+            .map(|_| ())
     })
 }
 
