@@ -30,9 +30,12 @@ One record per slice, newest first. Paraphrase only; no real person.
   transcripts folder, and two nits on the tests are in fix-up 3 (`334eaa75`). Accepted: when a declared folder's parent can't be
   searched, one contrived setup that used to stop with an error now ends normally; no test holds a file that vanishes mid-scan.
 - **Verifier, delta pass** (Opus, at `30a4d2ab`): PASS-WITH-SHOULD-FIX, one wrong sentence in this record, corrected here.
+- **Rebased over VF78b**, code unchanged: `f93944db` is now `660a6e96`, `0067fdb0` is `11e306f7`, `334eaa75` is `d43ddc2d` and
+  `30a4d2ab` is `84b7d9fb`.
 - **Not verified:** a day of the scheduled job without a 120 s stop. It can only be read a day after the computer that runs it
   has this version. Nothing ran on Linux or a case-sensitive disk.
 - **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
+
 ## VF78b: a child started beside another one no longer costs Voice its answer (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T033350-0500-r1`. Codex wrote the tests and the change in four
