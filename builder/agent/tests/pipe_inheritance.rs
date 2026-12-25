@@ -32,6 +32,7 @@ fn a_run_keeps_its_answer_when_a_new_profile_is_left_out_of_backups_beside_it() 
     let home_path = home.0.clone();
     let program = stub.program();
     let witness = started.clone();
+    let tmutil_for_hook = tmutil.clone();
     let mut once = false;
     let ran = pipe_window::on_each_pipe(
         move || {
@@ -41,7 +42,7 @@ fn a_run_keeps_its_answer_when_a_new_profile_is_left_out_of_backups_beside_it() 
             once = true;
             let home = home_path.clone();
             let program = program.clone();
-            let tmutil = tmutil.clone();
+            let tmutil = tmutil_for_hook.clone();
             *finding.borrow_mut() = Some(thread::spawn(move || {
                 voice_agent::claude::find_in_with_tmutil(&home, None, &[program], &tmutil)
             }));
@@ -69,6 +70,15 @@ fn a_run_keeps_its_answer_when_a_new_profile_is_left_out_of_backups_beside_it() 
         .join()
         .unwrap()
         .unwrap();
+    // A busy Mac can reach the stub's first line after tmutil's two-second deadline.
+    // This only proves the stub is what Voice starts; the run's answer is never tried twice.
+    for _ in 0..5 {
+        if started.exists() {
+            break;
+        }
+        voice_agent::claude::find_in_with_tmutil(&home.0, None, &[stub.program()], &tmutil)
+            .unwrap();
+    }
     assert!(
         started.exists(),
         "tmutil never started; the test proved nothing"

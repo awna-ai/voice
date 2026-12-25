@@ -102,3 +102,19 @@ At most two test threads: the machine is busy.
 
 `~/.codex/skills/tdd-skill/SKILL.md`, `~/.codex/skills/code-quality/SKILL.md`,
 `~/.codex/skills/security-and-hardening/SKILL.md`.
+
+## Fix-up 1 (from the Verifier)
+
+1. **The guard can't be left out of a new crate.** `builder/core/tests/start_guard.rs`, one test,
+   `every_crate_root_refuses_a_bare_start`: from `CARGO_MANIFEST_DIR/..`, for every folder under `builder/` that holds a
+   `Cargo.toml`, that manifest has `[lints]` followed by `workspace = true`, and every crate root there (`src/lib.rs`,
+   `src/main.rs`, and each `src/bin/*.rs`, those that exist) has the line
+   `#![cfg_attr(not(test), deny(clippy::disallowed_methods))]`. Each failure names the file. Assert that at least eleven
+   folders were looked at, so an empty walk can't pass.
+2. **`builder/agent/tests/pipe_inheritance.rs`: the witness survives a loaded machine.** `tmutil` is killed 2 s after it starts,
+   and a busy Mac can take longer than that to reach the stub's first line. After the find thread is joined, while
+   `started` does not exist, call `find_in_with_tmutil` again, at most five times; then assert as today. The comment says
+   why: this only proves the stub is what Voice starts; the claim is the run's answer, which is never tried twice.
+
+Change nothing else. Check: the two tests, `cargo fmt --check`, and clippy for `voice-core` and `voice-agent` with
+`--all-targets -- -D warnings`.
