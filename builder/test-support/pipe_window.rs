@@ -1,12 +1,29 @@
 use std::{
     cell::RefCell,
+    io,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     rc::Rc,
     sync::mpsc,
     thread,
     time::Duration,
 };
+
+// The symbol's name and os_unfair_lock layout are a contract between released awna-run versions.
+unsafe extern "C" {
+    #[link_name = "awna_run_start_lock_v1"]
+    static mut START: libc::os_unfair_lock;
+}
+
+fn spawn_as_an_older_copy(command: &mut Command) -> io::Result<Child> {
+    // Unlike awna_run::spawn since 0.4.0, an older copy passes on inherited descriptors.
+    // SAFETY: START is awna-run's merged, initialized lock, held and released on this thread.
+    unsafe { libc::os_unfair_lock_lock(&raw mut START) };
+    let child = command.spawn();
+    // SAFETY: this thread holds START, and spawn's result has not been unwrapped or propagated.
+    unsafe { libc::os_unfair_lock_unlock(&raw mut START) };
+    child
+}
 
 type Hook = Box<dyn FnMut()>;
 
@@ -60,7 +77,7 @@ pub fn beside_a_long_child<T>(call: impl FnOnce() -> T) -> T {
             move || {
                 let (started, waiting) = mpsc::channel();
                 starts.borrow_mut().push(thread::spawn(move || {
-                    let child = awna_run::spawn(
+                    let child = spawn_as_an_older_copy(
                         Command::new("/bin/sleep")
                             .arg("30")
                             .stdin(Stdio::null())
