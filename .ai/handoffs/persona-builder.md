@@ -2,6 +2,31 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF88: an answer to a job run's question is reported, and a day log keeps its compartment (2026-12-25, lane: V1)
+
+- **Who:** V1 (Mimi, runner 2), run `awna-work/2026-12-25T172710-0500-r2`. Codex wrote the tests and the change in three
+  dispatches from `plans/briefs/VF88-answers-and-day-logs.md`; Claude briefed, reviewed and measured.
+- **The change** (`scripts/crew_decisions.py`): `pending` also reports an answer to a question whose header says
+  `job run <job>/<run> (Autonomous on)`, with a null `session` and the `run`. `record` files a day log under
+  `<state_dir>/autonomous/<compartment>/` in that compartment, where it used to make up a project from the path.
+- **Why by path, not a new flag:** the callers already pass the day log as `--work`, so none has to change.
+- **What is refused:** a day-log folder that names a fenced project (exit 4), or no known compartment (exit 2). Nothing is
+  written either way.
+- **Red, then green:** 17 new tests. Fifteen mutants, all killed in the end: one lived at first (the check of the plain
+  name), and a fence on a hidden folder, which only that check catches, now has its own case.
+- **On real files, with a scratch log and seen file:** the new code prints the same session answers and open questions as
+  the old, and adds 13 older answers to job runs' questions; a second call prints nothing.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `393b3e6d`, 4 files, +327 -3): one medium, taken:
+  a project fenced inside the hub, or by a name with a dot or underscore, could be recorded under its own name. Of three
+  low, the run's shape is now fixed to `<job>/<run>`, and the other two were in the private skill's wording, taken there.
+- **Verifier** (Fable, at `393b3e6d`): PASS-WITH-SHOULD-FIX. The should-fix was a sentence in the private repo. She tried 36
+  ways through the compartment wall and none got through. Nits left: a folder named for a project the hub routes elsewhere
+  keeps its own `p:` name (`pending` never gives a run such a name), and a folder that is itself a link files under
+  its target.
+- **No second pass:** the fix-up is under 30 added lines in the three files she read, covered by its own tests and mutants.
+- **Not verified:** a run of the assistant itself on the new events, and a case-sensitive disk.
+- **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, project-config.
+
 ## KT3V.4: on a Mac, a saved credential stays in its own pipe (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T153523-0500-r1`. Codex wrote the tests in one dispatch from
