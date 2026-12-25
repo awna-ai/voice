@@ -39,6 +39,10 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Rebased onto VF78a's `main`** (2026-12-25 UTC, run `awna-work/2026-12-24T195059-0500-r1`): the code is unchanged, and only this
   file conflicted. **Verifier** (Opus, at `afd4b57f`): PASS. Her nit, accepted: until VF78b lands, a Claude Code run that VF78a's
   cause ends early uses up that round's turn, and the round is left to the convener's step.
+- **Land 1 went red, and rightly:** the slice needs Radio's `list_rooms`, and the command line's own stand-in Radio
+  (`builder/cli/tests/radio.rs`) didn't offer it, so `send` and `take` read it as an older Radio. Fix-up 3 adds the op to
+  the stand-in (Codex; 14 of 14 in that suite). The installed v0.4.0 daemon has it. Missed because no check before
+  the land ran `voice-cli`.
 - **Limits:** the brief has the room's title only, at most 120 characters, since Radio has no field for a background. One
   slow answer delays the next look, up to ten minutes.
 - **Left:** VF83 (`6cS2ONxP`): the person sees, limits and can turn off these turns. Seats on other Macs are VO16.8.
