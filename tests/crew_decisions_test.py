@@ -5350,9 +5350,13 @@ class Compartments(unittest.TestCase):
         os.utime(real / path.name, (1, 1))
         self.config["fenced"] = [str(projects / "garden-club")]
         m = self.save_config()
-        with patch.object(os, "lstat", wraps=os.lstat) as looked:
-            self.assertFalse(self.c.old_regular_file(m.compartments, path, real, 2))
-        looked.assert_not_called()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.h.root)
+        for listed in (path, path.relative_to(self.h.root)):
+            with self.subTest(listed=listed):
+                with patch.object(os, "lstat", wraps=os.lstat) as looked:
+                    self.assertFalse(self.c.old_regular_file(m.compartments, listed, real, 2))
+                looked.assert_not_called()
 
     def test_pending_follows_a_link_whose_own_age_is_old(self):
         folder = self.h.projects / self.c.encode("~/projects/work")
@@ -5465,11 +5469,11 @@ class Compartments(unittest.TestCase):
         self.assertEqual(self.c.declared_folders(other.compartments), (("notes", TEST_HOME / "notes"),))
 
     def test_folder_prefixes_are_worked_out_once_per_map(self):
-        self.assertTrue(callable(getattr(self.c, "folder_prefixes", None)), "folder_prefixes is missing")
+        self.config["hub"]["routes"] = {"Client-Stack": "client"}
         c = self.save_config().compartments
         prefixes = self.c.folder_prefixes(c)
         self.assertIs(self.c.folder_prefixes(c), prefixes)
-        routes = (("client-stack", self.c.fold(self.c.encode("client-stack"))),)
+        routes = (("Client-Stack", self.c.fold(self.c.encode("Client-Stack"))),)
         expected = (
             tuple((path, self.c.encode(path), routes) for path in self.config["hub"]["paths"]),
             tuple((name, folder, self.c.fold(self.c.encode(folder)))
@@ -5502,9 +5506,7 @@ class Compartments(unittest.TestCase):
         key = self.c.fence_key("~/garden-club")
         names = [self.c.fold(self.c.encode("~/garden-club/plot-" + str(i))) for i in range(10)]
         self.c.key_in.cache_clear()
-        matcher = getattr(self.c, "matcher_clusters", None)
-        if matcher is not None:
-            matcher.cache_clear()
+        self.c.matcher_clusters.cache_clear()
         with patch.object(self.c, "too_many_marks", wraps=self.c.too_many_marks) as checked:
             for name in names:
                 self.assertTrue(self.c.key_in(key, name))
