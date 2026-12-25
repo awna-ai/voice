@@ -332,6 +332,7 @@ class Hardening(unittest.TestCase):
 
     def test_pending_job_answer_requires_autonomous_field(self):
         for origin in ('lane IN (Autonomous on)', 'job run helper/r1',
+                       'job run helper (Autonomous on)', 'job run helper/r1?x=1 (Autonomous on)',
                        'prose job run helper/r1 (Autonomous on)'):
             with self.subTest(origin=origin):
                 events = self.pending_queue(

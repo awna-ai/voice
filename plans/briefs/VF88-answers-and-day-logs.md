@@ -90,3 +90,18 @@ Don't loosen or delete an existing test. Don't touch any other file. Don't commi
 worktree's git folder. Run `python3 tests/crew_hardening_test.py` and the touched classes of
 `python3 tests/crew_decisions_test.py` (`python3 -m unittest` form is fine too), and report the red output, then the
 green output, and anything you left out.
+
+## Follow-up after the reviews
+
+Keep the whole follow-up under 55 added lines, tests included.
+
+1. `day_log_compartment`, the `p-<project>` branch: `project_fenced(project)` alone misses two fences that the path
+   checks hold. Answer `"fenced"` as well when `project_fenced` says so for `encode(project)` (a fence on
+   `~/projects/zz.secret` or `~/projects/zz_secret`, folder `p-zz.secret` or `p-zz_secret`), and when
+   `<hub path>/<project>` is fenced for any of the map's `hub` paths, by `path_compartment(m.compartments, <that path>, "/")`
+   (a fence on `<hub>/zzsecret`, folder `p-zzsecret`). A map with no `hub` still works. Red first: one test in
+   `Compartments` with a subtest for each of the three fences, exit 4 and nothing written, and one beside them that
+   shows `p-app` still files under `p:app` with the hub configured.
+2. `answered_escalations`: the run is `<job>/<run>`, so match `[A-Za-z0-9._-]+/[A-Za-z0-9._-]+` in place of `\S+`. Red
+   first: add `job run helper (Autonomous on)` and `job run helper/r1?x=1 (Autonomous on)` to
+   `test_pending_job_answer_requires_autonomous_field`'s cases.

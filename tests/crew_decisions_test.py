@@ -2334,6 +2334,25 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(proc.stdout, "")
                 self.assertFalse((self.h.root / "state/live.jsonl").exists())
 
+    def test_record_day_log_project_encoding_and_hub_fences_refuse_without_writing(self):
+        for project, fence in (("zz.secret", "~/projects/zz.secret"),
+                               ("zz_secret", "~/projects/zz_secret"),
+                               (".zzhidden", "~/.zzhidden"),
+                               ("zzsecret", "~/.other-hub/projects/zzsecret")):
+            with self.subTest(project=project):
+                self.config["fenced"] = [fence]
+                self.save_config()
+                proc = self.record_day_log(self.h.root / "state/autonomous" / ("p-" + project) / "x.md")
+                self.assertEqual(proc.returncode, 4, proc.stderr)
+                self.assertEqual(proc.stderr.strip(), "crew_decisions: refusing: fenced")
+                self.assertEqual(proc.stdout, "")
+                self.assertFalse((self.h.root / "state/live.jsonl").exists())
+
+    def test_record_day_log_unfenced_project_with_hub(self):
+        proc = self.record_day_log(self.h.root / "state/autonomous/p-app/x.md")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(self.h.read("state/live.jsonl"))["compartment"], "p:app")
+
     def test_record_day_log_unknown_compartment_refuses_without_naming_it(self):
         proc = self.record_day_log(self.h.root / "state/autonomous/nowhere/x.md")
         self.assertEqual(proc.returncode, 2, proc.stderr)

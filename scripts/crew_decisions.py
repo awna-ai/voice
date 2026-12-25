@@ -2980,7 +2980,12 @@ def day_log_compartment(m, resolved):
         return name
     project = "p:" + name[2:]
     if name.startswith("p-") and PROJECT_COMPARTMENT.fullmatch(project):
-        return "fenced" if project_fenced(m.compartments, project[2:]) else project
+        if (project_fenced(m.compartments, project[2:]) or
+                project_fenced(m.compartments, encode(project[2:])) or
+                any(path_compartment(m.compartments, Path(hub) / project[2:], "/") == "fenced"
+                    for hub in m.compartments.get("hub", {}).get("paths", []))):
+            return "fenced"
+        return project
     if name == "fenced":
         return "fenced"
     raise CompartmentConfigError("record: the day log's folder is not a known compartment")
@@ -3173,7 +3178,7 @@ def answered_escalations(m, queues):
                 if session:
                     sessions[key] = {"session": session.group(1)}
                 else:
-                    run = re.search(r" · job run (\S+) \(Autonomous on\)", line)
+                    run = re.search(r" · job run ([A-Za-z0-9._-]+/[A-Za-z0-9._-]+) \(Autonomous on\)", line)
                     if run:
                         sessions[key] = {"session": None, "run": run.group(1)}
             elif key in sessions:
