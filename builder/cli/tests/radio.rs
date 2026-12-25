@@ -445,7 +445,7 @@ impl HistoryRadio {
                 let request: serde_json::Value = serde_json::from_str(&line).unwrap();
                 let answer = match request["op"].as_str().unwrap() {
                     "hello" => {
-                        json!({"ok":true,"radio":"0.4.0","protocol":{"major":1,"minor":45},"majors":[1],"ops":["hello","register","fleet_init","code_create","join","resign","link_address_add","link_address_list","link_address_remove","computer_list","send","delivery_folder_set","deliveries","read","deliberation_convene","deliberation_turn","deliberation_step","deliberation_time_box","deliberation_state","deliberation_result"]})
+                        json!({"ok":true,"radio":"0.4.0","protocol":{"major":1,"minor":45},"majors":[1],"ops":["hello","register","fleet_init","code_create","join","resign","link_address_add","link_address_list","link_address_remove","computer_list","send","delivery_folder_set","deliveries","list_rooms","read","deliberation_convene","deliberation_turn","deliberation_step","deliberation_time_box","deliberation_state","deliberation_result"]})
                     }
                     "link_address_list" => json!({"ok":true,"port":7341,"addresses":["192.0.2.1"]}),
                     "register" => json!({"ok":true}),
