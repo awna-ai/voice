@@ -12,12 +12,23 @@ One record per slice, newest first. Paraphrase only; no real person.
   them under the lock. The reader's own start is unchanged: `POSIX_SPAWN_CLOEXEC_DEFAULT` already gives it only its three
   descriptors.
 - **The guard:** clippy now refuses `std::io::pipe` and `libc::pipe` outside tests, as it does a bare start.
-- **Still outside the lock:** only the keychain's `security` child, until `awna-keystore` 0.2.1 (KT3V.4 `dGGEGy7V`).
+- **Still outside the lock:** the keychain's `security` child, until `awna-keystore` 0.2.1 (KT3V.4 `dGGEGy7V`), and sockets,
+  which macOS also marks in a second step (VF86 `vwsvY5Hf`: read, not reproduced).
 - **Dependency intake:** `awna-run` 0.2.0 to 0.3.0, the kit's own package, already a dependency; `Cargo.lock` holds the tag's
   commit `5703b642`. No new package.
 - **Verified:** red first, on its own assertion: the reader answered only after a 30 s child beside it had ended. Then green. 4
   of 4 mutants killed: either pipe alone put back turns the test red, and clippy refuses each of the two bare pipes. The
   reader's sandbox, protocol and command-line tests pass, and clippy passes on the code only Linux compiles.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `bd902c48`, 12 files): nothing to fix. One
+  note, accepted: a history read now waits its turn too, so a child whose start is stuck in the system holds it up, as it
+  already does every other start.
+- **Verifier** (Fable, at `bd902c48`): PASS-WITH-SHOULD-FIX. She put each pipe back alone and saw the test go red. Her should-fix,
+  that sockets are outside the lock too, is in the wording here and in `.ai/PROJECT.md`, and filed as VF86.
+- **Limits of the guard, accepted:** clippy names `std::io::pipe` and `libc::pipe`. The reader's pipes swapped for a
+  `UnixStream::pair` would pass it and the test; the Linux-only code uses that call, so VF86 decides whether to refuse it.
+- **Not verified:** the installed app, and a real reader beside a real Claude Code child. The fault was found by reading and
+  has not been seen in the app.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
 
 ## VF84: `pending` skips an old transcript before working out where it belongs (2026-12-25, lane: V1)
 
