@@ -1,0 +1,104 @@
+# VF78b: every child Voice starts takes its turn
+
+Lane V. Two dispatches: **A** writes the failing tests, **B** makes them pass. Do not commit; the reviewer commits.
+Work only in this worktree. Never print an environment value. No network: `Cargo.toml` and `Cargo.lock` already hold
+the new pin (`awna-run-v0.2.0`, also a dependency of `voice-save`, `voice-ingest` and `voice-api` now); change neither
+file's `awna-run` lines. Use `cargo … --locked --offline`.
+
+## Why
+
+macOS cannot make a pipe and mark it close-on-exec in one step. A child that another thread starts between the two steps
+inherits the pipe's write end and holds it for as long as it lives. A Claude Code run whose pipe is held ends
+`Ran::Unfinished` one second after it finished, and Voice says "Claude Code is on this computer but didn't start", or
+loses a finished reply. A `git` call whose pipe is held waits until the other child ends.
+
+`awna-run` 0.2.0 holds one lock, for the whole program, around every start made with `awna_run::run` or
+`awna_run::spawn(&mut std::process::Command) -> io::Result<Child>`. The lock only helps if every child is started that
+way. Voice still starts some with a bare `Command`.
+
+## Dispatch A: the failing tests (tests only, change no file under `src/`)
+
+1. `builder/test-support/pipe_window.rs`, a module test files include with
+   `#[path = "../../test-support/pipe_window.rs"] mod pipe_window;` (as `model_server.rs` is included). It holds:
+   - A replacement for the C library's `pipe`, `#[unsafe(no_mangle)] extern "C" fn pipe(ends: *mut libc::c_int) ->
+     libc::c_int`: it finds the real one with `libc::dlsym(libc::RTLD_NEXT, c"pipe".as_ptr())`, aborts if that is null,
+     calls it, and when it succeeded runs this thread's hook, if there is one, before it returns. The statically linked
+     standard library resolves the symbol here first, so the hook runs exactly inside the window. The working model is
+     `~/projects/kit/crates/awna-run/tests/pipe_window/mod.rs` (read it with
+     `git -C ~/projects/kit show awna-run-v0.2.0:crates/awna-run/tests/pipe_window/mod.rs`).
+   - `pub fn on_each_pipe<T>(hook: impl FnMut() + 'static, call: impl FnOnce() -> T) -> T`: sets the hook in a
+     `thread_local!`, runs `call` on this thread, clears the hook, returns the answer. The hook is taken out of its cell
+     while it runs and put back after, so a pipe made inside it cannot recurse or panic on a double borrow.
+   - `pub fn beside_a_long_child<T>(call: impl FnOnce() -> T) -> T`: `on_each_pipe` with a hook that starts
+     `/bin/sleep 30` (stdin, stdout and stderr null) with `awna_run::spawn` on another thread, and waits at most 500 ms
+     for that start to return: long enough for a start that takes no turn, and all a start that waits its turn can have.
+     After `call`, it collects every sleep (joining those threads), and asserts that at least one was started and that
+     **every one is still running**: that is the claim, "the call answered while the child beside it still ran". It kills
+     and reaps them all before it asserts, on every path.
+2. `builder/agent/tests/pipe_inheritance.rs`, `#![cfg(target_os = "macos")]`:
+   `a_run_keeps_its_answer_when_a_new_profile_is_left_out_of_backups_beside_it`. A scratch home with a stub `claude`
+   (copy the pattern of a neighbouring test file) and a stub `tmutil`, a script that touches a `started` file and then
+   `exec /bin/sleep 20`. The call is `awna_run::run` of `/bin/echo hi` with captured stdout, `Kill::after` 30 s. The hook,
+   once, starts a thread that calls `voice_agent::claude::find_in_with_tmutil` for that home, and waits at most 2 s, polling
+   every 10 ms, for `started`. Expect `Ran::Finished` with `hi\n`, and, after the find thread is joined, that `started`
+   exists (else the test proved nothing).
+3. `builder/save/tests/pipe_inheritance.rs`, same `cfg`: `git_answers_while_a_child_started_beside_it_still_runs`:
+   `beside_a_long_child(|| Git::at(stub).check_version())` is `Ok`, with a stub `git` that prints `git version 2.50.0`.
+   A second test does the same for `find_repo` on a real throwaway repository with the system `git`.
+4. `builder/ingest/tests/pipe_inheritance.rs`, same `cfg`:
+   `listing_a_folder_answers_while_a_child_started_beside_it_still_runs`: `tracked_or_walked` on a plain folder that is not
+   a repository and holds one file, so both of its `git` starts run; expect that file in the answer.
+
+Expected: every new test compiles and FAILS on its own claim (`Unfinished`, or "still running"). Do not make them pass.
+
+## Dispatch B: the change (the tests of A are the specification: do not edit them; if one looks wrong, stop and say so)
+
+1. **`builder/agent/src/claude.rs` `exclude_from_backup`**: run `tmutil` with `awna_run::run`: `Launch::new(tmutil)
+   .arg("addexclusion").arg(folder)`, stdin, stdout and stderr null, `Kill::after(Duration::from_secs(2))`, no stop flag, no
+   tick; the result is ignored (`let _ =` only if the compiler asks). This drops the hand-written wait loop and its `unsafe`
+   kill. `awna_run::Launch` starts with an empty environment and its own process group, as today.
+2. **Every other child** the production code starts goes through `awna_run::spawn`, with the same program, arguments,
+   environment, folder, process group and stdio as today:
+   - `.spawn()` becomes `awna_run::spawn(&mut command)`; `.status()` becomes `awna_run::spawn(&mut command)?.wait()`;
+     `.output()` becomes `awna_run::spawn(command.stdout(Stdio::piped()).stderr(…))?.wait_with_output()`. Where the old
+     code captured stderr and never read it, use `Stdio::null()`. `.output()` gave the child an empty stdin unless one was
+     set; `spawn` inherits it, so set `Stdio::null()` wherever none is set today.
+   - `builder/agent/src/claude.rs` `open_in_browser`
+   - `builder/save/src/git.rs`: `check_version` and `find_repo` call the file's own `output` helper, which starts the child
+     with `awna_run::spawn`; their error texts stay what they are today
+   - `builder/save/src/computer.rs` `name`
+   - `builder/ingest/src/check.rs`: both starts
+   - `builder/api/src/radio.rs` `run_copy`, `builder/api/src/radio/screen.rs` `radio_show_log`,
+     `builder/api/src/services.rs` (both), and the four openers in `save.rs`, `assistants.rs`, `use_it.rs`, `roles.rs`
+   - Not `builder/agent/src/spawn.rs` (the history reader): it makes its own pipes, which `awna-run` cannot cover yet; its
+     child inherits nothing (`POSIX_SPAWN_CLOEXEC_DEFAULT`). It has its own card, VF85. Leave it alone.
+3. **The guard**, so no bare start comes back:
+   - `clippy.toml` at the root: `disallowed-methods` with `std::process::Command::spawn`, `::output` and `::status`, each
+     with the reason `start it with awna_run::spawn or awna_run::run: a child started any other way can take another
+     run's pipe on a Mac`.
+   - root `Cargo.toml`: `[workspace.lints.clippy]` `disallowed_methods = "allow"` with a one-line comment (tests may start
+     their own children), and `[lints] workspace = true` in all eleven members.
+   - Every crate root under `builder/*/src/` (`lib.rs` and `main.rs`, and any `[[bin]]` root):
+     `#![cfg_attr(not(test), deny(clippy::disallowed_methods))]`, after the crate's doc comment.
+4. `.ai/PROJECT.md`, the `builder/agent/` row: `awna-run` is pinned at `awna-run-v0.2.0`, and every child Voice's code
+   starts takes its turn through it (clippy refuses a bare start). One clause, no more.
+
+No helper crate, no wrapper function, no retry, no longer wait, no other change.
+
+## Check
+
+```
+cargo fmt --check
+cargo clippy --all-targets --locked --offline -- -D warnings
+cargo clippy --locked --offline -p voice-agent -p voice-api -p voice-cli -p voice-app --all-targets --features claude-subscription -- -D warnings
+cargo test --locked --offline -p voice-agent -p voice-save -p voice-ingest --test pipe_inheritance
+cargo test --locked --offline -p voice-save -p voice-ingest
+```
+
+Tests that open a socket or run Claude Code's sandbox fail inside your sandbox; name them, do not work around them.
+At most two test threads: the machine is busy.
+
+## Skills
+
+`~/.codex/skills/tdd-skill/SKILL.md`, `~/.codex/skills/code-quality/SKILL.md`,
+`~/.codex/skills/security-and-hardening/SKILL.md`.

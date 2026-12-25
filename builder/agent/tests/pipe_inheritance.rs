@@ -1,0 +1,83 @@
+#![cfg(target_os = "macos")]
+
+mod common;
+#[path = "../../test-support/pipe_window.rs"]
+mod pipe_window;
+
+use awna_run::{Kill, Launch, Ran, Stderr, Stdin, Stdout};
+use common::{Scratch, Stub};
+use std::{
+    cell::RefCell,
+    fs,
+    os::unix::fs::PermissionsExt,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
+
+#[test]
+fn a_run_keeps_its_answer_when_a_new_profile_is_left_out_of_backups_beside_it() {
+    let home = Scratch::new("pipe-backup");
+    let stub = Stub::new("exit 0");
+    let tmutil = home.0.join("tmutil");
+    let started = home.0.join("started");
+    fs::write(
+        &tmutil,
+        "#!/bin/sh\n: > \"${0%/*}/started\"\nexec /bin/sleep 20\n",
+    )
+    .unwrap();
+    fs::set_permissions(&tmutil, fs::Permissions::from_mode(0o755)).unwrap();
+    let finder = Rc::new(RefCell::new(None));
+    let finding = finder.clone();
+    let home_path = home.0.clone();
+    let program = stub.program();
+    let witness = started.clone();
+    let mut once = false;
+    let ran = pipe_window::on_each_pipe(
+        move || {
+            if once {
+                return;
+            }
+            once = true;
+            let home = home_path.clone();
+            let program = program.clone();
+            let tmutil = tmutil.clone();
+            *finding.borrow_mut() = Some(thread::spawn(move || {
+                voice_agent::claude::find_in_with_tmutil(&home, None, &[program], &tmutil)
+            }));
+            let waiting = Instant::now();
+            while !witness.exists() && waiting.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(10));
+            }
+        },
+        || {
+            awna_run::run(
+                &Launch::new("/bin/echo").arg("hi"),
+                Stdin::Null,
+                Stdout::Capture { cap: 1024 },
+                Stderr::Null,
+                Kill::after(Duration::from_secs(30)),
+                None,
+                None,
+            )
+        },
+    );
+    finder
+        .borrow_mut()
+        .take()
+        .expect("the pipe hook must start the find thread")
+        .join()
+        .unwrap()
+        .unwrap();
+    assert!(
+        started.exists(),
+        "tmutil never started; the test proved nothing"
+    );
+    match ran {
+        Ran::Finished { status, stdout, .. } => {
+            assert!(status.success());
+            assert_eq!(stdout, b"hi\n");
+        }
+        other => panic!("expected Ran::Finished with hi\\n, got {other:?}"),
+    }
+}

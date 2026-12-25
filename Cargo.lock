@@ -295,8 +295,8 @@ dependencies = [
 
 [[package]]
 name = "awna-run"
-version = "0.1.0"
-source = "git+https://github.com/awna-ai/kit?tag=awna-run-v0.1.0#13e7944a9ca7dff4bfd8d59e48c131c58668ec45"
+version = "0.2.0"
+source = "git+https://github.com/awna-ai/kit?tag=awna-run-v0.2.0#7ff382f3b2796c8210f82aa015c7440c7b6f700a"
 dependencies = [
  "libc",
  "zeroize",
@@ -4593,6 +4593,7 @@ dependencies = [
 name = "voice-api"
 version = "0.1.2"
 dependencies = [
+ "awna-run",
  "libc",
  "radio-client",
  "radio-panels",
@@ -4686,6 +4687,7 @@ dependencies = [
 name = "voice-ingest"
 version = "0.1.2"
 dependencies = [
+ "awna-run",
  "flate2",
  "libc",
  "regex",
@@ -4719,6 +4721,7 @@ name = "voice-save"
 version = "0.1.2"
 dependencies = [
  "awna-keystore",
+ "awna-run",
  "base64 0.23.1",
  "libc",
  "serde",
