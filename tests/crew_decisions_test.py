@@ -5338,6 +5338,22 @@ class Compartments(unittest.TestCase):
         for calls in (named.call_args_list, resolved.call_args_list):
             self.assertTrue(all(call.args[1] not in old for call in calls), "checked an old transcript")
 
+    def test_old_regular_file_checks_the_path_as_listed_before_lstat(self):
+        projects = self.h.projects
+        projects.mkdir()
+        real = self.h.root.resolve() / "plain-folder"
+        real.mkdir()
+        folder = projects / "garden"
+        folder.symlink_to(real, target_is_directory=True)
+        path = folder / "club.jsonl"
+        (real / path.name).write_text("must never be read\n")
+        os.utime(real / path.name, (1, 1))
+        self.config["fenced"] = [str(projects / "garden-club")]
+        m = self.save_config()
+        with patch.object(os, "lstat", wraps=os.lstat) as looked:
+            self.assertFalse(self.c.old_regular_file(m.compartments, path, real, 2))
+        looked.assert_not_called()
+
     def test_pending_follows_a_link_whose_own_age_is_old(self):
         folder = self.h.projects / self.c.encode("~/projects/work")
         folder.mkdir(parents=True)
@@ -5349,6 +5365,7 @@ class Compartments(unittest.TestCase):
         hidden.write_text(target.read_text())
         secret_forms = (secret, secret.resolve())
         link = folder / "alias.jsonl"
+        link_forms = (link, folder.resolve() / link.name)
         self.config["fenced"] = [str(secret)]
         for destination, expected in ((target, ["alias:t"]), (hidden, [])):
             with self.subTest(destination=destination.name, fenced=not expected):
@@ -5363,8 +5380,10 @@ class Compartments(unittest.TestCase):
                 with ExitStack() as stack:
                     for method in ("lstat", "stat"):
                         original = getattr(os, method)
-                        def guarded(path, *args, _original=original, **kwargs):
+                        def guarded(path, *args, _original=original, _method=method, **kwargs):
                             self.assertFalse(any(self.c.under(Path(path), root) for root in secret_forms), "probed a fence")
+                            if not expected and _method == "stat":
+                                self.assertNotIn(Path(path), link_forms, "followed a link into a fence")
                             return _original(path, *args, **kwargs)
                         stack.enter_context(patch.object(os, method, guarded))
                     original_open = builtins.open
@@ -5426,6 +5445,13 @@ class Compartments(unittest.TestCase):
         with patch.object(self.c, "path_compartment", wraps=self.c.path_compartment) as named:
             self.assertEqual(self.c.transcript_compartment(m, folder), "fenced")
         named.assert_not_called()
+
+    def test_transcript_place_never_resolves_a_folder_fenced_by_its_name(self):
+        folder = self.h.projects / self.c.encode("~/garden-club")
+        m = self.save_config()
+        with patch.object(self.c, "safe_resolve", wraps=self.c.safe_resolve) as resolved:
+            self.assertEqual(self.c.transcript_place(m, folder), ("fenced", None))
+        resolved.assert_not_called()
 
     def test_declared_folders_are_worked_out_once_per_map(self):
         m = self.save_config()

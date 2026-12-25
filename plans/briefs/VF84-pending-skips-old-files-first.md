@@ -85,3 +85,19 @@ What is left is mostly `folder_compartment`, once per folder. Two values in it d
 4. Tests: `folder_prefixes` returns the same object twice for a validated map and works on a plain dict;
    `folder_compartment` on several names calls `encode` no more often for ten names than for one (wrap `encode` after a
    first call); `too_many_marks` runs once for one key matched against many names. Each red first.
+
+## Fix-up 2 (tests only: three mutants lived)
+
+Each test below must fail with its mutant applied and pass on the code as it stands. Change only the tests.
+
+1. **The path as listed is checked too.** Mutant: `old_regular_file` drops the `lexical_fences` half. A projects folder
+   holds a link `garden` to a plain folder elsewhere; the fence is `<projects>/garden-club`; the file is
+   `club.jsonl`, old. The path as listed spells the fence across folder and file name, the resolved one doesn't. Call
+   `old_regular_file` with that path and the resolved folder: it returns False and `os.lstat` is never called on the
+   resolved file.
+2. **A link's target is never looked at.** Mutant: `os.stat` for `os.lstat` in `old_regular_file`. In
+   `test_pending_follows_a_link_whose_own_age_is_old`, for the fenced destination, also refuse any `os.stat` on the
+   link itself (as listed or resolved), since following it looks inside the fence.
+3. **A folder fenced by its name is not resolved.** Mutant: `transcript_place` drops its early return on the name.
+   With `safe_resolve` wrapped, `transcript_place` on a folder named for a fence returns `("fenced", None)` and
+   `safe_resolve` is never called with that folder.
