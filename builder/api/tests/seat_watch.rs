@@ -5,9 +5,16 @@ use panel_support::Home;
 use radio_client::{Deliberation, Member, Request, Response};
 use std::{fs, path::PathBuf};
 use voice_api::panels::{left_in_radio, watch::Watch};
+use voice_api::{
+    dto::{OtherPanels, OtherPanelsRequest, SlugRequest, SpendingLimitRequest},
+    other_panels_in, set_other_panels_in,
+};
 
 const ROOM: &str = "deck-lunch";
 const TITLE: &str = "Where should the team eat?";
+
+const SETTING_PROBLEM: &str =
+    "Voice can't read this setting, so it answers nowhere. Choose again to replace it.";
 
 /// Keeps each prompt. Each file beside it changes one thing: `post` is its answer, `fail` ends it,
 /// `signed-out` says so, `make` names a folder it makes when it is started, and `send` is a request it
@@ -20,10 +27,14 @@ if args[:1] == ["--version"]:
     open(os.path.join(here, "looked"), "a").write("x")
     if os.path.exists(os.path.join(here, "make")):
         os.makedirs(open(os.path.join(here, "make")).read())
+    if os.path.exists(os.path.join(here, "off-before-turn")):
+        with open(open(os.path.join(here, "off-before-turn")).read(), "w") as choice:
+            json.dump({"on": False, "daily_turns": 20}, choice)
     print("2.1.292 (Claude Code)")
 elif args[:1] == ["auth"]:
     signed_in = not os.path.exists(os.path.join(here, "signed-out"))
-    print(json.dumps({"loggedIn": signed_in, "authMethod": "api_key"}))
+    method = "claude.ai" if os.path.exists(os.path.join(here, "subscription")) else "api_key"
+    print(json.dumps({"loggedIn": signed_in, "authMethod": method}))
 else:
     prompt = sys.stdin.read()
     name = "prompt-%03d" % len([f for f in os.listdir(here) if f.startswith("prompt-")])
@@ -36,6 +47,18 @@ else:
             radio.connect(where)
             radio.sendall(line.encode() + b"\n")
             assert b'"ok":true' in radio.recv(65536)
+    if os.path.exists(os.path.join(here, "switch-off")):
+        setting = open(os.path.join(here, "switch-off")).read()
+        with open(setting, "w") as choice:
+            json.dump({"on": False, "daily_turns": 20}, choice)
+    if os.path.exists(os.path.join(here, "wait")):
+        import time
+        open(os.path.join(here, "waiting"), "w").write("ready")
+        deadline = time.monotonic() + 15
+        while not os.path.exists(os.path.join(here, "release")):
+            if time.monotonic() >= deadline:
+                sys.exit(2)
+            time.sleep(0.01)
     if os.path.exists(os.path.join(here, "fail")):
         sys.exit(1)
     position = "propose" if re.match(r"Round 1\.", prompt) else "agree"
@@ -79,8 +102,72 @@ impl Desk {
             home,
             watch: Watch::new(),
         };
+        if consent {
+            for slug in ["pebble", "quill"] {
+                desk.choice(slug, true, 20).unwrap();
+            }
+        }
         desk.register(&[juniper()]);
         desk
+    }
+    fn setting(&self, slug: &str) -> PathBuf {
+        self.home
+            .path
+            .join(".claude/state")
+            .join(slug)
+            .join("other-panels.json")
+    }
+    fn choice(
+        &self,
+        slug: &str,
+        on: bool,
+        daily_turns: u32,
+    ) -> Result<OtherPanels, voice_api::dto::Failure> {
+        set_other_panels_in(
+            &self.home.path,
+            OtherPanelsRequest {
+                slug: slug.into(),
+                on,
+                daily_turns,
+            },
+        )
+    }
+    fn other_panels(&self, slug: &str) -> OtherPanels {
+        other_panels_in(&self.home.path, SlugRequest { slug: slug.into() }).unwrap()
+    }
+    fn without_choice() -> Self {
+        let desk = Self::new(true);
+        let setting = desk.setting("pebble");
+        if setting.exists() {
+            fs::remove_file(setting).unwrap();
+        }
+        desk
+    }
+    fn ledger(&self, slug: &str) -> Vec<serde_json::Value> {
+        let path = self
+            .home
+            .path
+            .join(".claude/state")
+            .join(slug)
+            .join("runs.jsonl");
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+    fn seed_other_steps(&self, slug: &str) {
+        let now = std::time::SystemTime::now();
+        let today = voice_agent::ledger::local_day(now);
+        let yesterday =
+            voice_agent::ledger::local_day(now - std::time::Duration::from_secs(86_400));
+        let lines = format!(
+            "{{\"day\":\"{yesterday}\",\"step\":\"guest-panel-turn\",\"cost_usd\":0}}\n\
+             {{\"day\":\"{today}\",\"step\":\"panel-turn\",\"cost_usd\":0}}\n\
+             {{\"day\":\"{today}\",\"step\":\"ask\",\"cost_usd\":0}}\n"
+        );
+        voice_ingest::private::write_private(&self.home.path, slug, "runs.jsonl", lines.as_bytes())
+            .unwrap();
     }
     /// A new panel of the other app's, once Voice has told Radio of its assistants.
     fn convened(seats: Vec<Member>) -> Self {
@@ -185,6 +272,441 @@ impl Desk {
         let member = voice_core::member::read_member(&folder.join("member.json")).unwrap();
         left_in_radio(&self.home.path, &member)
     }
+}
+
+#[test]
+fn no_choice_waits_and_turning_on_answers_the_same_round() {
+    let mut desk = Desk::without_choice();
+    desk.look().unwrap();
+    desk.convene(ROOM, TITLE, vec![juniper(), pebble()]);
+    for _ in 0..3 {
+        desk.look().unwrap();
+    }
+    assert_eq!(
+        desk.starts(),
+        0,
+        "an unchosen switch must not start Claude Code"
+    );
+    assert_eq!(
+        desk.state(ROOM).posted,
+        [],
+        "an unchosen switch must post nothing"
+    );
+    let shown = desk.other_panels("pebble");
+    assert_eq!(
+        (
+            shown.on,
+            shown.chosen,
+            shown.daily_turns,
+            shown.asked_while_off
+        ),
+        (false, false, 20, 1),
+        "three looks must count one off round"
+    );
+    desk.choice("pebble", true, 20).unwrap();
+    desk.look().unwrap();
+    assert_eq!(
+        desk.state(ROOM).round,
+        0,
+        "turning on must answer the original round"
+    );
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+    assert_eq!(desk.starts(), 1);
+    assert_eq!(desk.other_panels("pebble").asked_while_off, 0);
+}
+
+#[test]
+fn keep_it_off_is_chosen_and_counts_new_rounds() {
+    let mut desk = Desk::without_choice();
+    let saved = desk.choice("pebble", false, 20).unwrap();
+    assert_eq!(
+        (saved.on, saved.chosen, saved.daily_turns),
+        (false, true, 20),
+        "Keep it off must record a choice"
+    );
+    desk.look().unwrap();
+    desk.convene(ROOM, TITLE, vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.step(ROOM);
+    desk.look().unwrap();
+    desk.look().unwrap();
+    let shown = desk.other_panels("pebble");
+    assert_eq!((shown.chosen, shown.asked_while_off), (true, 2));
+    assert_eq!(desk.starts(), 0);
+    assert_eq!(desk.state(ROOM).posted, []);
+}
+
+#[test]
+fn daily_turns_are_per_assistant_and_raising_the_limit_retries() {
+    let mut desk = Desk::convened(vec![juniper(), pebble(), quill()]);
+    desk.choice("pebble", true, 1).unwrap();
+    desk.choice("quill", true, 2).unwrap();
+    desk.seed_other_steps("pebble");
+    desk.seed_other_steps("quill");
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble(), quill()]);
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.look().unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.starts(), 3, "only Quill may start a second turn");
+    assert_eq!(desk.state(ROOM).posted, [quill()]);
+    let shown = desk.other_panels("pebble");
+    assert_eq!((shown.turns_today, shown.missed_at_limit), (1, 1));
+    assert_eq!(desk.other_panels("quill").turns_today, 2);
+    desk.choice("pebble", true, 2).unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble(), quill()]);
+    assert_eq!(desk.starts(), 4);
+    let shown = desk.other_panels("pebble");
+    assert_eq!((shown.turns_today, shown.missed_at_limit), (2, 0));
+}
+
+#[cfg(feature = "claude-subscription")]
+#[test]
+fn subscription_still_has_a_daily_turn_limit() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("subscription", "");
+    desk.choice("pebble", true, 1).unwrap();
+    voice_api::set_spending_limit_in(
+        &desk.home.path,
+        SpendingLimitRequest {
+            slug: "pebble".into(),
+            daily_usd: 0.01,
+            call_usd: 0.01,
+        },
+    )
+    .unwrap();
+    let today = voice_agent::ledger::local_day(std::time::SystemTime::now());
+    let spent = format!("{{\"day\":\"{today}\",\"step\":\"ask\",\"cost_usd\":49}}\n");
+    voice_ingest::private::write_private(&desk.home.path, "pebble", "runs.jsonl", spent.as_bytes())
+        .unwrap();
+    desk.look().unwrap();
+    assert_eq!(
+        desk.state(ROOM).posted,
+        [pebble()],
+        "subscription turns ignore the dollar limit"
+    );
+    desk.turn(ROOM, "propose", "The square has shade.");
+    desk.look().unwrap();
+    assert_eq!(
+        desk.starts(),
+        1,
+        "subscription must still stop at one guest turn"
+    );
+    assert_eq!(desk.state(ROOM).posted, []);
+    assert_eq!(desk.other_panels("pebble").missed_at_limit, 1);
+}
+
+#[test]
+fn damaged_settings_fail_closed_and_saving_validates_permission_and_range() {
+    for damaged in [
+        "{",
+        r#"{"on":true,"daily_turns":0}"#,
+        r#"{"on":true,"daily_turns":1001}"#,
+        r#"{"on":true,"daily_turns":20,"extra":true}"#,
+    ] {
+        let mut desk = Desk::convened(vec![juniper(), pebble()]);
+        voice_ingest::private::write_private(
+            &desk.home.path,
+            "pebble",
+            "other-panels.json",
+            damaged.as_bytes(),
+        )
+        .unwrap();
+        desk.look().unwrap();
+        assert_eq!(
+            desk.starts(),
+            0,
+            "a damaged setting must not start Claude Code: {damaged}"
+        );
+        assert_eq!(desk.state(ROOM).posted, []);
+        let shown = desk.other_panels("pebble");
+        assert!(!shown.on);
+        assert_eq!(shown.problem.as_deref(), Some(SETTING_PROBLEM));
+        for daily_turns in [0, 1001] {
+            let saved = desk.choice("pebble", true, daily_turns);
+            assert_eq!(
+                saved.err().map(|error| error.message),
+                Some("Choose a whole number from 1 to 1,000.".into())
+            );
+            assert_eq!(fs::read_to_string(desk.setting("pebble")).unwrap(), damaged);
+        }
+        desk.choice("pebble", true, 20).unwrap();
+        let shown = desk.other_panels("pebble");
+        assert_eq!(
+            (shown.on, shown.chosen, shown.daily_turns, shown.problem),
+            (true, true, 20, None)
+        );
+        desk.look().unwrap();
+        assert_eq!(desk.state(ROOM).posted, [pebble()]);
+    }
+    let desk = Desk::new(false);
+    let state = desk.home.path.join(".claude/state/pebble");
+    let existed = state.exists();
+    let saved = desk.choice("pebble", true, 20);
+    assert_eq!(
+        saved.err().map(|error| error.message),
+        Some(
+            "Voice needs your permission before it reads anything. Give it in the first step."
+                .into()
+        )
+    );
+    assert!(!desk.setting("pebble").exists());
+    assert_eq!(
+        state.exists(),
+        existed,
+        "a refused choice must create no state"
+    );
+    assert!(
+        other_panels_in(
+            &desk.home.path,
+            SlugRequest {
+                slug: "pebble".into()
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn turning_off_during_the_answer_posts_nothing_and_leaves_no_trace() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("switch-off", desk.setting("pebble").to_str().unwrap());
+    desk.look().unwrap();
+    assert_eq!(desk.prompts().len(), 1);
+    assert_eq!(
+        desk.state(ROOM).posted,
+        [],
+        "turning off during the answer must drop the post"
+    );
+    assert_eq!(
+        desk.left("pebble"),
+        None,
+        "a dropped answer must not record having sat"
+    );
+}
+
+#[test]
+fn turning_off_before_the_model_is_asked_spends_nothing() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    // After the look saw the switch on, and before the turn's session is held.
+    desk.flag("off-before-turn", desk.setting("pebble").to_str().unwrap());
+    desk.look().unwrap();
+    assert_eq!((desk.starts(), desk.prompts().len()), (1, 0));
+    assert_eq!(desk.state(ROOM).posted, []);
+    assert_eq!(desk.other_panels("pebble").asked_while_off, 1);
+    desk.unflag("off-before-turn");
+    desk.choice("pebble", true, 20).unwrap();
+    desk.look().unwrap();
+    assert_eq!(desk.state(ROOM).posted, [pebble()]);
+}
+
+#[test]
+fn the_switch_can_be_saved_off_while_the_session_is_held() {
+    let desk = Desk::new(true);
+    let held = voice_agent::ledger::Session::open_existing(
+        &desk.home.path,
+        "pebble",
+        voice_agent::ledger::Cap::default(),
+    )
+    .unwrap();
+    let saved = desk.choice("pebble", false, 7);
+    assert!(
+        saved.is_ok(),
+        "turning off must not need the assistant's session lock"
+    );
+    let saved = saved.unwrap();
+    assert_eq!(
+        (saved.on, saved.chosen, saved.daily_turns),
+        (false, true, 7),
+        "turning off under a held session must save the choice"
+    );
+    let shown = desk.other_panels("pebble");
+    assert_eq!(
+        (shown.on, shown.chosen, shown.daily_turns),
+        (false, true, 7)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(desk.setting("pebble")).unwrap())
+            .unwrap(),
+        serde_json::json!({"on": false, "daily_turns": 7})
+    );
+    drop(held);
+}
+
+#[test]
+fn answering_status_and_busy_sentences_last_only_for_the_guest_turn() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("wait", "");
+    let mut watch = std::mem::take(&mut desk.watch);
+    let (arrived, during, spending, pack, own) = std::thread::scope(|scope| {
+        let home = &desk.home;
+        let worker = scope.spawn(move || watch.look(&home.path, Some(home.bin.as_os_str()), &[]));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !desk.home.bin.join("waiting").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let arrived = desk.home.bin.join("waiting").exists();
+        // Always release the substitute before checking assertions, even if a command failed.
+        let during = other_panels_in(
+            &desk.home.path,
+            SlugRequest {
+                slug: "pebble".into(),
+            },
+        );
+        let spending = voice_api::set_spending_limit_in(
+            &desk.home.path,
+            SpendingLimitRequest {
+                slug: "pebble".into(),
+                daily_usd: 20.0,
+                call_usd: 1.0,
+            },
+        );
+        let pack = voice_api::make_claude_ai_files_in(
+            &desk.home.path,
+            SlugRequest {
+                slug: "pebble".into(),
+            },
+        );
+        let own = voice_api::convene_panel_in(
+            &voice_api::Panels::new(),
+            &desk.home.path,
+            Some(desk.home.bin.as_os_str()),
+            &[],
+            desk.home.request(),
+            &|_| true,
+            &mut |_| {},
+        );
+        desk.flag("release", "");
+        worker.join().unwrap().unwrap();
+        (arrived, during, spending, pack, own)
+    });
+    assert!(
+        arrived,
+        "the Claude substitute must reach its wait before the deadline"
+    );
+    assert!(
+        during.unwrap().answering,
+        "the DTO must say answering while the guest turn holds the session"
+    );
+    assert_eq!(spending.err().map(|error| error.message), Some(
+        "This assistant is answering in another app's panel. Wait for it to finish, then try again.".into()));
+    assert_eq!(
+        pack.err().map(|error| error.message),
+        Some(
+            "Pebble is answering in another app's panel. Wait for it to finish, then try again."
+                .into()
+        )
+    );
+    assert_eq!(
+        own.err().map(|error| error.message),
+        Some("Pebble: This assistant is answering in another app's panel.".into())
+    );
+    assert!(!desk.other_panels("pebble").answering);
+    let _held = voice_agent::ledger::Session::open_existing(
+        &desk.home.path,
+        "pebble",
+        voice_agent::ledger::Cap::default(),
+    )
+    .unwrap();
+    assert!(!desk.other_panels("pebble").answering);
+    assert_eq!(
+        voice_api::set_spending_limit_in(
+            &desk.home.path,
+            SpendingLimitRequest {
+                slug: "pebble".into(),
+                daily_usd: 20.0,
+                call_usd: 1.0,
+            }
+        )
+        .unwrap_err()
+        .message,
+        "Voice is already working on this assistant. Wait for it to finish, then try again."
+    );
+    assert_eq!(
+        voice_api::make_claude_ai_files_in(
+            &desk.home.path,
+            SlugRequest {
+                slug: "pebble".into()
+            }
+        )
+        .unwrap_err()
+        .message,
+        "Voice is already working on Pebble. Wait for it to finish, then try again."
+    );
+}
+
+#[test]
+fn failed_turn_is_counted_once_without_other_apps_content() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.flag("fail", "");
+    for _ in 0..3 {
+        desk.look().unwrap();
+    }
+    let shown = desk.other_panels("pebble");
+    assert_eq!(
+        shown.missed, 1,
+        "a failed round must count once across repeated looks"
+    );
+    assert_eq!(
+        shown.last_missed.as_deref(),
+        Some(
+            "Claude Code couldn't finish this step. Open Claude Code and check it answers you, then try again."
+        )
+    );
+    let json = serde_json::to_value(&shown).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "on": true, "dailyTurns": 20, "chosen": true, "answering": false,
+            "turnsToday": 1, "lastDay": voice_agent::ledger::local_day(std::time::SystemTime::now()),
+            "askedWhileOff": 0, "missedAtLimit": 0, "missed": 1,
+            "lastMissed": "Claude Code couldn't finish this step. Open Claude Code and check it answers you, then try again.",
+            "problem": null
+        })
+    );
+    let text = json.to_string();
+    for private in [ROOM, TITLE, "Juniper Lane", "The square has shade."] {
+        assert!(
+            !text.contains(private),
+            "the DTO leaked another app's content: {private}"
+        );
+    }
+}
+
+#[test]
+fn guest_and_voice_panel_turns_have_distinct_ledger_steps() {
+    let mut desk = Desk::convened(vec![juniper(), pebble()]);
+    desk.look().unwrap();
+    let lines = desk.ledger("pebble");
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        lines[0]["step"], "guest-panel-turn",
+        "guest turns must have their own ledger step"
+    );
+    assert_eq!(voice_panel_runner::turns::GUEST_STEP, "guest-panel-turn");
+    assert_eq!(voice_panel_runner::turns::PANEL_STEP, "panel-turn");
+    let ran = voice_api::convene_panel_in(
+        &voice_api::Panels::new(),
+        &desk.home.path,
+        Some(desk.home.bin.as_os_str()),
+        &[],
+        desk.home.request(),
+        &|_| true,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(ran.status, "closed");
+    let lines = desk.ledger("pebble");
+    assert_eq!(lines[0]["step"], "guest-panel-turn");
+    assert_eq!(lines[1]["step"], "panel-turn");
+    assert!(
+        lines
+            .iter()
+            .skip(1)
+            .all(|line| line["step"] == "panel-turn")
+    );
 }
 
 #[test]

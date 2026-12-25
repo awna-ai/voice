@@ -1,5 +1,8 @@
 //! Panel model calls through each seat's chosen provider.
 use serde::{Deserialize, Serialize};
+
+pub const PANEL_STEP: &str = "panel-turn";
+pub const GUEST_STEP: &str = "guest-panel-turn";
 use std::{collections::BTreeMap, time::Duration};
 use std::{
     ffi::OsStr,
@@ -55,6 +58,11 @@ pub struct ClaudeTurns {
     ceilings: Ceilings,
 }
 impl ClaudeTurns {
+    // VF83 Phase A: retain today's ledger step until implementation.
+    pub fn for_another_app(self) -> Self {
+        self
+    }
+
     /// Find each seat's chosen provider and lock each assistant's spending session.
     pub fn new(
         home: &Path,

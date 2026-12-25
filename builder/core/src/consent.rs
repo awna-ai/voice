@@ -64,6 +64,26 @@ pub fn plain_text() -> String {
 mod tests {
     use super::*;
     #[test]
+    fn permission_names_other_apps_panels_and_requires_version_four() {
+        let line = "Other apps on this computer can ask your assistant to answer in their panels. It does that only once you turn it on, and each answer uses your own Claude plan too, up to the number of turns a day you choose.";
+        let section = SECTIONS
+            .iter()
+            .find(|section| section.heading == "What goes to Claude")
+            .unwrap();
+        assert_eq!(
+            section.lines.last().copied(),
+            Some(line),
+            "permission must name other apps' panels as the last line of What goes to Claude"
+        );
+        assert_eq!(VERSION, 4, "changed panel permission must be version 4");
+        assert!(plain_text().contains(line));
+        assert_eq!(
+            WORDING_SHA1, "79ae5f3b106c92af59f227a2851f19ab65a6e118",
+            "the version-4 permission wording must have its pinned SHA-1"
+        );
+    }
+
+    #[test]
     fn wording_matches_pinned_sha1_and_contains_every_line() {
         let text = plain_text();
         assert!(

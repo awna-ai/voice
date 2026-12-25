@@ -34,6 +34,20 @@ pub struct Used {
 
 pub const LIMIT: &str = "limit.json";
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct StepUse {
+    pub today: u32,
+    pub last_day: Option<String>,
+}
+
+// VF83 Phase A: compile-only seam; counting is left to the implementation phase.
+pub fn step_use(_home: &Path, _slug: &str, _step: &str) -> Result<StepUse> {
+    Ok(StepUse {
+        today: 0,
+        last_day: None,
+    })
+}
+
 const LEDGER: &str = "runs.jsonl";
 /// The largest typed daily or step limit, in estimated US dollars.
 const MOST_USD: f64 = 1000.0;

@@ -68,6 +68,7 @@ pub fn take_turn(
     room: &str,
     title: &str,
     memory: &mut Memory,
+    _wanted: &dyn Fn() -> bool,
 ) -> Result<(), Missed> {
     let slug = &seat.member.slug;
     let filters = [&seat.filters];

@@ -3,6 +3,32 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export)]
+pub struct OtherPanelsRequest {
+    pub slug: String,
+    pub on: bool,
+    pub daily_turns: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OtherPanels {
+    pub on: bool,
+    pub daily_turns: u32,
+    pub chosen: bool,
+    pub answering: bool,
+    pub turns_today: u32,
+    pub last_day: Option<String>,
+    pub asked_while_off: u32,
+    pub missed_at_limit: u32,
+    pub missed: u32,
+    pub last_missed: Option<String>,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Roles {

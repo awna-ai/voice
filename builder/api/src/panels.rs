@@ -1,6 +1,8 @@
 //! Panels at the app boundary, with progress and a way to stop.
+pub mod elsewhere;
 mod rooms;
 pub mod watch;
+pub use elsewhere::*;
 
 use crate::dto::*;
 use rooms::RadioRooms;

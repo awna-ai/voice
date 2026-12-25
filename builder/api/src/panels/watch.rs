@@ -189,6 +189,7 @@ fn answer(
             &due.room,
             &due.title,
             &mut memory,
+            &|| true,
         ),
     };
     if let Err(Missed::Unread(_)) = taken {
