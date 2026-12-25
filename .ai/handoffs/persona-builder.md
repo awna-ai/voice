@@ -8,8 +8,8 @@ One record per slice, newest first. Paraphrase only; no real person.
   test, written by Claude and removed; its source and logs are in `~/.local/state/flightdeck-lane-v/vf86/` on Mimi.
 - **The question:** VF85's Verifier read that sockets are outside `awna-run`'s start lock, and nobody had reproduced it.
 - **How:** the test replaced `socket` and `accept`, as `builder/test-support/pipe_window.rs` does for `pipe`, and started a
-  6 s child through `awna_run::spawn` inside the gap. `lsof` confirmed the child held the socket. Each case also ran with no
-  child. Built on `4120ba29` (`awna-run` 0.2.0; 0.3.0 changes only pipes).
+  6 s child through `awna_run::spawn` inside the gap. `lsof` confirmed the child held the socket, except in the 503 case,
+  where it ran after the child had ended: there the timing and the run with the fix show it. Each case also ran with no child. Built on `4120ba29` (`awna-run` 0.2.0; 0.3.0 changes only pipes).
 
 | What Voice does | What it got | When the other end saw it close |
 |---|---|---|
@@ -19,23 +19,30 @@ One record per slice, newest first. Paraphrase only; no real person.
 | Asks Flight for its status | the answer, at once | 6,012 ms late; Flight reads one line and doesn't wait for it |
 | Asks Radio (`hello`) | the answer, at once | on time: the client shuts its writing side down before it closes |
 | The proxy refuses a host (403) | the refusal, at once | on time |
-| The proxy is full (503, the 17th connection) | the refusal, at once | 6,020 ms: this path drops the socket without a shutdown |
+| The proxy is full (503, the 17th connection) | the refusal's first line (when was not timed) | 6,020 ms late: this path, like the proxy's other early exits, drops the socket without a shutdown |
 | The proxy's tunnel; `stop` with a client connected | everything, at once | on time |
-| The proxy stops | at once | its old port still accepts, and nobody answers, until the child ends |
+| The proxy stops | at once | its old port still accepts a connection until the child ends (whether anything answers was not tested) |
 
-- **What a person would see:** nothing, except with a model server of their own that takes one kept-open connection at a
-  time: the next reply waits for the unrelated child, up to that child's 15-minute limit. I know of no common server like
-  that; `mlx_lm.server`'s source, read today, takes connections in parallel.
+- **What a person would see:** nothing, except with a model server of their own. If it takes one kept-open connection at a
+  time, the next reply waits for the unrelated child (measured). If it works on one request at a time, a call that timed
+  out keeps it busy until the child ends, because closing the connection is the only way Voice cancels, so the retry waits
+  (read, not tested). The wait lasts as long as the child, or anything it leaves running: 15 minutes for a Claude Code call,
+  no limit for `git`. I know of no common server of the first kind; `mlx_lm.server`'s source, read today and not run,
+  takes connections in parallel.
 - **How rare:** without stretching the gap, 0 of 3,000 child starts hit it beside 1,903 connections. The control, a loop that
   only opens sockets, gave 60 of 3,000 beside 386,987.
 - **The fix, tried:** the child marks every descriptor past its own three before it becomes the new program. Every
   model-server and proxy case then matched its run with no child, and the loop gave 0 of 3,000 (beside 901,149 sockets).
   The Flight, Radio and tunnel cases were not run with it. It belongs in `awna-run`, where it covers `ureq`'s own
-  connections too, so it is filed as KT1.1i (https://trello.com/c/bh4G8hlf). A lock is the wrong tool here: held while a
+  connections too, so it is filed as KT1.1i (`bh4G8hlf`). A lock is the wrong tool here: held while a
   connection opens, it would hold up every start.
 - **Next, once KT1.1i's tag is out:** pin it in the four manifests that name `awna-run` (agent, api, ingest, save), and
   add the one-at-a-time server as the red-then-green test. Clippy then needs no rule against bare sockets. Take the limit
-  out of `.ai/SECURITY.md`.
+  out of `.ai/SECURITY.md` only when KT3V.4 (`dGGEGy7V`) is in too: the keychain's `security` child starts outside `awna-run`.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `822ea28e`, 3 records files): one medium, that the
+  sandbox consequence was understated, and four low; all taken.
+- **Verifier** (Fable, at `822ea28e`, from the logs, nothing rerun): PASS-WITH-SHOULD-FIX. Every number matches its log and the
+  method is sound; her five should-fixes and the nits are in this text and on the KT1.1i card.
 - **Not verified:** a real Claude Code child, a real model server, the hosted and GitHub calls (read: the same `ureq`
   client), and the installed app.
 - **Skills:** ✅ debugging-and-error-recovery (reproduced before deciding), security-and-hardening; ⚠️ tdd-skill (the red case is

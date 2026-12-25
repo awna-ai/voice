@@ -103,15 +103,26 @@ writing valid JSON, with a line break as `\n`. A real line break followed by a l
 `END_OF_TEXT` ends the heredoc early and every line after it runs as shell code; the commands
 refusing the cut-off JSON does not stop that.
 
-A child Voice starts on a Mac can still keep one of Voice's connections open (VF86, measured 2026-12-25).
-macOS opens a socket and marks it "not for children" in two steps, and `awna-run`'s start lock covers child
-starts and pipes, not sockets. A child started between the two steps holds that connection for as long as it
-runs; a Claude Code call may run 15 minutes. It could also read or write on it, whatever its sandbox says
-about the network (not tested); no program Voice starts looks for one. Voice's own answers and errors are not
-held up: the other end's answer and its close still reach Voice, and so does a timeout. What is late is the
-other end seeing Voice's close. Radio's client and the proxy's tunnels shut the connection down before they
-close it, which no child can hold up; Flight reads one line and doesn't wait for the close. A person would
-notice in one case: a model server of their own that serves one kept-open connection at a time answers the
-next request only when that child ends. The gap is rare: none of 3,000 child starts hit it beside 1,903
-ordinary connections, and 60 of 3,000 did beside a loop that did nothing but open sockets. The fix
-belongs in `awna-run` (KT1.1i): the child itself drops every descriptor but its own three.
+A child Voice starts on a Mac can still keep one of Voice's connections open, or the proxy's listening socket
+(VF86, measured 2026-12-25). On macOS a program opens a socket and marks it "not for children" in two steps,
+and `awna-run`'s start lock covers child starts and pipes, not sockets. A child started between the two holds
+that socket for as long as it, or anything it leaves running, lives; a Claude Code call may run 15 minutes.
+The gap is rare: none of 3,000 child starts hit it beside 1,903 ordinary connections, and 60 of 3,000 did
+beside a loop that did nothing but open sockets.
+
+What it means for privacy: that child could read or write on the connection, which would be an exception to
+its sandbox's network limit and to the rule that some data stays on the person's own machines (not tested).
+The person's own model server, Flight and Radio are reached in the clear. No program Voice starts is known to
+look for such a socket; Claude Code and a person's own command were not checked.
+
+What a person would notice: where Voice asks, its answers, errors and timeouts still come on time; only the
+other end sees Voice's close late. That matters for a model server of the person's own that serves one
+kept-open connection at a time (the next reply waits for the child, measured), or works on one request at a
+time (after a timeout it doesn't learn that Voice gave up, so the retry waits; read, not tested). Radio's
+client and the proxy's tunnels shut the connection down before closing it, which no child can hold up, and
+Flight reads one line and doesn't wait. The proxy's answer when it is full, and a connection it accepts as it
+stops, are dropped without a shutdown, so Claude Code sees their close only when the child ends.
+
+The fix belongs in `awna-run` (KT1.1i): the child itself drops every descriptor but its own three. It covers
+only children `awna-run` starts, so this limit stays until the keychain's `security` child starts there too
+(KT3V.4). The history reader already gets only its own three.
