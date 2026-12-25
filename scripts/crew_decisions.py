@@ -74,12 +74,14 @@ adds one open item, with the text as one argv element.
          --question Q --<member>-pick P [--rule R] [--<principal>-answer A] [--mode tactical|linear] | --stdin) [--cwd DIR]
       --stdin reads the texts as one JSON object, so the shell never reads them.
       Appends one live decision: what the member decided alone, or escalated with their lean.
+      A day log under <state_dir>/autonomous/<compartment>/ files under that compartment.
   pending [--projects DIR] [--queues DIR] [--seen FILE] [--since-hours 24] [--exclude ID]
           [--compartment NAME]
       One JSON line per question waiting on the principal that it has not printed before: an
       unanswered AskUserQuestion, a closing wrap_up ask nothing has replied to, an open CONTROL-Q
       (only when the member config names `queues`), or an answer to an escalation, written by the
       config's `queue_answerer`, for relay to its asking session. Uses the member privacy filters.
+      An answer to a job run's question has a null session and its run.
       Asks come only from headless sessions (a job run): one the principal opened, in the
       desktop app or a terminal, is attended and never reported.
       --compartment prints and marks seen only that compartment's items; an unknown name exits 2.
@@ -2968,6 +2970,22 @@ def lexical_path(path, cwd):
     return Path(os.path.abspath(p))
 
 
+def day_log_compartment(m, resolved):
+    """The compartment named by a job run's day-log folder, or None for another work path."""
+    root = safe_resolve(m.compartments, m.state("autonomous"), "/")[0]
+    if not under(resolved, root) or len(resolved.parts) < len(root.parts) + 2:
+        return None
+    name = resolved.parts[len(root.parts)]
+    if name in m.compartments["compartments"]:
+        return name
+    project = "p:" + name[2:]
+    if name.startswith("p-") and PROJECT_COMPARTMENT.fullmatch(project):
+        return "fenced" if project_fenced(m.compartments, project[2:]) else project
+    if name == "fenced":
+        return "fenced"
+    raise CompartmentConfigError("record: the day log's folder is not a known compartment")
+
+
 def cmd_record(m, args):
     if cwd_compartment(m, getattr(args, "cwd", None)) == "fenced":
         raise Fenced("refusing: fenced")
@@ -2996,6 +3014,11 @@ def cmd_record(m, args):
         if compartment == "fenced":
             raise Fenced("refusing: fenced")
         resolved_path = safe_resolve(m.compartments, written_path, "/")[0]
+        day_compartment = day_log_compartment(m, resolved_path)
+        if day_compartment is not None:
+            compartment = day_compartment
+        if compartment == "fenced":
+            raise Fenced("refusing: fenced")
     line = {"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "work": values["work"],
             "kind": values["kind"], "category": values["category"], "tier": values["tier"], "question": values["question"],
             m.pick_field: values["pick"], "rule": values.get("rule"), m.answer_field: values.get("answer"),
@@ -3125,7 +3148,7 @@ def open_control_qs(m, queues):
 
 
 def answered_escalations(m, queues):
-    """Answers after each key's newest escalation, with the asking session.
+    """Answers after each key's newest escalation, with the asking session or job run.
     Only headers written by the member's queue_answerer count, so a human ruling is never confused
     with an agent's answer; with no queue_answerer configured, none do.
     Read the same 512 KiB tail as open_control_qs."""
@@ -3148,7 +3171,11 @@ def answered_escalations(m, queues):
                 answers.pop(key, None)
                 session = re.search(r"session (\S+) \(Autonomous on\)", line)
                 if session:
-                    sessions[key] = session.group(1)
+                    sessions[key] = {"session": session.group(1)}
+                else:
+                    run = re.search(r" · job run (\S+) \(Autonomous on\)", line)
+                    if run:
+                        sessions[key] = {"session": None, "run": run.group(1)}
             elif key in sessions:
                 parts = re.sub(r"[*`]", "", line).split(" · ")
                 if len(parts) < 4 or parts[2] != m.queue_answerer or not parts[3].startswith("answered by "):
@@ -3157,7 +3184,7 @@ def answered_escalations(m, queues):
                 if not name or name == m.name or any(p.search(line) for p in (m.personal, m.secret)):
                     continue
                 answers[key] = {"kind": "control-a", "project": path.parent.name, "key": key,
-                                "line": n, "answer": line.strip(), "session": sessions[key],
+                                "line": n, "answer": line.strip(), **sessions[key],
                                 **control_body(m, lines, n - first), **queue_compartment(m, path)}
         found.extend(answers.values())
     return found
