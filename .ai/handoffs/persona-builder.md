@@ -10,17 +10,19 @@ One record per slice, newest first. Paraphrase only; no real person.
   and a number of turns a day, 20 unless changed (V-Q46, both parts a). The turns are counted on the ledger under the step
   `guest-panel-turn` and checked again under the assistant's lock. The Assistants page shows the switch, the number, today's
   turns, whether it is answering now, and what it missed and why; the first request before any choice is a notice there.
-  `voice other-panels show` and `set` do it in a terminal. "Already working" names such a turn. The permission text is version 4.
-- **What the person will notice after updating:** every assistant asks for permission once more, and until then nothing
-  reads, builds or learns for it (the weekly job included). And seats in other apps' panels wait for the switch.
+  `voice other-panels show` and `set` show and change the switch, the number and today's turns in a terminal. "Already working" names such a turn. The permission text is version 4.
+- **What the person will notice after updating:** every assistant asks for permission once more, and until then Voice
+  doesn't read, build or draft for it, nor test or apply a change in the weekly job. One thing goes on: practice answers
+  already given are still kept (`weekly.rs`, as before). And seats in other apps' panels wait for the switch.
 - **Dependency intake:** none.
-- **Verified:** red first, each on its own assertion (10 in `seat_watch`, 2 in `step_use`, 10 in the command's, 41 on the screen);
-  then green: `voice-core`, `-agent`, `-panel-runner`, `-api`, `-cli` and `-app` in full, and 1,001 screen tests. 19 mutants, one per claim, all killed, one of
+- **Verified:** red first, each on its own assertion (10 in `seat_watch`, 2 in `step_use`, committed as red; 10 in the
+  command's and 41 on the screen, as Codex reported them before the code);
+  then green: `voice-core`, `-agent`, `-panel-runner`, `-api`, `-cli` and `-app` in full, and 1,001 screen tests. 19 mutants over 18 claims, all killed, one of
   them on a subscription sign-in.
 - **Security review** (sub-task, Opus, `git diff origin/main...HEAD` at `1fbdd143`, 46 files, +2,056 -53): nothing critical, high or medium;
   five lows. Taken in fix-up 1: a choice outlived the permission it was made under, so an assistant made again under an old
   name answered at once; the record of missed rounds refused new ones when full; two sentences in the security model.
-  Accepted, and written there: the page sends the switch and the number together from a read up to 5 s old, so it can put back a choice just changed in a terminal.
+  Accepted, and written there: the page sends the switch and the number together from a read up to 5 s old, or older while its reads fail, so it can put back a choice just changed in a terminal.
 - **Verifier** (Fable, same diff): PASS-WITH-SHOULD-FIX, seven, six taken in fix-up 1: tests for permission withdrawn during a
   turn and for a panic, a count shown when the ledger can't be read, the used-up line after midnight, a typed number lost
   by the switch, and focus. Accepted: a turn that is turned off while the model answers was paid for, and the page doesn't say so.
