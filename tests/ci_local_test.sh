@@ -443,6 +443,65 @@ if /bin/bash -c '[ "${BASH_VERSINFO[0]}" = 3 ]'; then
   unset test_bash
   echo 'ci_local_test: Bash 3.2 passed'
 fi
+# A child started outside awna-run's lock can take another run's pipe on a Mac.
+python3 -I - "$repo" <<'PY' || fail 'a crate can start a child outside the start lock (see above)'
+import os
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+guard = '#![cfg_attr(not(test), deny(clippy::disallowed_methods))]'
+
+def manifest_settings(text):
+    table = ''
+    inherits = False
+    paths = []
+    for line in text.splitlines():
+        line = line.strip()
+        header = re.fullmatch(r'(\[\[.*?\]\]|\[.*?\])\s*(?:#.*)?', line)
+        if header:
+            table = header[1]
+        elif table == '[lints]' and re.fullmatch(r'workspace\s*=\s*true\s*(?:#.*)?', line):
+            inherits = True
+        elif table in ('[[bin]]', '[lib]'):
+            path = re.fullmatch(r'''path\s*=\s*(["'])(.*?)\1\s*(?:#.*)?''', line)
+            if path:
+                paths.append(path[2])
+    return inherits, paths
+
+manifests = []
+for folder, dirs, files in os.walk(root / 'builder'):
+    dirs[:] = sorted(d for d in dirs if d not in ('target', 'node_modules'))
+    if 'Cargo.toml' in files:
+        manifests.append(pathlib.Path(folder) / 'Cargo.toml')
+errors = {}
+for manifest in sorted(manifests):
+    inherits, paths = manifest_settings(manifest.read_text())
+    if not inherits:
+        errors[manifest] = 'must inherit workspace lints with [lints] and workspace = true'
+    crate = manifest.parent
+    roots = {p for p in (crate / 'src/lib.rs', crate / 'src/main.rs') if p.is_file()}
+    roots.update((crate / 'src/bin').glob('*.rs'))
+    roots.update((crate / 'src/bin').glob('*/main.rs'))
+    roots.update(crate / path for path in paths)
+    for source in sorted(roots):
+        try:
+            lines = source.read_text().splitlines()
+        except OSError as error:
+            errors[source] = f'cannot read crate root: {error.strerror}'
+            continue
+        if guard not in lines or any('allow(clippy::disallowed_methods)' in line for line in lines):
+            errors[source] = 'must deny bare child starts and never allow clippy::disallowed_methods'
+if len(manifests) < 11:
+    errors[root / 'builder'] = f'checked only {len(manifests)} manifests; expected at least eleven'
+for path, error in sorted(errors.items()):
+    print(f'ci_local_test: {path.relative_to(root)}: {error}', file=sys.stderr)
+if errors:
+    sys.exit(1)
+print('ci_local_test: every crate refuses a bare start')
+PY
+
 # Scan the caller's sources: the disposable checkout contains inert test stubs.
 python3 -I - "$repo" <<'PY' > "$tmp/reads" || fail 'drift guard: unresolved reads (see above)'
 import pathlib

@@ -118,3 +118,23 @@ At most two test threads: the machine is busy.
 
 Change nothing else. Check: the two tests, `cargo fmt --check`, and clippy for `voice-core` and `voice-agent` with
 `--all-targets -- -D warnings`.
+
+## Fix-up 2 (from the delta Verifier)
+
+The touched gate tier runs a changed crate and those that depend on it, so a test in `voice-core` never runs for the other
+crates. `tests/ci_local_test.sh` runs in both tiers and already walks every crate, so the check moves there.
+
+1. Delete `builder/core/tests/start_guard.rs`.
+2. In `tests/ci_local_test.sh`, right before the comment `# Scan the caller's sources`, a separate `python3 -I - "$repo" <<'PY'`
+   scan that ends `|| fail 'a crate can start a child outside the start lock (see above)'`. For every
+   `builder/**/Cargo.toml` outside `target` and `node_modules` it reads the manifest with `tomllib` when Python has it; Python 3.9
+   doesn't, so read it by lines instead, in one small function (no `tomllib` branch): the `[lints]` table holds
+   `workspace = true`. Every crate root (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`, and each `path`
+   under `[[bin]]` or `[lib]`) has the line `#![cfg_attr(not(test), deny(clippy::disallowed_methods))]` and no line naming
+   `allow(clippy::disallowed_methods)`. It prints one line per file that fails, on stderr, and exits 1; fewer than eleven
+   manifests is a failure too. On success it prints `ci_local_test: every crate refuses a bare start`.
+   A short comment says why: a child started outside awna-run's lock can take another run's pipe on a Mac.
+
+Change nothing else. Check: `bash tests/ci_local_test.sh`, and shellcheck on it as `scripts/ci-local.sh` runs it. Then, in a copy
+of the repository under your temp folder, show the scan red for: an attribute removed from `builder/app/src/main.rs`, a new
+`builder/agent/src/bin/x.rs` without it, `[lints]` removed from `builder/grow/Cargo.toml`.
