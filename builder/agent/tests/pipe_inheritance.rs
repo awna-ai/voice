@@ -9,7 +9,9 @@ use common::{Scratch, Stub};
 use std::{
     cell::RefCell,
     fs,
+    io::{Read, Write},
     os::unix::fs::PermissionsExt,
+    path::Path,
     rc::Rc,
     thread,
     time::{Duration, Instant},
@@ -90,4 +92,24 @@ fn a_run_keeps_its_answer_when_a_new_profile_is_left_out_of_backups_beside_it() 
         }
         other => panic!("expected Ran::Finished with hi\\n, got {other:?}"),
     }
+}
+
+#[test]
+fn the_history_reader_answers_while_a_child_started_beside_it_still_runs() {
+    let dir = Scratch::new("reader-pipe");
+    let (output, code) = pipe_window::beside_a_long_child(|| {
+        let mut child = voice_agent::spawn::spawn(Path::new("/bin/cat"), &[], &[], &dir.0).unwrap();
+        child.stdin.take().unwrap().write_all(b"a line\n").unwrap();
+        let mut output = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut output)
+            .unwrap();
+        let code = child.wait().unwrap().code();
+        (output, code)
+    });
+    assert_eq!(output, "a line\n");
+    assert_eq!(code, Some(0));
 }

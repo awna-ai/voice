@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-awna-run = { git = "https://github.com/awna-ai/kit", tag = "awna-run-v0.2.0" }
+awna-run = { git = "https://github.com/awna-ai/kit", tag = "awna-run-v0.3.0" }
 radio-client = { git = "https://github.com/awna-ai/radio", tag = "v0.4.0" }
 radio-panels = { git = "https://github.com/awna-ai/radio", tag = "v0.4.0" }
 voice-grow = { path = "../grow" }

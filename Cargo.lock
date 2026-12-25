@@ -295,8 +295,8 @@ dependencies = [
 
 [[package]]
 name = "awna-run"
-version = "0.2.0"
-source = "git+https://github.com/awna-ai/kit?tag=awna-run-v0.2.0#7ff382f3b2796c8210f82aa015c7440c7b6f700a"
+version = "0.3.0"
+source = "git+https://github.com/awna-ai/kit?tag=awna-run-v0.3.0#5703b642c25e2582003fa64da5f7540455b55c04"
 dependencies = [
  "libc",
  "zeroize",

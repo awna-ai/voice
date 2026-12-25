@@ -52,7 +52,6 @@ pub fn on_each_pipe<T>(hook: impl FnMut() + 'static, call: impl FnOnce() -> T) -
     call()
 }
 
-#[allow(dead_code)] // The agent test supplies its own child in the pipe window.
 pub fn beside_a_long_child<T>(call: impl FnOnce() -> T) -> T {
     let threads = Rc::new(RefCell::new(Vec::new()));
     let starts = threads.clone();
