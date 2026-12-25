@@ -8,7 +8,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   `plans/briefs/VF84-pending-skips-old-files-first.md`; Claude measured, briefed and reviewed.
 - **The change** (`f93944db`, tests in `0067fdb0`): in a folder that passed the fence check, a regular file older than the
   window is skipped on its own age, once its name is checked against the fences. A link still gets the whole check. A
-  folder's fence answer comes from its resolved path alone, without working out its compartment's name. Declared
+  folder is refused on its name first, then on its resolved path, without naming its compartment a second time. Declared
   folders, folder prefixes and a fence key's clusters are worked out once.
 - **Why it was slow only for the scheduled job:** macOS runs a background job on its slow cores. The same call on `main` took
   7 to 8 s at normal priority and 40 to 47 s under `taskpolicy -b`, which matches the processor time the card measured.
@@ -29,6 +29,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   sets on four invented trees, and the new code looked at nothing the old one didn't. Her should-fix, a test for a relative
   transcripts folder, and two nits on the tests are in fix-up 3 (`334eaa75`). Accepted: when a declared folder's parent can't be
   searched, one contrived setup that used to stop with an error now ends normally; no test holds a file that vanishes mid-scan.
+- **Verifier, delta pass** (Opus, at `30a4d2ab`): PASS-WITH-SHOULD-FIX, one wrong sentence in this record, corrected here.
 - **Not verified:** a day of the scheduled job without a 120 s stop. It can only be read a day after the computer that runs it
   has this version. Nothing ran on Linux or a case-sensitive disk.
 - **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
