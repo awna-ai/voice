@@ -2,6 +2,23 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF85: the history reader's answer is no longer lost when an assistant starts beside it (2026-12-25, lane: V1)
+
+- **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T080232-0500-r1`. Codex wrote the test and the change in two
+  dispatches from `plans/briefs/VF85-reader-pipes.md`; Claude briefed, pinned and reviewed.
+- **The change** (`d9a251cb` red spec and pin, `f05d8549`): the history reader makes its own two pipes, which VF78b's one
+  start lock didn't cover. A Claude Code child started at that moment held the reader's output open, and Voice said its
+  reader stopped unexpectedly, though it had finished. Both pipes now come from `awna_run::pipe()` (KT1.1h), which makes
+  them under the lock. The reader's own start is unchanged: `POSIX_SPAWN_CLOEXEC_DEFAULT` already gives it only its three
+  descriptors.
+- **The guard:** clippy now refuses `std::io::pipe` and `libc::pipe` outside tests, as it does a bare start.
+- **Still outside the lock:** only the keychain's `security` child, until `awna-keystore` 0.2.1 (KT3V.4 `dGGEGy7V`).
+- **Dependency intake:** `awna-run` 0.2.0 to 0.3.0, the kit's own package, already a dependency; `Cargo.lock` holds the tag's
+  commit `5703b642`. No new package.
+- **Verified:** red first, on its own assertion: the reader answered only after a 30 s child beside it had ended. Then green. 4
+  of 4 mutants killed: either pipe alone put back turns the test red, and clippy refuses each of the two bare pipes. The
+  reader's sandbox, protocol and command-line tests pass, and clippy passes on the code only Linux compiles.
+
 ## VF84: `pending` skips an old transcript before working out where it belongs (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 2), run `awna-work/2026-12-25T033349-0500-r2`. Codex wrote the code and the tests from
