@@ -5313,6 +5313,180 @@ class Compartments(unittest.TestCase):
                     self.assertEqual(self.c.COMMANDS[args.cmd](m, args), 0)
                 self.c.claude_touched(m, self.h.projects)
 
+    def test_pending_checks_no_old_file_in_a_folder_that_passed(self):
+        old = []
+        for name in ("work", "client", "work-site"):
+            folder = self.c.encode("~/projects/" + name)
+            for session in ("old-a", "old-b", "old-c"):
+                self.h.session(folder, session)
+                path = self.h.projects / folder / (session + ".jsonl")
+                os.utime(path, (1, 1))
+                old.append(path)
+        self.h.session(self.c.encode("~/projects/work"), "recent",
+                       asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli"))
+        recent = self.h.projects / self.c.encode("~/projects/work") / "recent.jsonl"
+        m = self.save_config()
+        args = self.c.parser_for(m, "test").parse_args([
+            "pending", "--projects", str(self.h.projects), "--seen", str(self.h.root / "seen.json")])
+        output = io.StringIO()
+        with patch.object(self.c, "path_compartment", wraps=self.c.path_compartment) as named, \
+                patch.object(self.c, "safe_resolve", wraps=self.c.safe_resolve) as resolved, \
+                redirect_stdout(output):
+            self.assertEqual(self.c.cmd_pending(m, args), 0)
+        self.assertEqual([json.loads(line)["id"] for line in output.getvalue().splitlines()], ["recent:t"])
+        self.assertIn(recent, [call.args[1] for call in named.call_args_list])
+        for calls in (named.call_args_list, resolved.call_args_list):
+            self.assertTrue(all(call.args[1] not in old for call in calls), "checked an old transcript")
+
+    def test_pending_follows_a_link_whose_own_age_is_old(self):
+        folder = self.h.projects / self.c.encode("~/projects/work")
+        folder.mkdir(parents=True)
+        target = self.h.root / "recent.jsonl"
+        target.write_text(json.dumps(asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")) + "\n")
+        secret = self.h.root / "secret"
+        secret.mkdir()
+        hidden = secret / "recent.jsonl"
+        hidden.write_text(target.read_text())
+        secret_forms = (secret, secret.resolve())
+        link = folder / "alias.jsonl"
+        self.config["fenced"] = [str(secret)]
+        for destination, expected in ((target, ["alias:t"]), (hidden, [])):
+            with self.subTest(destination=destination.name, fenced=not expected):
+                link.symlink_to(destination)
+                os.utime(link, (1, 1), follow_symlinks=False)
+                self.assertLess(os.lstat(link).st_mtime, 2)
+                self.assertGreater(destination.stat().st_mtime, 2)
+                m = self.save_config()
+                args = self.c.parser_for(m, "test").parse_args([
+                    "pending", "--projects", str(self.h.projects), "--seen", str(self.h.root / "seen.json")])
+                output = io.StringIO()
+                with ExitStack() as stack:
+                    for method in ("lstat", "stat"):
+                        original = getattr(os, method)
+                        def guarded(path, *args, _original=original, **kwargs):
+                            self.assertFalse(any(self.c.under(Path(path), root) for root in secret_forms), "probed a fence")
+                            return _original(path, *args, **kwargs)
+                        stack.enter_context(patch.object(os, method, guarded))
+                    original_open = builtins.open
+                    def guarded_open(path, *args, **kwargs):
+                        if not isinstance(path, int):
+                            self.assertFalse(any(self.c.under(Path(path), root) for root in secret_forms), "opened a fence")
+                        return original_open(path, *args, **kwargs)
+                    stack.enter_context(patch.object(builtins, "open", guarded_open))
+                    stack.enter_context(patch.object(io, "open", guarded_open))
+                    named = stack.enter_context(patch.object(self.c, "path_compartment", wraps=self.c.path_compartment))
+                    stack.enter_context(redirect_stdout(output))
+                    self.assertEqual(self.c.cmd_pending(m, args), 0)
+                link.unlink()
+                (self.h.root / "seen.json").unlink(missing_ok=True)
+                self.assertEqual([json.loads(line)["id"] for line in output.getvalue().splitlines()], expected)
+                self.assertNotIn(folder, [call.args[1] for call in named.call_args_list], "named the folder to check its fence")
+
+    def test_pending_never_looks_at_a_fenced_name_in_a_passing_folder(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                projects = self.h.root / ("linked-projects" if linked else "plain-projects")
+                folder = projects / self.c.encode("~/projects/work")
+                real = self.h.root / "real-folder" if linked else folder
+                real.mkdir(parents=True)
+                if linked:
+                    projects.mkdir()
+                    folder.symlink_to(real, target_is_directory=True)
+                fenced = real / "old.jsonl"
+                fenced.write_text("must never be read\n")
+                os.utime(fenced, (1, 1))
+                fenced_forms = (fenced, fenced.resolve(), folder / fenced.name)
+                self.config["fenced"] = [str(fenced)]
+                m = self.save_config()
+                args = self.c.parser_for(m, "test").parse_args([
+                    "pending", "--projects", str(projects), "--seen", str(self.h.root / "seen.json")])
+                output = io.StringIO()
+                with ExitStack() as stack:
+                    for owner, method in ((os, "lstat"), (os, "stat"), (builtins, "open"), (io, "open")):
+                        original = getattr(owner, method)
+                        def guarded(path, *args, _original=original, **kwargs):
+                            if not isinstance(path, int):
+                                self.assertNotIn(Path(path), fenced_forms, "looked at a fenced name")
+                            return _original(path, *args, **kwargs)
+                        stack.enter_context(patch.object(owner, method, guarded))
+                    named = stack.enter_context(patch.object(self.c, "path_compartment", wraps=self.c.path_compartment))
+                    stack.enter_context(redirect_stdout(output))
+                    self.assertEqual(self.c.cmd_pending(m, args), 0)
+                self.assertEqual(output.getvalue(), "")
+                self.assertNotIn(folder, [call.args[1] for call in named.call_args_list], "named the folder to check its fence")
+
+    def test_transcript_compartment_never_names_a_compartment_for_the_fence_answer(self):
+        secret = self.h.root / "secret"
+        secret.mkdir()
+        folder = self.h.projects / self.c.encode("~/projects/work")
+        folder.parent.mkdir()
+        folder.symlink_to(secret, target_is_directory=True)
+        self.config["fenced"] = [str(secret)]
+        m = self.save_config()
+        with patch.object(self.c, "path_compartment", wraps=self.c.path_compartment) as named:
+            self.assertEqual(self.c.transcript_compartment(m, folder), "fenced")
+        named.assert_not_called()
+
+    def test_declared_folders_are_worked_out_once_per_map(self):
+        m = self.save_config()
+        folders = self.c.declared_folders(m.compartments)
+        self.assertIs(self.c.declared_folders(m.compartments), folders)
+        self.assertIsInstance(folders, tuple)
+        self.assertEqual(self.c.declared_folders(dict(m.compartments)), folders)
+        self.config["compartments"] = {"notes": {"folders": ["~/notes"]}}
+        self.config.pop("hub")
+        other = self.save_config()
+        self.assertEqual(self.c.declared_folders(other.compartments), (("notes", TEST_HOME / "notes"),))
+
+    def test_folder_prefixes_are_worked_out_once_per_map(self):
+        self.assertTrue(callable(getattr(self.c, "folder_prefixes", None)), "folder_prefixes is missing")
+        c = self.save_config().compartments
+        prefixes = self.c.folder_prefixes(c)
+        self.assertIs(self.c.folder_prefixes(c), prefixes)
+        routes = (("client-stack", self.c.fold(self.c.encode("client-stack"))),)
+        expected = (
+            tuple((path, self.c.encode(path), routes) for path in self.config["hub"]["paths"]),
+            tuple((name, folder, self.c.fold(self.c.encode(folder)))
+                  for name, folder in self.c.declared_folders(c)))
+        self.assertEqual(prefixes, expected)
+        self.assertEqual(self.c.folder_prefixes(dict(c)), expected)
+        self.config.pop("hub")
+        self.config["compartments"] = {"notes": {"folders": ["~/notes"]}}
+        other = self.save_config().compartments
+        self.assertEqual(self.c.folder_prefixes(other),
+                         ((), (("notes", TEST_HOME / "notes", self.c.fold(self.c.encode("~/notes"))),)))
+        self.assertEqual(self.c.folder_prefixes(dict(other)), self.c.folder_prefixes(other))
+
+    def test_folder_compartment_encodes_prefixes_once_for_many_names(self):
+        c = self.save_config().compartments
+        names = [self.c.encode("~/.hub/projects/client-stack"), self.c.encode("~/projects/work"),
+                 self.c.encode("~/projects/client")]
+        names.extend(self.c.encode("~/unlisted/plot-" + str(i)) for i in range(7))
+        self.c.folder_compartment(c, names[0])
+        with patch.object(self.c, "encode", wraps=self.c.encode) as encoded:
+            self.assertEqual(self.c.folder_compartment(c, names[0]), "client")
+            one = encoded.call_count
+        with patch.object(self.c, "encode", wraps=self.c.encode) as encoded:
+            actual = [self.c.folder_compartment(c, name) for name in names]
+            self.assertEqual(actual[:3], ["client", "work", "client"])
+            self.assertEqual(actual[3:], ["p:" + self.c.project_name(name) for name in names[3:]])
+            self.assertLessEqual(encoded.call_count, one)
+
+    def test_key_in_checks_cluster_marks_once_for_many_names(self):
+        key = self.c.fence_key("~/garden-club")
+        names = [self.c.fold(self.c.encode("~/garden-club/plot-" + str(i))) for i in range(10)]
+        self.c.key_in.cache_clear()
+        matcher = getattr(self.c, "matcher_clusters", None)
+        if matcher is not None:
+            matcher.cache_clear()
+        with patch.object(self.c, "too_many_marks", wraps=self.c.too_many_marks) as checked:
+            for name in names:
+                self.assertTrue(self.c.key_in(key, name))
+            self.assertEqual(checked.call_count, 1)
+        self.assertIsNone(self.c.matcher_clusters(""))
+        self.assertIsNone(self.c.matcher_clusters("a" + "\u0301" * 13))
+        self.assertIs(self.c.matcher_clusters(key), self.c.matcher_clusters(key))
+
     def test_loaded_config_is_validated_and_file_read_once(self):
         from unittest.mock import patch
         raw = self.c.read_member(self.member)
@@ -6483,6 +6657,7 @@ class CompartmentFilterCommands(unittest.TestCase):
                     self.assertEqual(self.c.folder_compartment(compartments, self.c.encode(str(root) + suffix)),
                                      expected)
             compartments["compartments"]["fleet"]["folders"] = ["~/p"]
+            compartments = self.c.check_compartments(compartments)
             self.assertEqual(self.c.folder_compartment(compartments, self.c.encode(home / "p/noor-x")), "fleet")
 
     def test_folder_compartment_never_lists_declared_link_into_fence(self):

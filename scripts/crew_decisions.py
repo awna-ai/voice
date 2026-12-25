@@ -270,13 +270,20 @@ def key_producers():
 
 
 @functools.lru_cache(maxsize=4096)
+def matcher_clusters(key):
+    """key_clusters(key), or None when the matcher must fail closed: no clusters, or too many marks."""
+    clusters = key_clusters(key)
+    return None if not clusters or too_many_marks(clusters) else clusters
+
+
+@functools.lru_cache(maxsize=4096)
 def key_in(key, name, *, anchored=False, prefix=False):
     """True when name holds a typed spelling of key, matching each cluster without expanding spellings.
     A final dash covering ASCII letters must end the name or precede another dash.
     With prefix, a name that ends part way through the key also matches: a cut folder name's head (use with anchored).
     """
-    clusters = key_clusters(key)
-    if not clusters or too_many_marks(clusters):
+    clusters = matcher_clusters(key)
+    if clusters is None:
         return True
     producers = key_producers()
 
@@ -498,6 +505,8 @@ class CompartmentMap(dict):
     _resolved_classification_roots = None
     _name_spellings = None
     _folder_spellings = None
+    _declared_folders = None
+    _folder_prefixes = None
     _stored_spellings = None
     _cut_spellings = None
     _stored_cut_spellings = None
@@ -654,8 +663,27 @@ def read_compartments(value, base):
 
 
 def declared_folders(c):
-    return [(name, Path(folder).expanduser()) for name, entry in c["compartments"].items()
-            for folder in entry["folders"]]
+    cached = getattr(c, "_declared_folders", None)
+    if cached is None:
+        cached = tuple((name, Path(folder).expanduser()) for name, entry in c["compartments"].items()
+                       for folder in entry["folders"])
+        if isinstance(c, CompartmentMap):
+            c._declared_folders = cached
+    return cached
+
+
+def folder_prefixes(c):
+    """Hub, route and declared-folder spellings folder_compartment compares, computed once per validated map."""
+    cached = getattr(c, "_folder_prefixes", None)
+    if cached is None:
+        hub = c.get("hub")
+        routes = tuple((key, fold(encode(key))) for key in hub["routes"]) if hub else ()
+        hubs = tuple((path, encode(path), routes) for path in hub["paths"]) if hub else ()
+        declared = tuple((name, folder, fold(encode(folder))) for name, folder in declared_folders(c))
+        cached = hubs, declared
+        if isinstance(c, CompartmentMap):
+            c._folder_prefixes = cached
+    return cached
 
 
 def under(path, root):
@@ -1055,25 +1083,22 @@ def folder_compartment(c, folder_name):
     if folder_fenced(c, folded):
         return "fenced"
     name = re.sub(r"--claude-worktrees-.*", "", folder_name, flags=re.I)
-    hub = c.get("hub")
-    if hub:
-        for path in hub["paths"]:
-            prefix = encode(path)
-            if fold(name).startswith(fold(prefix) + "-"):
-                rest = name[len(prefix) + 1:]
-                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", rest):
-                    matches = [(len(fold(encode(key))), route) for key in hub["routes"]
-                               if (fold(rest) == fold(encode(key)) or fold(rest).startswith(fold(encode(key)) + "-"))
-                               and (route := hub_project_compartment(c, path, key)) is not None]
-                    route = max(matches)[1] if matches else hub_project_compartment(c, path, rest)
-                    if route is not None:
-                        return route
-            if fold(name) == fold(prefix):
-                break
+    hubs, declared = folder_prefixes(c)
+    for path, prefix, routes in hubs:
+        if fold(name).startswith(fold(prefix) + "-"):
+            rest = name[len(prefix) + 1:]
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", rest):
+                matches = [(len(key_prefix), route) for key, key_prefix in routes
+                           if (fold(rest) == key_prefix or fold(rest).startswith(key_prefix + "-"))
+                           and (route := hub_project_compartment(c, path, key)) is not None]
+                route = max(matches)[1] if matches else hub_project_compartment(c, path, rest)
+                if route is not None:
+                    return route
+        if fold(name) == fold(prefix):
+            break
     matches = []
     name = fold(name)
-    for compartment, folder in declared_folders(c):
-        prefix = fold(encode(folder))
+    for compartment, folder, prefix in declared:
         if name == prefix:
             matches.append((len(prefix), compartment))
         elif name.startswith(prefix + "-"):
@@ -1979,13 +2004,37 @@ def transcript_root(m, path):
     return root
 
 
-def transcript_compartment(m, folder):
+def transcript_place(m, folder):
+    """Return the compartment and resolved folder, or ("fenced", None), checking fences before reading.
+    With no map, return (None, folder).
+    """
     if m.compartments is None:
-        return None
+        return None, folder
     name = folder_compartment(m.compartments, folder.name)
-    if name == "fenced" or path_compartment(m.compartments, folder, os.getcwd()) == "fenced":
-        return "fenced"
-    return name
+    if name == "fenced":
+        return "fenced", None
+    real, fenced = safe_resolve(m.compartments, folder, os.getcwd())
+    return ("fenced", None) if fenced else (name, real)
+
+
+def transcript_compartment(m, folder):
+    return transcript_place(m, folder)[0]
+
+
+def old_regular_file(c, path, real_folder, cutoff):
+    """True for an old regular file in a folder that has passed its fence checks; never probe a fenced name.
+    A link is never skipped here because its own age says nothing about its target.
+    """
+    cwd = os.getcwd()
+    real = real_folder / path.name
+    if (matches_fence(Path(os.path.abspath(absolute_path(path, cwd))), lexical_fences(c, cwd))
+            or matches_fence(real, fenced_forms(c, cwd))):
+        return False
+    try:
+        info = os.lstat(real)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff
 
 
 def hub_compartment(c, folder_name, compartment, records):
@@ -3143,12 +3192,14 @@ def cmd_pending(m, args):
     cutoff = datetime.now(timezone.utc).timestamp() - args.since_hours * 3600
     items, projects = [], transcript_root(m, args.projects)
     for folder in sorted(projects.iterdir()) if projects.is_dir() else []:
-        compartment = transcript_compartment(m, folder)
+        compartment, real_folder = transcript_place(m, folder)
         if compartment == "fenced":
             continue
         if not folder.is_dir() or m.excluded.search(folder.name):
             continue
         for path in sorted(folder.glob("*.jsonl")):
+            if m.compartments is not None and old_regular_file(m.compartments, path, real_folder, cutoff):
+                continue
             if m.compartments is not None and path_compartment(m.compartments, path, os.getcwd()) == "fenced":
                 continue
             if path.stem in args.exclude or path.stat().st_mtime < cutoff:
