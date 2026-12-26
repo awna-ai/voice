@@ -55,7 +55,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VF91a: a filter finds its phrase when formatting or a line wrap breaks it (2026-12-26, lane: V1)
 
-- **What:** `Filters::kind` and `Filters::lines` run each `personal` and `secret` filter as written, and again as a looser pattern
+- **What:** `Filters::kind` and `Filters::lines` run each `personal` and `secret` filter as written, and again, when it requires a letter or names every character itself, as a looser pattern
   (`builder/ingest/src/filters/loose.rs`) on a plain copy of the text. The change is in the pattern, not the text, as VF77 asked. A table of
   examples (`tests/fixtures/loose_patterns.json`) says what each kind of pattern becomes; VF91b holds Python to the same table.
 - **Who built it:** Codex, from `VF91a-filters-allow-formatting.md` and `VF91a-fixup-1.md` to `-4.md`; V1 briefed and reviewed.
@@ -66,15 +66,18 @@ One record per slice, newest first. Paraphrase only; no real person.
   3. Opus, on fix-up 2: PASS-WITH-SHOULD-FIX. Nothing lost over 636,000 runs. Three should-fixes, closed in fix-up 3: one `#` branch took the line break from every branch
      of a group (the fix-up 2 brief asked for that, and was too wide), phone filters still read a table row, and `24/7 clinic` was lost over a line break.
   4. Opus, on fix-up 3: PASS-WITH-SHOULD-FIX. Two should-fixes, closed in fix-up 4: a phone filter with an optional `x` or `tel` part read a table row, and `\B#` after a gap was never found.
-  5. Opus, on fix-up 4: see the commit that lands this record.
+  5. Opus, on fix-up 4: PASS-WITH-SHOULD-FIX, nothing lost over 621,960 checks. A group with one branch of digits lost its looser form, and a `\b` before a group with a `#` branch brought back the
+     fault of pass 3. Both corrected after her pass, each with a test, in a few lines; the rest is under *Accepted limits*.
 - **Security review** (sub-tasks, on the first build, then on `624145be..` fix-up 2: 7 files, 752 lines added): nothing critical or high in either. Fix-up 1 took the first one's three mediums. The
   second has two lows, accepted: text with accents, CJK or emoji is read more slowly, in step with its length (2 MiB with the template took 2.4 s, against 1.0 s for the filters as written); and a second wrapped
   phrase that starts at the end of a line with a hit is not listed on its own line, though the text is still refused.
 - **Left for VF91c:** saying so when an alternative has no looser form (`check-text`'s help and the privacy check).
 - **Accepted limits:** a very long filter takes much memory to compile (measured: 445 MB for 52 KB, 882 MB for 104 KB; past about 150 KB the filter as written is refused first). No hidden character inside a word that a
   bracket class starts (`[Mm]aple`). A heading can still join when something optional comes before the `#`, or the `#` is in a class.
+  A filter whose only word is optional (`(?:maple )?\d+`) runs only as written. Under a bare flag (`(?i)maple|\d{3}[ -]\d{3}`), or inside a group with a word branch, a number branch also reads the plain copy,
+  so it can report a row of a table.
 - **Chosen on purpose:** a slash between two words (`x-ray/results`) and an underscore (`credit_card`) are not a gap, because neither can be told from a path or a name in
-  code, and the privacy check stops a save on one finding. A hyphen is (`credit-card`). A gap crosses one line break, never a blank line. Digit shapes, keys, email addresses and a filter of digits alone are
+  code, and the privacy check stops a save on one finding. A hyphen is (`credit-card`). A gap crosses one line break, never a blank line. Digit shapes, keys, email addresses and a filter of digits alone are, but for that case,
   read only as they are written, so a hidden character inside one still hides it, as before.
 - **Counted** (`voice privacy-check`, `main`'s build against this one): 1,279 public files, 589 findings became 600, none lost. Two real member folders: 869 became 872, and 3 stayed 3 (counts only).
 - **Timed** (release build, the template's filters, 64 KiB): prose 1.3 ms, a run of hyphens or stars 0.6 ms, `maple` with a tail of hidden characters 60 ms.

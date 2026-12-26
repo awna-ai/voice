@@ -815,6 +815,13 @@ fn fixup4_letters_and_zero_width_hash() {
     let mut misses = Vec::new();
     for (pattern, text, kind) in [
         (
+            r"\b(?:maple orchard|\d{9})\b",
+            "maple\norchard",
+            Some(Kind::Personal),
+        ),
+        (r"(?:mrn|#) ?\d{6}", "**mrn** 123456", Some(Kind::Personal)),
+        (r"maple \b(?:day|#4)", "maple\nday", Some(Kind::Personal)),
+        (
             "(?:big )?maple orchard",
             "maple\norchard",
             Some(Kind::Personal),
@@ -822,6 +829,7 @@ fn fixup4_letters_and_zero_width_hash() {
         (r"room \d+(?: ?b)?", "**room** 12", Some(Kind::Personal)),
         (r"maple \B#4", "maple **#4**", Some(Kind::Personal)),
         (r"maple \B#4", "maple\n#4", None),
+        (r"maple \B\#4", "maple\n#4", None),
     ] {
         let f = invented(pattern);
         let lines: Vec<_> = kind.into_iter().map(|kind| (1, kind)).collect();

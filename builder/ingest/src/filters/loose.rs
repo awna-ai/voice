@@ -475,7 +475,7 @@ fn requires_letter(sequence: &[Piece]) -> bool {
             && ((p.kind == Kind::Word && p.has_letter)
                 || p.group
                     .as_ref()
-                    .is_some_and(|(_, branches)| branches.iter().all(|b| requires_letter(b))))
+                    .is_some_and(|(_, branches)| branches.iter().any(|b| requires_letter(b))))
     })
 }
 
@@ -539,7 +539,9 @@ fn print(
                     if let Some(gap) = pending_gap.take() {
                         output.push_str(&print_gap(
                             gap,
-                            atoms.get(index).is_some_and(|p| p.starts_with_hash()),
+                            atoms
+                                .get(index)
+                                .is_some_and(|p| p.group.is_none() && p.starts_with_hash()),
                         ));
                     }
                     output.push_str(if piece.text == r"\b" {

@@ -13,3 +13,8 @@ brief wins. Test first: see each new case fail on its assertion. Invented phrase
    Found: `maple \B#4` in `maple **#4**`. Clean: the same on `maple` / `#4`. One table row.
 
 Done when fmt, clippy (the four packages of the first brief) and the tests of `voice-ingest` are green. Report as before.
+
+## After the Verifier's pass on this fix-up
+
+- A group counts as requiring a letter when **some** branch of it does, not every one: `\b(?:maple orchard|\d{9})\b` and `(?:mrn|#) ?\d{6}` keep their looser form. A missed phrase costs more than a table row.
+- After a gap and a zero-width piece, the gap loses its line breaks only when the next atom is itself a literal `#`, not a group with a `#` branch: `maple \b(?:day|#4)` finds `maple` / `day`.
