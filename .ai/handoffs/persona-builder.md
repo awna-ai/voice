@@ -980,6 +980,11 @@ One record per slice, newest first. Paraphrase only; no real person.
 ## VF37: a folder that holds a fence is refused by its `//` and data-volume spellings too (2026-12-16, lane: V9)
 
 - **Still open:** the dot folders at the root (`/.nofollow` and its kind) are VF38's, which has not landed.
+- **Landed with PG3a.s1 from `lane-v2/train-1226`** (2026-12-26, lane: V2), rebased from main `892c961` to
+  `cace67ad`. One conflict, in `scripts/ci-local.sh`'s path map: main's `personas=true` line for `scripts/crew_*.py`
+  and PG3a.s1's two logger-check lines are both kept. Every other commit's patch-id is unchanged. Main had since
+  rewritten `pending` (VF84, VF87), which calls `overlaps_fenced` for each folder, so the pair was tested and
+  reviewed again together: 423 `crew_decisions` tests, `ci_local_test`, `logger_check_test` and the logger check pass.
 
 - **Why:** found by VF35's Verifier. `overlaps_fenced` asked "is a fence inside this look?" with path parts only,
   so a look that holds a fence escaped when written `/System/Volumes/Data<path>` (the Mac's data volume, a mount
@@ -1007,6 +1012,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   Data spelling pinned, and a comment on `fence_spellings`' "/" anchor. Not taken: a link-to-Data look pinned in
   the tests (the link walk is shared with the looks the existing link tests pin).
 - **Not verified:** the full `ci-local.sh` (the land runs it); a fence on a second mounted volume (none on Teo).
+
 ## PG3a.s1: the gate fails when anything installs a logger (2026-12-16, lane: V9)
 
 - **Why:** PG3a's security review (low, accepted there): ureq-proto 0.6.5 (`util.rs:75`) hex-dumps each request
