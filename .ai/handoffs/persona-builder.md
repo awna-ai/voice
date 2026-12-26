@@ -81,7 +81,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   read only as they are written, so a hidden character inside one still hides it, as before.
 - **Counted** (`voice privacy-check`, `main`'s build against this one): 1,279 public files, 589 findings became 600, none lost. Two real member folders: 869 became 872, and 3 stayed 3 (counts only).
 - **Timed** (release build, the template's filters, 64 KiB): prose 1.3 ms, a run of hyphens or stars 0.6 ms, `maple` with a tail of hidden characters 60 ms.
-- **Verified:** `voice-ingest` (387), `voice-panel-runner` and `voice-grow` (537), fmt and clippy, then the full `ci-local.sh` as it landed.
+- **Verified:** `voice-ingest` (411, on `main` with VF92), `voice-panel-runner` and `voice-grow` (537), fmt and clippy, then the full `ci-local.sh` as it landed.
 - **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, plain-language, project-config.
 
 ## VF77: `voice check-text` prints only the kinds of private detail in a text (2026-12-26, lane: V1)
