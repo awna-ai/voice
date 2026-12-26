@@ -25,7 +25,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   (1 skipped each). Mutations with `mutate-check.sh`, all killed: no guards, no follow rule, never failing closed, an
   unfollowed link not blocked, no load-forms guards, load forms not saved, no looked check. The no-guards mutant
   survived the first three tests, which is why fix-up 1 adds the `follow: ["~"]` variant.
-  The whole `crew_decisions_test` module and `ci-local.sh` were not run to the end in this run (see the land note).
+  The whole `crew_decisions_test` module and `ci-local.sh` were not run to the end in this run.
 - **Security review** (sub-task, on `45b6723`): no critical or high. One medium, fixed in `17d1ed5`: a shorter
   fence's guards lacked longer fences' resolved forms and the runtime walk had no looked check, so a link swapped
   inside a follow folder could `lstat` inside a longer fence's real folder. Lows accepted: `OSError` propagates (every
@@ -36,12 +36,12 @@ One record per slice, newest first. Paraphrase only; no real person.
   test; S2 (a linked home, a later fence guarded only by its lexical spelling) is closed by fix-up 1's load-forms
   guards. Nits left as they are: `OSError` propagates, the cache, `raw` versus `lexical`, no `mac_alias` re-check
   at runtime. Fix-up 1 adds 41 lines in files she saw, so her pass holds.
-- **Rebased on 2026-12-26** (V2, Mimi, run `awna-work/2026-12-26T044919-0500-r2`) onto `05df5c74`, which had gained VF48, VF37,
-  VF87 and VF88 in the same file. The one conflict was this record.
-- **Fix-up 2, a test, not the walk:** VF48's `test_real_path_stored_spelling_matches_a_link_parent_fence` went red. Its map
-  fenced a folder behind a link that no follow folder allows, which every load refuses, so no assistant could run with it.
+- **Rebased on 2026-12-26** (V2, Mimi, run `awna-work/2026-12-26T044919-0500-r2`) onto `05df5c74`, which had gained VF32, VF37,
+  VF84, VF87 and VF88 in the same file. The one conflict was this record.
+- **Fix-up 2, a test, not the walk:** VF48's `test_real_path_stored_spelling_matches_a_link_parent_fence` had been red since
+  VF34's first commit, unseen because only `FenceLinks` had been run to the end. Its map fenced a folder behind a link that no follow folder allows, which every load refuses, so no assistant could run with it.
   The test now follows the link, passes the load's own check, and also asserts that the runtime walk refuses what the load
-  refuses. No script here or in `ai-personas` uses a map that skipped the load's check (read by both reviewers).
+  refuses. No script here or in `ai-personas` uses a map that skipped the load's check (read by the Verifier).
 - **Fix-up 3, two looks both reviewers found:** the walk to the home folder was guarded by the fences as written only, so a
   home swapped for a link into a fence's real folder was looked at inside, and nothing failed closed; `main` had no home walk,
   so this look was new. And a fence's walk did not count its own real folder as a guard. Both walks now take every form the load
@@ -49,11 +49,16 @@ One record per slice, newest first. Paraphrase only; no real person.
   mutants, all killed, two of them only after a plain-dict case was added to the first two tests.
 - **On the real map of the assistant that runs here:** old and new gave the same forms, and no root form (counts and a hash only).
 - **Second security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `366feb00`, 4 files): nothing above low. The new low
-  and the own-fence low are fix-up 3. Accepted, all older than this slice: two folders swapped at once can still get one look
-  inside before the walk fails closed, since the fence's new place is not yet known; a fence folder itself replaced by a
+  and the own-fence low are fix-up 3. Accepted, all older than this slice: a fence whose own link was moved after the load can still be
+  looked at inside in its new place, before the walk fails closed, since that place is not yet known; a fence folder itself replaced by a
   link after the load is not noticed until the next load; and an error on the way to a fence can name its parent folder.
 - **Verifier, second pass** (Opus, at `366feb00`): PASS-WITH-SHOULD-FIX, all three taken in fix-up 3. On 16,000 invented maps the
   load refused the same ones, with the same looks, as `main`; the 4,373 that loaded gave the same forms as `main`.
+- **Verifier, delta pass** (Opus, at `b4746d93`): PASS-WITH-SHOULD-FIX; the should-fix was two wrong sentences in this record, now
+  corrected. On 6,869 loaded maps the forms equalled `main`'s, and after random swaps the walk looked inside a fence's
+  load-time folder in 0 of 4,574 (`main`: 276). Accepted: the walk to home is a new place that can raise when a folder above home
+  becomes a file after the load (callers fail closed), and a plain dict, which only tests pass, has fewer guards.
+- **Verified:** the whole `crew_decisions_test.py` (431 run, 1 skipped, none failed).
 
 ## Ejatf1sT: the gate also runs ai-personas' tests (2026-12-25, lane: V2)
 
