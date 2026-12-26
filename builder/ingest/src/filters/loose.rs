@@ -136,6 +136,9 @@ pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
         };
         if let Some(branches) = parser.branches(0)
             && parser.offset == pattern.len()
+            && branches
+                .iter()
+                .any(|b| !b.iter().any(|p| p.has_other) || requires_letter(b))
         {
             let mut changed = false;
             let printed = print(&branches, false, None, &mut changed);
@@ -458,6 +461,24 @@ impl Parser<'_> {
     }
 }
 
+fn allows_none(quantifier: &str) -> bool {
+    quantifier.starts_with(['?', '*'])
+        || quantifier
+            .strip_prefix('{')
+            .and_then(|s| s.split([',', '}']).next())
+            .is_some_and(|n| n.parse::<usize>() == Ok(0))
+}
+
+fn requires_letter(sequence: &[Piece]) -> bool {
+    sequence.iter().any(|p| {
+        !allows_none(&p.quantifier)
+            && ((p.kind == Kind::Word && p.has_letter)
+                || p.group
+                    .as_ref()
+                    .is_some_and(|(_, branches)| branches.iter().all(|b| requires_letter(b))))
+    })
+}
+
 // Keep class extras and optionality identical in the inline and ordinary forms.
 fn print_gap(piece: &Piece, inline: bool) -> String {
     let pattern = if inline { INLINE_GAP } else { GAP };
@@ -470,13 +491,7 @@ fn print_gap(piece: &Piece, inline: bool) -> String {
     } else {
         pattern.into()
     };
-    if piece.quantifier.starts_with(['?', '*'])
-        || piece
-            .quantifier
-            .strip_prefix('{')
-            .and_then(|s| s.split([',', '}']).next())
-            .is_some_and(|n| n.parse::<usize>() == Ok(0))
-    {
+    if allows_none(&piece.quantifier) {
         format!("(?:{gap})?")
     } else {
         gap
@@ -521,6 +536,12 @@ fn print(
             let mut pending_gap = leading_gap;
             for piece in sequence {
                 if piece.kind == Kind::Zero {
+                    if let Some(gap) = pending_gap.take() {
+                        output.push_str(&print_gap(
+                            gap,
+                            atoms.get(index).is_some_and(|p| p.starts_with_hash()),
+                        ));
+                    }
                     output.push_str(if piece.text == r"\b" {
                         r"_*\b_*"
                     } else {

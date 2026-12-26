@@ -769,6 +769,9 @@ fn fixup3_digit_gaps_stay_written() {
         r"(?:\+1[-. ])?\d{3}[-. ]\d{3}[-. ]\d{4}",
         r"\+?1?[-. ]?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}",
         r"\b123 \d{4}\b",
+        r"\d{3}[-. ]\d{3}[-. ]\d{4}(?: ?x\d+)?",
+        r"(?:tel:? ?)?\d{3}[ -]\d{3}[ -]\d{4}",
+        r"(?:\+1[-. ])?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?:\s*(?:x|ext\.?)\s*\d+)?",
     ] {
         let text = if pattern.starts_with(r"\b") {
             "123\t4567"
@@ -806,3 +809,25 @@ fixup3_case!(
     "2-\n/7",
     Some(Kind::Personal)
 );
+
+#[test]
+fn fixup4_letters_and_zero_width_hash() {
+    let mut misses = Vec::new();
+    for (pattern, text, kind) in [
+        (
+            "(?:big )?maple orchard",
+            "maple\norchard",
+            Some(Kind::Personal),
+        ),
+        (r"room \d+(?: ?b)?", "**room** 12", Some(Kind::Personal)),
+        (r"maple \B#4", "maple **#4**", Some(Kind::Personal)),
+        (r"maple \B#4", "maple\n#4", None),
+    ] {
+        let f = invented(pattern);
+        let lines: Vec<_> = kind.into_iter().map(|kind| (1, kind)).collect();
+        if f.kind(text) != kind || f.lines(text) != lines {
+            misses.push((pattern, text));
+        }
+    }
+    assert!(misses.is_empty(), "patterns missed: {misses:?}");
+}
