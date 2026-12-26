@@ -27,8 +27,11 @@ One record per slice, newest first. Paraphrase only; no real person.
   folder that was checked is now the one listed. One low, accepted: a tool name written by hand with a JSON escape is no
   longer seen. Claude Code writes none, and whoever can edit a transcript can leave the ask out.
 - **Verifier** (Fable, at `0234b82d`): PASS-WITH-SHOULD-FIX. Both should-fixes were missing tests, added in fix-up 2: a fence
-  written through a followed link, and an attended session read whole. A malformed line that used to end the call is
-  now skipped when its session holds no ask.
+  written through a followed link, and an attended session read whole. A malformed line after the
+  entrypoint used to end the call; it is now skipped when no line of its session names an ask tool.
+- **Verifier, delta pass** (Opus, at `9527b88a`): PASS, three nits. The sentence above is corrected. Accepted: the list of folder
+  names itself is still read through the path as given, as before; and a transcripts link moved during the call to a place
+  that lacks a listed file ends the call with an error.
 - **Not verified:** a day of the scheduled job without a 120 s stop, which needs the computer that runs it to have this
   version. Nothing ran on Linux or a case-sensitive disk.
 - **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
