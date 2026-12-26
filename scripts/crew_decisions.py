@@ -3455,7 +3455,7 @@ def export_files(m, path):
         conversations = path / "conversations.json"
         # The folder's check does not see a link on a file inside it.
         refuse_fenced_path(m, conversations)
-        names = sorted(p.name for p in path.iterdir() if p.is_file())
+        names = sorted(p.name for p in path.iterdir() if not p.is_symlink() and p.is_file())
         return names, json.loads(conversations.read_text())
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
@@ -4692,7 +4692,7 @@ def privacy_lines(m, text):
     return sorted(found.items())
 
 
-def privacy_files(folder):
+def privacy_files(m, folder):
     """Tracked paths in a clone; otherwise walk files, excluding ignored paths and OS junk."""
     folder = folder.resolve()
     tracked = subprocess.run(["git", "-C", str(folder), "ls-files", "-z", "--", "."],
@@ -4707,7 +4707,9 @@ def privacy_files(folder):
         paths = [p for p in paths if os.fsencode(p) not in ignored_paths
                  and not any(part in {".git", ".DS_Store", "__MACOSX", "Thumbs.db", "desktop.ini"}
                              or part.startswith("._") for part in p.relative_to(folder).parts)]
-    return sorted(p for p in paths if p.is_file() and not p.is_symlink())
+    for path in paths:
+        refuse_fenced_path(m, path)
+    return sorted(p for p in paths if not p.is_symlink() and p.is_file())
 
 
 def cmd_privacy_check(m, args):
@@ -4716,9 +4718,11 @@ def cmd_privacy_check(m, args):
     the gitignored private.json is skipped."""
     folder = Path(args.dir).expanduser().resolve()
     refuse_fenced_root(m, folder)
-    paths = privacy_files(folder)
     member = folder / "member.json"
+    # Git opens .git itself.
+    refuse_fenced_path(m, folder / ".git")
     refuse_fenced_path(m, member)
+    paths = privacy_files(m, folder)
     if not member.is_file():
         raise Failed(f"{member}: no member.json to check")
     config = read_json(member)

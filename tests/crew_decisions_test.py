@@ -5260,7 +5260,7 @@ class Compartments(unittest.TestCase):
         config = json.dumps({"filters": template["filters"]})
         git = ["git", "-c", "user.name=Fixture Lantern", "-c", "user.email=lantern@example.com",
                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
-        for case in ("a-tracked-folder", "b-file", "c-git-directory"):
+        for case in ("a-tracked-folder", "b-file", "c-git-directory", "d-untracked-member"):
             with self.subTest(case=case):
                 root = self.h.root / case
                 folder = root / "kit"
@@ -5274,6 +5274,16 @@ class Compartments(unittest.TestCase):
                 hidden.write_text("my therapist moved the meeting\n")
                 if case == "b-file":
                     (folder / hidden.name).symlink_to(hidden)
+                elif case == "d-untracked-member":
+                    (folder / "notes.txt").write_text("keep the review queue\n")
+                    for command in (("init",), ("add", "notes.txt"),
+                                    ("commit", "-m", "Create fictional fixture.")):
+                        subprocess.run([*git, *command], cwd=folder, check=True, capture_output=True,
+                                       env={**os.environ, "HOME": str(TEST_HOME)}, timeout=subprocess_timeout())
+                    (folder / "member.json").unlink()
+                    (private / "member.json").write_text(config)
+                    # Untracked: only the explicit member guard can refuse this link.
+                    (folder / "member.json").symlink_to(private / "member.json")
                 else:
                     source = root / "source" if case == "a-tracked-folder" else private / "repository"
                     source.mkdir()
@@ -5307,7 +5317,11 @@ class Compartments(unittest.TestCase):
         self.h.write("compartments.json", self.config)
         folder = self.h.root / "export"
         folder.mkdir()
-        (folder / "conversations.json").write_text("[]")
+        (folder / "conversations.json").write_text(json.dumps([
+            {"uuid": "fixture", "name": "Review queue", "created_at": "2026-09-01T00:00:00Z",
+             "updated_at": "2026-09-01T00:00:00Z", "chat_messages": [
+                 {"uuid": "message", "sender": "human", "text": "Keep the review queue",
+                  "created_at": "2026-09-01T00:00:00Z"}]}]))
         users = private / "users.json"
         users.write_text("[]")
         (folder / users.name).symlink_to(users)
