@@ -69,6 +69,8 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier, eighth pass** (Opus, on `2bc177ea`): FAIL on one false sentence and nothing in the code: about 12,350 inputs, no
   listed formatting missed, no loss, no leak. The decision said an allowed phrase quiets only its own list; it also quiets the
   built-in checks that run with it. Fix-up 10 corrects that sentence and the help, and tells a caller about the slowest text.
+- **Verifier, ninth pass** (Opus, on `67bee083`, the wording only): PASS-WITH-SHOULD-FIX. The decision now says which checks
+  read the allowed list and which don't.
 - **Accepted, so exit 0 does not cover it.** A pattern with a `#`, `/`, `\`, `-` or `_` of its own, when one of those marks
   stands where it has a space (`x-ray/results`), or when markup touches that mark (`**x**-ray results`, `c\# lessons`), or when
   its own mark is `*`, `|`, `~`, `>` or a backtick and markup is added anywhere in it. A mark between two digits (`plan 9/2024`). Against the member's filters and the person's own patterns: two hidden characters that Voice treats
@@ -87,7 +89,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   before this and shared by `voice anonymize`.
 - **Compared with the older builds:** 1,500 random disguises of 18 phrases, then 900 and 600 with the person's own
   patterns added: nothing that `61b77967`, `8cad65c6`, fix-up 7 or fix-up 8 found was lost. A 64 KiB text takes 0.04 seconds in a release build. The slowest one found (hidden characters,
-  escapes, curly marks and wraps mixed) takes 4.9, and up to 90 in a debug build on a busy machine, so a caller needs a time limit.
+  escapes, curly marks and wraps mixed) takes about 5, and up to 90 in a debug build on a busy machine, so a caller needs a time limit.
 - **One kind for each filter reading:** a text with both a personal and a secret phrase can be reported as `secret` alone,
   because the member's filters give one answer for a text, as in the panel guard. The exit is 3 either way.
 - **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's own tests, the fake model server's
