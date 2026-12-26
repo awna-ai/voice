@@ -47,7 +47,7 @@ pub fn space_invisibles(text: &str) -> String {
         .collect()
 }
 
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     INVISIBLE
         .iter()
         .any(|&(lo, hi)| (lo..=hi).contains(&(c as u32)))

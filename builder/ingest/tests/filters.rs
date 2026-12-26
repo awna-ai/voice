@@ -1,3 +1,4 @@
+mod common;
 use voice_core::member;
 use voice_ingest::filters::{Filters, Kind};
 fn config() -> member::Filters {
@@ -62,5 +63,338 @@ fn lines_advance_between_matches_and_coalesce_repeated_matches() {
             Kind::Personal
         };
         assert_eq!(f.lines(text), vec![(1, kind), (3, kind)]);
+    }
+}
+
+fn invented(pattern: &str) -> Filters {
+    let mut c = config();
+    c.personal = pattern.into();
+    c.secret = "never-secret-sentinel".into();
+    Filters::compile(&c).unwrap()
+}
+
+fn template() -> member::Filters {
+    serde_json::from_value(
+        serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../crew/_template/member.json"
+        ))
+        .unwrap()["filters"]
+            .clone(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn formatting_and_wraps_are_found_at_the_phrase_start() {
+    let mut cases = vec![];
+    for text in [
+        "maple\norchard",
+        "maple\r\norchard",
+        "maple\rorchard",
+        "maple\torchard",
+        "maple  orchard",
+        "maple\u{a0}orchard",
+        "maple\u{2028}orchard",
+        "**maple** orchard",
+        "_maple orchard_",
+        "> maple\n> orchard",
+        "maple orch-\nard",
+        "ma\u{200b}ple orchard",
+        "maple orch\u{ad}-\nard",
+        "maple\u{200b}or\u{200b}chard",
+        "ｍａｐｌｅ ｏｒｃｈａｒｄ",
+    ] {
+        cases.push(("maple orchard", text.to_owned()));
+    }
+    for hidden in ['\u{2800}', '\u{fff9}', '\u{1bca0}', '\u{e0080}'] {
+        cases.push(("maple orchard", format!("maple{hidden}or{hidden}chard")));
+    }
+    for (pattern, texts) in [
+        (
+            "x-ray results",
+            vec![
+                "x-**ray** results",
+                "**x**-ray results",
+                "x-ray/results",
+                "x-ray - results",
+                "x-\nray res-\nults",
+            ],
+        ),
+        ("c# lessons", vec!["c**#** lessons", "c\\# lessons"]),
+        (
+            "blue/green house",
+            vec!["blue/**green** house", "blue/\ngreen house"],
+        ),
+        ("garden_club dues", vec!["garden\\_club dues"]),
+        (r"ops \| legal review", vec!["ops | legal **review**"]),
+        ("plan 9 2024 budget", vec!["plan 9/2024 budget"]),
+        ("robin's notes", vec!["robin’s notes"]),
+        (r"\bmy doctor\b", vec!["_my doctor_"]),
+    ] {
+        cases.extend(texts.into_iter().map(|text| (pattern, text.to_owned())));
+    }
+    let mut missed = vec![];
+    for (pattern, text) in cases {
+        let filters = invented(pattern);
+        for (prefix, line) in [("", 1), ("clean\nclean\nclean\n", 4)] {
+            let text = format!("{prefix}{text}");
+            if filters.kind(&text) != Some(Kind::Personal)
+                || filters.lines(&text) != [(line, Kind::Personal)]
+            {
+                missed.push((pattern.to_owned(), text));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "invented cases missed: {missed:?}");
+}
+
+#[test]
+fn formatting_does_not_join_unrelated_words_or_numbers() {
+    for text in ["Order 1234\n5678 trees", "Order 1234\r\n5678 trees"] {
+        let f = Filters::compile(&template()).unwrap();
+        assert_eq!(f.kind(text), None);
+        assert!(f.lines(text).is_empty());
+    }
+    for (pattern, text) in [
+        ("maple orchard", "maple big orchard"),
+        ("maple orchard", "maples orchard"),
+        (r"\bmy_?doctor\b", "my_doctor_name"),
+        (r"\btoken\b", "token_count"),
+        (r"\d{3}[-. ]\d{4}", "123/**4567"),
+    ] {
+        assert_eq!(invented(pattern).kind(text), None, "{pattern}: {text}");
+        assert!(invented(pattern).lines(text).is_empty());
+    }
+}
+
+#[test]
+fn secret_wins_across_raw_and_loose_readings_and_lines() {
+    let mut c = config();
+    c.personal = "maple orchard".into();
+    c.secret = "cobalt lantern".into();
+    let f = Filters::compile(&c).unwrap();
+    assert_eq!(f.kind("maple orchard cobalt\nlantern"), Some(Kind::Secret));
+    assert_eq!(
+        f.lines("maple orchard cobalt\nlantern"),
+        [(1, Kind::Secret)]
+    );
+    assert_eq!(f.lines("**\n> maple orchard"), [(2, Kind::Personal)]);
+    assert_eq!(
+        f.lines("cobalt lantern maple\norchard"),
+        [(1, Kind::Secret)]
+    );
+}
+
+#[test]
+fn long_loose_pattern_still_finds_a_wrap() {
+    let pattern = "a"
+        .repeat(20_000)
+        .as_bytes()
+        .chunks(12)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect::<Vec<_>>()
+        .join("|");
+    let f = invented(&pattern);
+    assert_eq!(f.kind("aaaaaa-\naaaaaa"), Some(Kind::Personal));
+    assert_eq!(f.lines("clean\naaaaaa-\naaaaaa"), [(2, Kind::Personal)]);
+}
+
+#[test]
+fn unsupported_loose_pattern_preserves_raw_matches() {
+    let f = invented("(?x) my doctor");
+    assert_eq!(f.kind("mydoctor"), Some(Kind::Personal));
+    assert_eq!(f.lines("clean\nmydoctor"), [(2, Kind::Personal)]);
+}
+
+#[test]
+fn raw_findings_are_never_lost_in_generated_texts() {
+    use regex::RegexBuilder;
+    let mut configs = vec![template()];
+    for pattern in [
+        "maple orchard",
+        r"\bmy_?doctor\b",
+        r"\d{3}[-. ]\d{4}",
+        "x-ray results",
+        "c# lessons",
+        "blue/green house",
+        "passw(or)?d",
+        "(?x) my doctor",
+        r"(?P<shade>blue|green) house",
+        r"(?i:maple) orchard",
+    ] {
+        let mut c = config();
+        c.personal = pattern.into();
+        configs.push(c);
+    }
+    let words = [
+        "maple orchard",
+        "mydoctor",
+        "my_doctor",
+        "123-4567",
+        "x-ray results",
+        "c# lessons",
+        "blue/green house",
+        "password",
+        "token",
+        "my doctor",
+        "my mother",
+        "participant 9",
+        "Order 1234\n5678 trees",
+        "green house",
+        "clean",
+        "**maple** orchard",
+        "passwrd",
+        "account number",
+        "TOKEN",
+        "-----BEGIN",
+    ];
+    let mut seed = 0x91a_u64;
+    let texts: Vec<_> = (0..2_048)
+        .map(|_| {
+            let mut text = String::new();
+            for _ in 0..8 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                text.push_str(words[(seed >> 32) as usize % words.len()]);
+                text.push(if seed & 1 == 0 { '\n' } else { ' ' });
+            }
+            text
+        })
+        .collect();
+    for c in configs {
+        let filters = Filters::compile(&c).unwrap();
+        let raw = [(&c.personal, Kind::Personal), (&c.secret, Kind::Secret)].map(|(p, k)| {
+            (
+                RegexBuilder::new(p).case_insensitive(true).build().unwrap(),
+                k,
+            )
+        });
+        for text in &texts {
+            let mut expected = std::collections::BTreeMap::new();
+            for (p, kind) in &raw {
+                for hit in p.find_iter(text) {
+                    let line = 1 + text[..hit.start()].bytes().filter(|&b| b == b'\n').count();
+                    expected.insert(line, *kind);
+                }
+            }
+            let actual = filters.lines(text);
+            for (line, kind) in expected {
+                assert!(
+                    actual
+                        .iter()
+                        .any(|&(l, k)| l == line && (k == kind || k == Kind::Secret))
+                );
+            }
+            if raw[1].0.is_match(text) {
+                assert_eq!(filters.kind(text), Some(Kind::Secret));
+            } else if raw[0].0.is_match(text) {
+                assert!(filters.kind(text).is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn privacy_check_reports_wrapped_phrase_in_tracked_file() {
+    let scratch = common::Scratch::new("loose-check");
+    let template: serde_json::Value =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    let mut value = template;
+    value["filters"]["personal"] = "maple orchard".into();
+    std::fs::write(
+        scratch.0.join("member.json"),
+        serde_json::to_vec(&value).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        scratch.0.join("notes.md"),
+        "clean\nclean\n> maple\n> orchard",
+    )
+    .unwrap();
+    for args in [vec!["init", "-q"], vec!["add", "member.json", "notes.md"]] {
+        common::checked(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&scratch.0)
+                .args(args),
+        );
+    }
+    let report = voice_ingest::check::privacy_check(&scratch.0).unwrap();
+    assert!(report.hits.contains(&"notes.md:3 (personal)".into()));
+}
+
+#[test]
+#[ignore = "manual timing, no normal-run bound"]
+fn time_loose_filters_on_64_kib_inputs() {
+    let f = Filters::compile(&template()).unwrap();
+    for (name, unit) in [
+        ("prose", "ordinary trees grow beside a quiet lane. "),
+        ("hyphens", "-"),
+        ("stars", "*"),
+        ("hidden tail", "-\u{200b}"),
+    ] {
+        let mut text = if name == "hidden tail" {
+            "maple ".into()
+        } else {
+            String::new()
+        };
+        while text.len() + unit.len() <= 65_536 {
+            text.push_str(unit);
+        }
+        text.extend(std::iter::repeat_n(' ', 65_536 - text.len()));
+        let start = std::time::Instant::now();
+        let kind = f.kind(&text);
+        let lines = f.lines(&text);
+        eprintln!(
+            "measured {name}: {} bytes, {:?}, kind={kind:?}, {} lines",
+            text.len(),
+            start.elapsed(),
+            lines.len()
+        );
+    }
+}
+
+#[test]
+fn class_ranges_keep_their_meaning_on_plain_text() {
+    let f = invented("a[ -/]b");
+    assert_eq!(f.kind("a’b"), Some(Kind::Personal));
+    assert_eq!(f.lines("clean\na’b"), [(2, Kind::Personal)]);
+}
+
+#[test]
+fn all_gap_hits_stay_on_their_starting_line() {
+    let f = invented(r"\s+");
+    assert_eq!(f.lines("\n"), [(1, Kind::Personal)]);
+}
+
+#[test]
+fn zero_count_gap_quantifiers_allow_optional_formatting() {
+    for pattern in ["a {0}?b", "a {00,2}?b"] {
+        assert_eq!(invented(pattern).kind("a/**b"), Some(Kind::Personal));
+    }
+}
+
+#[test]
+fn shared_table_patterns_compile() {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/loose_patterns.json")).unwrap();
+    for row in rows {
+        if let Some(pattern) = row["loose"].as_str() {
+            regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn named_capture_headers_are_copied_whole() {
+    for pattern in [
+        "(?P<shade.name>maple orchard)",
+        "(?<shade[name]>maple orchard)",
+    ] {
+        let f = invented(pattern);
+        assert_eq!(f.kind("maple\norchard"), Some(Kind::Personal));
+        assert_eq!(f.lines("clean\nmaple\norchard"), [(2, Kind::Personal)]);
     }
 }

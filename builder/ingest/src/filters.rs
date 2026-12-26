@@ -1,5 +1,7 @@
+mod loose;
+
 use regex::{Regex, RegexBuilder};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 use voice_core::error::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub struct Filters {
     excluded: Regex,
     personal: Regex,
     secret: Regex,
+    personal_loose: Option<Regex>,
+    secret_loose: Option<Regex>,
     pasted: Vec<String>,
 }
 impl Filters {
@@ -28,6 +32,8 @@ impl Filters {
             excluded: compile("excluded_folders", &filters.excluded_folders)?,
             personal: compile("personal", &filters.personal)?,
             secret: compile("secret", &filters.secret)?,
+            personal_loose: compile_loose(&filters.personal),
+            secret_loose: compile_loose(&filters.secret),
             pasted: filters.pasted_prefixes.clone(),
         })
     }
@@ -38,32 +44,83 @@ impl Filters {
         &self.pasted
     }
     pub fn kind(&self, text: &str) -> Option<Kind> {
-        if self.secret.is_match(text) {
+        let plain = plain_copy(text);
+        if self.secret.is_match(text)
+            || self
+                .secret_loose
+                .as_ref()
+                .is_some_and(|p| p.is_match(&plain))
+        {
             Some(Kind::Secret)
-        } else if self.personal.is_match(text) {
+        } else if self.personal.is_match(text)
+            || self
+                .personal_loose
+                .as_ref()
+                .is_some_and(|p| p.is_match(&plain))
+        {
             Some(Kind::Personal)
         } else {
             None
         }
     }
     pub fn lines(&self, text: &str) -> Vec<(usize, Kind)> {
+        let plain = plain_copy(text);
         let mut found = BTreeMap::new();
-        for (kind, pattern) in [
-            (Kind::Personal, &self.personal),
-            (Kind::Secret, &self.secret),
+        for (kind, raw, loose) in [
+            (Kind::Personal, &self.personal, &self.personal_loose),
+            (Kind::Secret, &self.secret, &self.secret_loose),
         ] {
-            let mut offset = 0;
-            let mut line = 1;
-            for hit in pattern.find_iter(text) {
-                line += text.as_bytes()[offset..hit.start()]
-                    .iter()
-                    .filter(|&&b| b == b'\n')
-                    .count();
-                offset = hit.start();
-                found.insert(line, kind);
+            add_lines(&mut found, kind, raw, text, false);
+            if let Some(pattern) = loose {
+                add_lines(&mut found, kind, pattern, &plain, true);
             }
         }
         found.into_iter().collect()
+    }
+}
+
+fn plain_copy(text: &str) -> Cow<'_, str> {
+    let plain = loose::plain(text);
+    if plain == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(plain)
+    }
+}
+
+fn compile_loose(pattern: &str) -> Option<Regex> {
+    RegexBuilder::new(&loose::loosen(pattern)?)
+        .case_insensitive(true)
+        .size_limit(100 * 1024 * 1024)
+        .build()
+        .ok()
+}
+
+fn add_lines(
+    found: &mut BTreeMap<usize, Kind>,
+    kind: Kind,
+    pattern: &Regex,
+    text: &str,
+    trim_gap: bool,
+) {
+    let mut offset = 0;
+    let mut line = 1;
+    for hit in pattern.find_iter(text) {
+        let leading = if trim_gap {
+            hit.as_str()
+                .char_indices()
+                .find(|&(_, c)| !c.is_whitespace() && c != '\u{200b}' && !">#*_~`|/\\-".contains(c))
+                .map_or(0, |(offset, _)| offset)
+        } else {
+            0
+        };
+        let start = hit.start() + leading;
+        line += text.as_bytes()[offset..start]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
+        offset = start;
+        found.insert(line, kind);
     }
 }
 
@@ -96,5 +153,43 @@ mod tests {
         let message =
             "member config: filters.secret matches empty text, so it would match everything";
         assert_eq!(results, [Err(message.into()), Err(message.into()), Ok(())]);
+    }
+}
+
+#[cfg(test)]
+mod loose_tests {
+    use super::loose::{loosen, plain};
+
+    #[test]
+    fn shared_pattern_table() {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/loose_patterns.json")).unwrap();
+        assert!(rows.len() >= 25);
+        let mut differences = vec![];
+        for row in rows {
+            let pattern = row["pattern"].as_str().unwrap();
+            let expected = row["loose"].as_str();
+            let actual = loosen(pattern);
+            if actual.as_deref() != expected {
+                differences.push(pattern.to_owned());
+            }
+        }
+        assert!(differences.is_empty(), "table rows differ: {differences:?}");
+    }
+
+    #[test]
+    fn plain_normalizes_without_changing_newline_count() {
+        let text = "a\r\nb\rc\u{b}d\u{c}e\u{85}f\u{2028}g\u{2029}\n\t\u{a0}‘’ʼ‐‑‒–—―−！Ａｚ９";
+        assert_eq!(plain(text), "a\nb\rc\rd\re\rf\rg\r\n  '''-------!Az9");
+        for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            if crate::anonymize::invisible(c)
+                || matches!(c, '\u{2800}' | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0080}'..='\u{e00ff}')
+                || (c.is_control()
+                    && !matches!(c, '\n' | '\r' | '\t' | '\u{b}' | '\u{c}' | '\u{85}'))
+            {
+                assert_eq!(plain(&c.to_string()), "\u{200b}");
+            }
+        }
+        assert_eq!(plain("unchanged\nwords"), "unchanged\nwords");
     }
 }
