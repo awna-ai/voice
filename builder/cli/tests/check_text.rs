@@ -625,6 +625,110 @@ fn json_line_breaks_unwrap_phone_numbers_and_personal_words() {
 }
 
 #[test]
+fn own_patterns_get_every_extra_reading() {
+    let f = Fixture::new();
+    f.private(json!({
+        "terms": [TERM],
+        "patterns": ["maple orchard (?:plan|budget)", "t-minus list"]
+    }));
+    checked_spellings(
+        &f,
+        &[
+            ("maple orchard  budget", "your pattern\n"),
+            ("maple orchard\tbudget", "your pattern\n"),
+            ("maple orchard\nbudget", "your pattern\n"),
+            ("maple orchard\r\nbudget", "your pattern\n"),
+            ("maple orchard\n> budget", "your pattern\n"),
+            (r"maple orchard\nbudget", "your pattern\n"),
+            ("maple orchard\u{00a0}budget", "your pattern\n"),
+            ("**maple** orchard budget", "your pattern\n"),
+            ("maple orchard _budget_", "your pattern\n"),
+            ("maple orchard | budget", "your pattern\n"),
+            ("maple orchard-budget", "your pattern\n"),
+            ("**t-minus** list", "your pattern\n"),
+            ("t-minus\n> list", "your pattern\n"),
+        ],
+        &["maple", "orchard", "budget", "t-minus", "list"],
+    );
+}
+
+#[test]
+fn own_pattern_readings_keep_hits_outside_longer_allowed_phrases() {
+    let f = Fixture::new();
+    f.private(json!({
+        "terms": [TERM],
+        "patterns": ["maple orchard (?:plan|budget)", "t-minus list"],
+        "allow": ["maple orchard budget sample"]
+    }));
+    checked_spellings(
+        &f,
+        &[("maple orchard\nbudget", "your pattern\n")],
+        &["maple", "orchard", "budget"],
+    );
+}
+
+#[test]
+fn own_pattern_readings_keep_hits_overlapping_allowed_phrases() {
+    let f = Fixture::new();
+    f.private(json!({
+        "terms": [TERM],
+        "patterns": ["maple orchard (?:plan|budget)", "t-minus list"],
+        "allow": ["maple orchard"]
+    }));
+    checked_spellings(
+        &f,
+        &[("maple orchard\nbudget", "your pattern\n")],
+        &["maple", "orchard", "budget"],
+    );
+}
+
+#[test]
+fn own_pattern_readings_keep_allowed_phrases_and_separate_numbers_clean() {
+    let f = Fixture::new();
+    f.private(json!({
+        "terms": [TERM],
+        "patterns": ["maple orchard (?:plan|budget)", "t-minus list"],
+        "allow": ["maple orchard budget sample"]
+    }));
+    for filler in [0, 8001] {
+        for tail in ["maple orchard\nbudget sample", "Order 1234\n5678 trees"] {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            checked(
+                &f.run(input.as_bytes(), false),
+                input.as_bytes(),
+                0,
+                "",
+                &["maple", "orchard", "budget", "1234", "5678"],
+            );
+        }
+    }
+}
+
+#[test]
+fn long_help_names_own_patterns_and_both_reading_limits() {
+    let output = Command::new(env!("CARGO_BIN_EXE_voice"))
+        .args(["check-text", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    let missing: Vec<_> = [
+        "the member's filters and the person's own patterns",
+        r"a #, /, \, - or _ of its own",
+        "one of those marks stands where it has a space",
+        "x-ray/results",
+        "x-ray - results",
+        "x-ray results",
+        "Hidden characters are read between words or inside a word, not both in one phrase",
+        "Email addresses, keys and numbers are found only as they are normally written",
+    ]
+    .into_iter()
+    .filter(|phrase| !help.contains(phrase))
+    .collect();
+    assert!(missing.is_empty(), "missing help phrases: {missing:?}");
+}
+
+#[test]
 fn long_help_names_the_closed_list_of_readings_and_phone_limits() {
     let output = Command::new(env!("CARGO_BIN_EXE_voice"))
         .args(["check-text", "--help"])

@@ -142,6 +142,12 @@ static HOMES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)/Users/[^/\s"'`<>()\[\]{}]+|/home/[^/\s"'`<>()\[\]{}]+|(?i:[a-z]:\\Users\\[^\\/\s"'`<>()\[\]{}]+)"#).expect("fixed regex")
 });
 
+/// Check only the person's own patterns, respecting allowed phrases.
+/// Extra readings must not run the built-in detectors or the person's terms.
+pub fn pattern_kind(text: &str, rules: &Rules) -> Option<&'static str> {
+    scan::pattern_kind(text, rules)
+}
+
 /// Check a text that will be shared as it is, without replacing private details.
 pub fn text_kinds(text: &str, rules: &Rules) -> BTreeSet<&'static str> {
     let mut found = scan::kinds(text, rules);

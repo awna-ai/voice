@@ -94,12 +94,12 @@ fn filter_kind(text: &str, filter: &Filters) -> Option<&'static str> {
     }
 }
 
-// Only filters read this copy, because joining lines would join unrelated numbers.
+// Only filters and the person's patterns read this copy; joining lines joins unrelated numbers.
 fn single_spaced(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-// Only filters read this copy, beside the original form. Keep number separators unchanged.
+// Only filters and the person's patterns read this copy. Keep number separators unchanged.
 fn filter_reading(text: &str) -> String {
     static SEPARATORS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\s>#*_~`|/\\-]+").expect("fixed filter separators"));
@@ -117,7 +117,7 @@ fn filter_reading(text: &str) -> String {
         .into_owned()
 }
 
-// Take off markup while keeping a filter's own #, hyphen, slash and inner underscore.
+// Take off markup while keeping a filter or pattern's own #, hyphen, slash and inner underscore.
 fn undecorated(text: &str) -> String {
     static MARKUP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[*`~|>_]").expect("fixed markup marks"));
@@ -210,13 +210,18 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
             forms.insert(scrub(&radio_panels::clean(value, usize::MAX)));
         }
     }
+    let mut readings = BTreeSet::new();
     for value in forms {
         found.extend(text_findings(&value));
         found.extend(voice_ingest::anonymize::text_kinds(&value, rules));
         found.extend(filter_kind(&value, filters));
-        found.extend(filter_kind(&single_spaced(&value), filters));
-        found.extend(filter_kind(&filter_reading(&value), filters));
-        found.extend(filter_kind(&undecorated(&value), filters));
+        readings.insert(single_spaced(&value));
+        readings.insert(filter_reading(&value));
+        readings.insert(undecorated(&value));
+    }
+    for reading in readings {
+        found.extend(filter_kind(&reading, filters));
+        found.extend(voice_ingest::anonymize::pattern_kind(&reading, rules));
     }
     found.into_iter().collect()
 }

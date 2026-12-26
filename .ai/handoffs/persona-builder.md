@@ -29,9 +29,10 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **What:** a text on stdin, at most 64 KiB, checked with the panel guard's checks and the anonymizer's rules, shared
   and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
   `.ai/DECISIONS.md`, under this date.
-- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 6 (the repeat passes).
+- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 7 (the repeat passes) and
+  8 (V1's own probe).
   The review and the first pass read `e1e7f1bf` and `e8161c33`, the same commits before the rebase onto VF90.
-- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-6.md`.
+- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-8.md`.
 - **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
   Fixed in fix-up 1: control characters, forms cut at 8,000 characters, a missing private list read as clean, a long text
   a model server could cut short, private markers inside a line. Put in the command's help: an allowed phrase passes, `--help`
@@ -55,9 +56,13 @@ One record per slice, newest first. Paraphrase only; no real person.
   replaces none, reads typographic hyphens as plain ones, and reads a hyphen at a wrap both dropped and kept.
 - **Verifier, sixth pass** (Opus, on `3099ddfe`): FAIL. Nothing found at `7db0d0e2` was lost over 5,000 inputs, but Markdown
   emphasis beside a filter's own mark (`**Patient** #4`) reads as clean, and 14 inputs with a curly apostrophe beside a hidden
-  character, found at `61b77967`, are missed. **Status: not landed.** Fix-up 7 is briefed (`plans/briefs/VF77-fixup-7.md`)
-  and not built; the brief ends with the checks that pass did not reach and a stopping rule.
-- **Accepted, so exit 0 does not cover it.** Against the member's own filters: two hidden characters that Voice treats
+  character, found at `61b77967`, are missed. Fix-up 7 adds a reading that takes off markup and keeps a filter's own marks, reads
+  curly marks as plain ones in every copy and a JSON line break as a line break, and the help now gives a closed list.
+- **V1's probe of that list** (each listed spelling, one at a time, against every kind of phrase) found one more hole: the
+  person's own `patterns` never got the extra readings, so one broken by a line wrap or a bold word read as clean. Fix-up 8
+  gives them the same readings as the member's filters, and the help names the two limits that stay.
+- **Accepted, so exit 0 does not cover it.** A pattern with a `#`, `/`, `\`, `-` or `_` of its own, when one of those marks
+  stands where it has a space (`x-ray/results`). Against the member's filters and the person's own patterns: two hidden characters that Voice treats
   alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); full-width letters; and marks
   outside the list in `filter_reading`, such as a bracket, a quotation mark or `==` between the words. For every
   check: a word broken without a hyphen; a different spelling; HTML between the words; markup inside a number or an
@@ -68,6 +73,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   reported as a phone number, because they can't be told from one.
 - **Left for VF91** (https://trello.com/c/8FbefzT9): every other reader of a member's filters, the privacy check and the panel
   guard included, still misses a phrase that a line wrap breaks.
+- **Compared with the older builds:** 1,500 random disguises of 18 phrases, then 900 with the person's own patterns added:
+  nothing that `61b77967`, `8cad65c6` or fix-up 7 found was lost. The slowest 64 KiB text took 4.8 seconds in a debug build.
+- **One kind for each filter reading:** a text with both a personal and a secret phrase can be reported as `secret` alone,
+  because the member's filters give one answer for a text, as in the panel guard. The exit is 3 either way.
 - **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's own tests, the fake model server's
   cases included; and the full `ci-local.sh` as this landed. Eight of nine mutants killed at fix-up 1. Every missed case
   the later passes found failed as a test before its fix. Some checked forms cover for each other, so taking one out may

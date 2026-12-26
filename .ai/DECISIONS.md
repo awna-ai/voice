@@ -952,11 +952,17 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
   means the text wasn't checked. "Found" isn't 1 or 2, because an error and wrong usage already use those. When more
   than one is true, 3 comes before 5, and 5 before 4, because the model check is optional.
 - **Clean means no listed pattern was found, not that nothing private is there.** The filters and terms are patterns, and
-  another spelling always gets past a pattern. So the text is read the ways people ordinarily write a phrase (spacing, a
-  line wrap, a quoted reply, simple markup, a hyphen, a curly apostrophe) and with hidden characters taken out. Every
-  reading is checked beside the others and none replaces another, because a filter may hold the very mark another reading
-  takes out. The help says what is left: a word broken without a hyphen, a different spelling, HTML between the words. A caller that needs
-  more adds the model check or asks the person.
+  another spelling always gets past a pattern. So the text is also read in the ways on one closed list: spaces, tabs and
+  line breaks; a hyphen at the end of a line; the marks `> # * _ ~ | / \ -` and a backtick between words; curly apostrophes
+  and hyphens; hidden characters; and all of these in JSON-escaped text. The member's filters and the person's own
+  patterns get every reading. Each is checked beside the others and none replaces another, because a filter may hold the
+  very mark another reading takes out.
+- **Anything off that list isn't found, and the help says so.** A word broken without a hyphen, a different spelling and
+  HTML between the words aren't on it, and numbers, email addresses and keys are found only as they are normally written.
+  Two limits are named: a pattern with a `#`, `/`, `\`, `-` or `_` of its own isn't found when one of those marks stands
+  where it has a space (`x-ray/results`), and hidden characters both between and inside the words of one phrase can hide
+  it. A new spelling is a change to this list, not a fault in the check. A caller that needs more adds the model check or
+  asks the person.
 - **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A
   caller that is fine with Voice's own checks alone accepts 5 on purpose; `"anonymizer": {}` says there is nothing to list.
 - **The text is reported, never changed.** What the anonymizer would replace in a copied skill (a term, a home folder, a

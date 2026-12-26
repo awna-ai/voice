@@ -3,6 +3,8 @@ use super::{Rules, detect, terms};
 use regex::Regex;
 use std::{collections::BTreeSet, ops::Range, sync::LazyLock};
 
+const PATTERN_KIND: &str = "your pattern";
+
 static BUILTIN_MASKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ["git@github.com", "git@gitlab.com", "git@bitbucket.org"]
         .iter()
@@ -11,6 +13,19 @@ static BUILTIN_MASKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 
 pub(super) fn mask(text: &str, rules: &Rules, inserted: &[Range<usize>]) -> String {
+    mask_with(text, rules, inserted, || {
+        let mut hits: Vec<_> = detect::find(text).map(|(range, _)| range).collect();
+        hits.extend(term_hits(text, rules));
+        hits
+    })
+}
+
+fn mask_with(
+    text: &str,
+    rules: &Rules,
+    inserted: &[Range<usize>],
+    other_hits: impl FnOnce() -> Vec<Range<usize>>,
+) -> String {
     let mut masked = text.as_bytes().to_vec();
     for range in inserted {
         masked[range.clone()].fill(b' ');
@@ -24,11 +39,10 @@ pub(super) fn mask(text: &str, rules: &Rules, inserted: &[Range<usize>]) -> Stri
         }
     }
     if !allowed.is_empty() {
-        let mut hits: Vec<_> = detect::find(text).map(|(range, _)| range).collect();
+        let mut hits = other_hits();
         for pattern in &rules.patterns {
             hits.extend(pattern.find_iter(text).map(|m| m.range()));
         }
-        hits.extend(term_hits(text, rules));
         for hit in hits {
             if !allowed
                 .iter()
@@ -70,7 +84,7 @@ pub(super) fn scan(
     }
     for pattern in &rules.patterns {
         for m in pattern.find_iter(text) {
-            add(m.start(), "your pattern");
+            add(m.start(), PATTERN_KIND);
         }
     }
     if rules
@@ -163,6 +177,19 @@ pub(super) fn kinds(text: &str, rules: &Rules) -> BTreeSet<&'static str> {
     scan(&masked, rules, &[], 1, true, &mut found);
     kinds.extend(found.into_iter().map(|(_, kind)| kind));
     kinds
+}
+
+pub(super) fn pattern_kind(text: &str, rules: &Rules) -> Option<&'static str> {
+    if rules.patterns.is_empty() {
+        return None;
+    }
+    let text = super::scrub(text);
+    let masked = mask_with(&text, rules, &[], Vec::new);
+    rules
+        .patterns
+        .iter()
+        .any(|pattern| pattern.is_match(&masked))
+        .then_some(PATTERN_KIND)
 }
 
 pub(super) fn private_name(text: &str, rules: &Rules) -> bool {
