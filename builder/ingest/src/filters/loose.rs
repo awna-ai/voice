@@ -1,7 +1,8 @@
 const WORD_JUNK: &str = r"(?:(?:-[ \x01]*|\x01+ *)[\n\r][ >\x01]*|\x01)*";
-const MARK_JUNK: &str = r"[*_~`|>\\\x01]*";
+const MARK_JUNK: &str = r"[*_~`\\\x01]*";
 const MARK_WRAP: &str = r"(?:[ \x01]*[\n\r][ >\x01]*)?";
 const GAP: &str = r"(?:[*_~`\\\x01]*(?:[ \x01-][ \x01*_~`\\-]*(?:[\n\r][ >\x01]*)?|[\n\r][ >\x01]*)[*_~`\\\x01]*)";
+const INLINE_GAP: &str = r"(?:[*_~`\\\x01]*[ \x01-][ \x01*_~`\\-]*[*_~`\\\x01]*)";
 
 pub(super) fn plain(text: &str) -> String {
     let mut chars = text.chars().peekable();
@@ -163,12 +164,29 @@ struct Piece {
     text: String,
     quantifier: String,
     has_word: bool,
+    has_letter: bool,
     has_other: bool,
     group: Option<(String, Branches)>,
 }
 impl Piece {
     fn word_like(&self) -> bool {
         self.has_word && !self.has_other
+    }
+    // Marks in a number prefix must not enable a loose number alternative.
+    fn letter_like(&self) -> bool {
+        self.has_letter && !self.has_other
+    }
+    fn starts_with_hash(&self) -> bool {
+        self.text == "#"
+            || self.text == r"\#"
+            || self.group.as_ref().is_some_and(|(_, branches)| {
+                branches.iter().any(|branch| {
+                    branch
+                        .iter()
+                        .find(|p| p.kind != Kind::Zero)
+                        .is_some_and(|p| p.starts_with_hash())
+                })
+            })
     }
 }
 
@@ -242,6 +260,9 @@ impl Parser<'_> {
         let has_other = group.as_ref().map_or(kind == Kind::Other, |(_, branches)| {
             branches.iter().flatten().any(|p| p.has_other)
         });
+        let has_letter = group.as_ref().map_or(c.is_alphabetic(), |(_, branches)| {
+            branches.iter().flatten().any(|p| p.has_letter)
+        });
         let text = if kind == Kind::Mark {
             self.text[start..self.offset]
                 .chars()
@@ -264,6 +285,7 @@ impl Parser<'_> {
             text,
             quantifier,
             has_word,
+            has_letter,
             has_other,
             group,
         })
@@ -352,13 +374,19 @@ impl Parser<'_> {
                     's' | 't' | 'n' | 'r' | 'f' | 'v' => whitespace = true,
                     c if c.is_whitespace() => whitespace = true,
                     c if !c.is_alphanumeric() && ".,-/_|*#~>\\:".contains(c) => {
-                        extra |= matches!(c, '.' | ',' | ':' | '/' | '|' | '#' | '>');
+                        extra |= matches!(
+                            c,
+                            '.' | ',' | ':' | '/' | '|' | '#' | '>' | '_' | '*' | '~' | '\\'
+                        );
                     }
                     _ => gap = false,
                 },
                 c if c.is_whitespace() => whitespace = true,
                 c if ".,-/_|*#~>\\:".contains(c) => {
-                    extra |= matches!(c, '.' | ',' | ':' | '/' | '|' | '#' | '>')
+                    extra |= matches!(
+                        c,
+                        '.' | ',' | ':' | '/' | '|' | '#' | '>' | '_' | '*' | '~' | '\\'
+                    )
                 }
                 _ => gap = false,
             }
@@ -458,8 +486,8 @@ fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
                 let enabled =
                     previous.is_some_and(|p| p.word_like()) || next.is_some_and(|p| p.word_like());
                 let previous_mark = previous.is_some_and(|p| p.kind == Kind::Mark)
-                    && (piece.word_like()
-                        || index.checked_sub(2).is_some_and(|i| atoms[i].word_like()));
+                    && (piece.letter_like()
+                        || index.checked_sub(2).is_some_and(|i| atoms[i].letter_like()));
                 let mut prefix = "";
                 if previous_mark {
                     *changed = true;
@@ -470,11 +498,21 @@ fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
                     {
                         output.push_str(MARK_WRAP);
                     }
-                } else if previous.is_some() && piece.kind == Kind::Mark && enabled {
+                } else if previous.is_some()
+                    && piece.kind == Kind::Mark
+                    && (previous.is_some_and(|p| p.letter_like())
+                        || next.is_some_and(|p| p.letter_like()))
+                {
                     *changed = true;
                     output.push_str(MARK_JUNK);
                 } else if previous.is_some_and(|p| matches!(p.kind, Kind::Word | Kind::Group))
                     && matches!(piece.kind, Kind::Word | Kind::Group)
+                    && previous.is_some_and(|p| {
+                        // Number groups stay written; literal letters or two literal characters allow W.
+                        p.has_letter
+                            || piece.has_letter
+                            || (p.kind == Kind::Word && piece.kind == Kind::Word)
+                    })
                 {
                     *changed = true;
                     prefix = WORD_JUNK;
@@ -484,14 +522,20 @@ fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
                     && (previous.is_some() || preceded)
                 {
                     *changed = true;
+                    // A literal hash after a gap must not pull in a heading below it.
+                    let gap_pattern = if next.is_some_and(|p| p.starts_with_hash()) {
+                        INLINE_GAP
+                    } else {
+                        GAP
+                    };
                     let gap = if extra {
                         if piece.quantifier.is_empty() {
-                            format!("(?:{text}|{GAP})")
+                            format!("(?:{text}|{gap_pattern})")
                         } else {
-                            format!("(?:{text}*{GAP}{text}*|{text}+)")
+                            format!("(?:{text}*{gap_pattern}{text}*|{text}+)")
                         }
                     } else {
-                        GAP.into()
+                        gap_pattern.into()
                     };
                     if piece.quantifier.starts_with(['?', '*'])
                         || piece

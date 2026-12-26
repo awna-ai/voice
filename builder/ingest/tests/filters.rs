@@ -223,6 +223,7 @@ fn raw_findings_are_never_lost_in_generated_texts() {
         r"(?i:maple) orchard",
         r"maple\norchard|orchard",
         r"maple\norchard|orchard\nmaple",
+        r"(?s)maple.*orchard",
     ] {
         let mut c = config();
         c.personal = pattern.into();
@@ -522,15 +523,85 @@ fn fixup_lines_preserve_boundary_context_and_cross_line_hits() {
     let f = invented(r"maple\norchard|orchard");
     assert_eq!(
         f.lines("maple\norchard\nmaple\norchard"),
-        [
-            (1, Kind::Personal),
-            (2, Kind::Personal),
-            (3, Kind::Personal),
-            (4, Kind::Personal)
-        ]
+        [(1, Kind::Personal), (3, Kind::Personal)]
     );
     let f = invented(r"\bmaple");
     assert_eq!(f.lines("xmaple\nmaple"), [(2, Kind::Personal)]);
+}
+
+#[test]
+fn fixup2_long_matches_advance_past_the_hit() {
+    let text = format!("{}orchard", "maple\n".repeat(8192));
+    assert_eq!(
+        invented("(?s)maple.*orchard").lines(&text),
+        [(1, Kind::Personal)]
+    );
+}
+
+#[test]
+fn fixup2_gap_classes_keep_their_own_marks() {
+    let mut missed = vec![];
+    for (pattern, text) in [
+        ("credit[ _-]card number", "credit_card\nnumber"),
+        ("garden[ _]club dues", "garden_club\ndues"),
+        ("maple[ *]orchard day", "maple*orchard\nday"),
+        ("maple[ ~]orchard day", "maple~orchard\nday"),
+        (r"maple[ \\]orchard day", "maple\\orchard\nday"),
+    ] {
+        let f = invented(pattern);
+        if f.kind(text) != Some(Kind::Personal) || f.lines(text) != [(1, Kind::Personal)] {
+            missed.push(pattern);
+        }
+    }
+    assert!(missed.is_empty(), "missed classes: {missed:?}");
+}
+
+#[test]
+fn fixup2_number_groups_only_read_written_text() {
+    let mut unexpected = vec![];
+    for pattern in [
+        r"(?:\+1)?(?:\(\d{3}\)|\d{3})[-. ]\d{3}[-. ]\d{4}",
+        r"(?:\d{3})(?:[ -]\d{3,4}){2}",
+    ] {
+        let f = invented(pattern);
+        if f.kind("512\t640\t1024").is_some() || !f.lines("512\t640\t1024").is_empty() {
+            unexpected.push(pattern);
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "number groups loosened: {unexpected:?}"
+    );
+    let f = invented("plan 9 2024 budget");
+    assert_eq!(f.kind("plan 9\n2024 budget"), Some(Kind::Personal));
+    assert_eq!(f.lines("plan 9\n2024 budget"), [(1, Kind::Personal)]);
+}
+
+#[test]
+fn fixup2_hash_after_a_gap_stays_on_the_same_line() {
+    let f = Filters::compile(&template()).unwrap();
+    let mut unexpected = vec![];
+    for text in [
+        "We briefed the participant\n# 3 Results",
+        "We briefed the participant\n#3 is next",
+    ] {
+        if f.kind(text).is_some() || !f.lines(text).is_empty() {
+            unexpected.push(text);
+        }
+    }
+    assert!(unexpected.is_empty(), "headings joined: {unexpected:?}");
+    assert_eq!(f.kind("**Participant** #4"), Some(Kind::Secret));
+    assert_eq!(f.lines("**Participant** #4"), [(1, Kind::Secret)]);
+}
+
+#[test]
+fn fixup2_table_bars_are_not_mark_junk() {
+    let f = invented("-----BEGIN");
+    assert_eq!(f.kind("|-----|Begin|"), None);
+    assert!(f.lines("|-----|Begin|").is_empty());
+    let f = invented(r"ops \| legal review");
+    assert_eq!(f.kind("ops | legal **review**"), Some(Kind::Personal));
+    assert_eq!(f.lines("ops | legal **review**"), [(1, Kind::Personal)]);
 }
 
 #[test]
