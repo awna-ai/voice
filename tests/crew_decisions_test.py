@@ -16,6 +16,7 @@ import signal
 import stat
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unicodedata
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -177,6 +178,8 @@ def tripwire_profile(fences, allow_root_metadata=False):
 
 def tripwire_crew(h, member, fences, *args, allow_root_metadata=False):
     """Kill on fence reads, optionally allowing the load-time fence-root metadata probe."""
+    if sysconfig.get_config_var("PYTHONFRAMEWORK"):
+        raise unittest.SkipTest("a killed Python.app makes macOS show a crash dialog; use a non-framework Python")
     profile = tripwire_profile(fences, allow_root_metadata)
     return subprocess.run([shutil.which("sandbox-exec"), "-p", profile, sys.executable,
                            str(CREW), "--member", member, *args], capture_output=True, text=True,
@@ -2043,11 +2046,17 @@ class FenceLinks(unittest.TestCase):
         self.assertTrue(proc.stderr.rstrip().endswith(
             "(could not add a TODO item: todo_command list printed no open list)"), proc.stderr)
 
+    def test_tripwire_refuses_an_app_bundled_python(self):
+        with patch("sysconfig.get_config_var", return_value="Python3"), patch.object(subprocess, "run") as run:
+            with self.assertRaises(unittest.SkipTest):
+                tripwire_crew(self.h, "unused", [self.home / "real"], "where")
+            run.assert_not_called()
+
     def test_tripwire_root_metadata_profile_is_narrow(self):
         fence = self.home / "Café"
         fence.mkdir()
         literal = json.dumps(str(fence.resolve()), ensure_ascii=False)
-        with patch.object(subprocess, "run") as run:
+        with patch("sysconfig.get_config_var", return_value=""), patch.object(subprocess, "run") as run:
             tripwire_crew(self.h, "unused", [fence], "where", allow_root_metadata=True)
         profile = run.call_args.args[0][2]
         self.assertEqual(profile, '(version 1)(allow default)'
