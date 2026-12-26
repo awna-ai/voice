@@ -136,3 +136,18 @@ so they pass now; where one needs a helper that does not exist yet, it fails on 
 Run one test with `python3 -m unittest tests.crew_decisions_test.<Class>.<test>` or the way the file's neighbours run; run the
 whole file once at the end with `python3 tests/crew_decisions_test.py` (about 70 s). It must also pass on Python 3.9
 (`/usr/bin/python3`). Do not commit, and touch no other file.
+
+## Fix-up 1 (after dispatch B; `scripts/crew_decisions.py` only)
+
+1. **Section 3 was wrong.** `test_fence_encodings_cache_uses_expanded_home` counts the calls to `fence_encode`, and the fence
+   tests stay as they are. For an ASCII path that does not start with `~`, call `fence_encode(path)` once and return it twice.
+   Add one sentence to the docstring: an ASCII path has one spelling, since nothing in it folds or normalizes further.
+2. **One rule for held marks.** Move `subtract` out of `key_in` to module level, just above `fixed_key_text`, with a one-line
+   docstring (what is left of `marks` once `covered` is taken out, or `None` when they don't hold it). `key_in` uses it unchanged.
+3. **`fixed_key_text`, easier to read.** With `subtract`, an entry covers `here = clusters[i:i + len(produced)]` when
+   `len(here) == len(produced)` and every pair has the same starter and `subtract(marks, produced_marks) is not None`. No
+   nested `for`/`else`.
+4. **`fixed_text`, easier to read.** Put one character no path holds (`"\0"`) in place of each covered one, then split on it and
+   keep the non-empty pieces, once each.
+
+Then run the whole file on both Pythons and `tests/crew_hardening_test.py`. No test is edited.

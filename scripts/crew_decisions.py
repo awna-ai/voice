@@ -254,20 +254,23 @@ def key_producers():
     is one BMP character, and U+0958 takes one though its key is two.
     """
     producers = defaultdict(set)
-    for cp in range(0x110000):
-        if 0xd800 <= cp <= 0xdfff:
+    for start in range(0, 0x110000, 256):
+        block = "".join(chr(cp) for cp in range(start, start + 256))
+        # An unchanged block has no character whose decomposition or case fold changes.
+        # The ordinary-character check below would skip every character in it.
+        if unicodedata.normalize("NFD", block) == block and block.casefold() == block:
             continue
-        char = chr(cp)
-        if char.isascii() and char.isalnum():
-            continue
-        if unicodedata.normalize("NFD", char) == char and char.casefold() == char:
-            continue
-        key = _key(char)
-        if key == char or (len(key) == 1 and not key.isascii() and utf16_units(char) == utf16_units(key)):
-            continue
-        clusters = key_clusters(key)
-        covers_ascii = any(ch.isascii() and ch.isalnum() for ch in key)
-        producers[clusters[0][0]].add((clusters, utf16_units(char), covers_ascii))
+        for char in block:
+            if char.isascii() and char.isalnum():
+                continue
+            if unicodedata.normalize("NFD", char) == char and char.casefold() == char:
+                continue
+            key = _key(char)
+            if key == char or (len(key) == 1 and not key.isascii() and utf16_units(char) == utf16_units(key)):
+                continue
+            clusters = key_clusters(key)
+            covers_ascii = any(ch.isascii() and ch.isalnum() for ch in key)
+            producers[clusters[0][0]].add((clusters, utf16_units(char), covers_ascii))
     return {starter: tuple(sorted(entries)) for starter, entries in producers.items()}
 
 
@@ -276,6 +279,37 @@ def matcher_clusters(key):
     """key_clusters(key), or None when the matcher must fail closed: no clusters, or too many marks."""
     clusters = key_clusters(key)
     return None if not clusters or too_many_marks(clusters) else clusters
+
+
+def subtract(marks, covered):
+    """Return the marks left after covered is taken out, or None when marks do not hold it."""
+    remaining = list(marks)
+    for mark in covered:
+        if mark not in remaining:
+            return None
+        remaining.remove(mark)
+    return tuple(remaining)
+
+
+@functools.lru_cache(maxsize=4096)
+def fixed_key_text(key):
+    """Return stretches that must occur literally in a key match.
+    Any cluster a producer can cover is left out, so a missing stretch safely rules out a match.
+    """
+    clusters = matcher_clusters(key)
+    if clusters is None:
+        return ()
+    fixed = [starter.isascii() and starter.isalnum() and not marks for starter, marks in clusters]
+    producers = key_producers()
+    for i, (starter, _) in enumerate(clusters):
+        for produced, _, _ in producers.get(starter, ()):
+            here = clusters[i:i + len(produced)]
+            if len(here) == len(produced) and all(
+                    starter == produced_starter and subtract(marks, produced_marks) is not None
+                    for (starter, marks), (produced_starter, produced_marks) in zip(here, produced)):
+                fixed[i:i + len(produced)] = [False] * len(produced)
+    stretches = "".join(starter if literal else " " for (starter, _), literal in zip(clusters, fixed))
+    return tuple(dict.fromkeys(stretches.split()))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -287,6 +321,8 @@ def key_in(key, name, *, anchored=False, prefix=False):
     clusters = matcher_clusters(key)
     if clusters is None:
         return True
+    if not prefix and any(text not in name for text in fixed_key_text(key)):
+        return False
     producers = key_producers()
 
     def state(i, done=False, marks=None):
@@ -298,14 +334,6 @@ def key_in(key, name, *, anchored=False, prefix=False):
             if i < len(clusters):
                 done, marks = not clusters[i][0], clusters[i][1]
         return i, done, marks, None
-
-    def subtract(marks, covered):
-        remaining = list(marks)
-        for mark in covered:
-            if mark not in remaining:
-                return None
-            remaining.remove(mark)
-        return tuple(remaining)
 
     dash_steps = {}
 
@@ -397,7 +425,11 @@ def fence_encodings(path):
 def expanded_fence_encodings(path):
     """fence_encode(path), and the same folded spelling not normalized again. NFC turns ǰ's fold (j plus U+030C)
     back into ǰ, while a cwd typed J̌ keeps two characters; without NFC, ΐ and Ϊ́ spell apart. Any two names APFS
-    opens as one folder share at least one of the two (a scan of every cased letter, alone and with one mark)."""
+    opens as one folder share at least one of the two (a scan of every cased letter, alone and with one mark).
+    An ASCII path has one spelling, since nothing in it folds or normalizes further."""
+    if path.isascii() and not path.startswith("~"):
+        spelling = fence_encode(path)
+        return spelling, spelling
     folded = "".join(c if c.isascii() else c.casefold()
                      for c in unicodedata.normalize("NFC", path))
     return fence_encode(path), re.sub(r"[^A-Za-z0-9]", "-", folded)
@@ -444,6 +476,21 @@ def fold_runs(texts):
 
 
 @functools.lru_cache(maxsize=4096)
+def fixed_text(spelling, runs):
+    """Return literal stretches outside all occurrences of the runs.
+    Only these characters must match themselves, so a missing stretch rules out a match.
+    """
+    fixed = [True] * len(spelling)
+    for run in runs:
+        start = spelling.find(run)
+        while start != -1:
+            fixed[start:start + len(run)] = [False] * len(run)
+            start = spelling.find(run, start + 1)
+    stretches = "".join(char if literal else "\0" for char, literal in zip(spelling, fixed))
+    return tuple(dict.fromkeys(text for text in stretches.split("\0") if text))
+
+
+@functools.lru_cache(maxsize=4096)
 def dashed_in(spelling, name, runs=FOLDS_TO_ASCII):
     """True when spelling occurs in name, where a "-" in name may stand for any run of spelling in
     runs (fold_runs): Claude Code writes ſ, or İ, in a cwd as a lone "-". Both arguments are already folded.
@@ -451,6 +498,8 @@ def dashed_in(spelling, name, runs=FOLDS_TO_ASCII):
     ~/clientſ and its children are spelled …-client- and …-client--…."""
     if not spelling:
         return True
+    if any(text not in name for text in fixed_text(spelling, runs)):
+        return False
     positions = set()
     pending = False
     work = 0
@@ -1889,14 +1938,19 @@ def filtered(record):
     return text
 
 
-def read_session(path):
+def parse_session(lines):
+    """Parse session lines, skipping invalid JSON just as a transcript read does."""
     records = []
-    for line in path.read_text(errors="ignore").splitlines():
+    for line in lines:
         try:
             records.append(json.loads(line))
         except ValueError:
             continue
     return records
+
+
+def read_session(path):
+    return parse_session(path.read_text(errors="ignore").splitlines())
 
 
 def harvest(m, path, project, records=None):
@@ -2006,7 +2060,18 @@ def transcript_root(m, path):
     return root
 
 
-def transcript_place(m, folder):
+def entry_fenced(c, path, real, cwd):
+    """Check listed and resolved entry paths without looking at either.
+    Equal paths need only fenced_forms, which holds every root lexical_fences holds.
+    """
+    if path != real:
+        path = Path(os.path.abspath(absolute_path(path, cwd)))
+        if path != real and matches_fence(path, lexical_fences(c, cwd)):
+            return True
+    return matches_fence(real, fenced_forms(c, cwd))
+
+
+def transcript_place(m, folder, real_parent=None, cwd=None):
     """Return the compartment and resolved folder, or ("fenced", None), checking fences before reading.
     With no map, return (None, folder).
     """
@@ -2015,7 +2080,19 @@ def transcript_place(m, folder):
     name = folder_compartment(m.compartments, folder.name)
     if name == "fenced":
         return "fenced", None
-    real, fenced = safe_resolve(m.compartments, folder, os.getcwd())
+    if cwd is None:
+        cwd = os.getcwd()
+    if real_parent is not None:
+        real = real_parent / folder.name
+        if entry_fenced(m.compartments, folder, real, cwd):
+            return "fenced", None
+        try:
+            mode = os.lstat(real).st_mode
+        except FileNotFoundError:
+            return name, real
+        if not stat.S_ISLNK(mode):
+            return name, real
+    real, fenced = safe_resolve(m.compartments, folder, cwd)
     return ("fenced", None) if fenced else (name, real)
 
 
@@ -2023,14 +2100,14 @@ def transcript_compartment(m, folder):
     return transcript_place(m, folder)[0]
 
 
-def old_regular_file(c, path, real_folder, cutoff):
+def old_regular_file(c, path, real_folder, cutoff, cwd=None):
     """True for an old regular file in a folder that has passed its fence checks; never probe a fenced name.
     A link is never skipped here because its own age says nothing about its target.
     """
-    cwd = os.getcwd()
+    if cwd is None:
+        cwd = os.getcwd()
     real = real_folder / path.name
-    if (matches_fence(Path(os.path.abspath(absolute_path(path, cwd))), lexical_fences(c, cwd))
-            or matches_fence(real, fenced_forms(c, cwd))):
+    if entry_fenced(c, path, real, cwd):
         return False
     try:
         info = os.lstat(real)
@@ -3052,9 +3129,34 @@ def opens_a_turn(record):
     return any(REMINDER.sub("", b).strip() for b in blocks)
 
 
-def headless(records):
-    """Whether a session ran with no one at it: its first recorded entrypoint is the headless one."""
-    return next((r["entrypoint"] for r in records if r.get("entrypoint")), None) == HEADLESS_ENTRYPOINT
+ASK_TOOLS = ("AskUserQuestion", "mcp__ccd_turn__wrap_up")
+
+
+def headless_asks(path):
+    """Return open asks only when the first recorded entrypoint is headless.
+    Stop at an attended entrypoint; parse the whole session only if an ask tool is present.
+    """
+    lines = []
+    with path.open(errors="ignore") as f:
+        for piece in f:
+            split = piece.splitlines()
+            lines.extend(split)
+            entrypoint = next((r["entrypoint"] for r in parse_session(split) if r.get("entrypoint")), None)
+            if entrypoint:
+                if entrypoint != HEADLESS_ENTRYPOINT:
+                    return []
+                break
+        else:
+            return []
+        lines.extend(f.read().splitlines())
+    candidates = parse_session(line for line in lines if any(tool in line for tool in ASK_TOOLS))
+    for r in candidates:
+        content = r.get("message", {}).get("content")
+        if isinstance(content, list) and any(
+                b.get("type") == "tool_use" and b.get("name") in ASK_TOOLS
+                for b in content if isinstance(b, dict)):
+            return open_asks(parse_session(lines))
+    return []
 
 
 def open_asks(records):
@@ -3067,12 +3169,12 @@ def open_asks(records):
                 continue
             if b.get("type") == "tool_result":
                 results.add(b.get("tool_use_id"))
-            elif b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion":
+            elif b.get("type") == "tool_use" and b.get("name") == ASK_TOOLS[0]:
                 for q in (b.get("input") or {}).get("questions") or []:
                     asks.append({"kind": "ask", "tool_id": b.get("id"), "when": r.get("timestamp"),
                                  "question": q.get("question", ""),
                                  "options": [o.get("label", "") for o in q.get("options") or []]})
-            elif b.get("type") == "tool_use" and b.get("name") == "mcp__ccd_turn__wrap_up":
+            elif b.get("type") == "tool_use" and b.get("name") == ASK_TOOLS[1]:
                 ask = (b.get("input") or {}).get("ask")
                 if ask and not any(opens_a_turn(later) for later in records[i + 1:]):
                     asks.append({"kind": "wrap_up", "tool_id": b.get("id"), "when": r.get("timestamp"),
@@ -3222,22 +3324,28 @@ def cmd_pending(m, args):
         seen = {entry for entry in entries if isinstance(entry, str)}
         scoped_seen = {tuple(entry) for entry in entries if isinstance(entry, list)}
     cutoff = datetime.now(timezone.utc).timestamp() - args.since_hours * 3600
-    items, projects = [], transcript_root(m, args.projects)
+    projects = Path(args.projects).expanduser()
+    cwd, real_parent = None, None
+    if m.compartments is not None:
+        cwd = os.getcwd()
+        real_parent, fenced = safe_resolve(m.compartments, projects, cwd)
+        if fenced:
+            raise Fenced("refusing: fenced")
+    items = []
     for folder in sorted(projects.iterdir()) if projects.is_dir() else []:
-        compartment, real_folder = transcript_place(m, folder)
+        compartment, real_folder = transcript_place(m, folder, real_parent, cwd)
         if compartment == "fenced":
             continue
         if not folder.is_dir() or m.excluded.search(folder.name):
             continue
         for path in sorted(folder.glob("*.jsonl")):
-            if m.compartments is not None and old_regular_file(m.compartments, path, real_folder, cutoff):
+            if m.compartments is not None and old_regular_file(m.compartments, path, real_folder, cutoff, cwd):
                 continue
-            if m.compartments is not None and path_compartment(m.compartments, path, os.getcwd()) == "fenced":
+            if m.compartments is not None and path_compartment(m.compartments, path, cwd) == "fenced":
                 continue
             if path.stem in args.exclude or path.stat().st_mtime < cutoff:
                 continue
-            records = read_session(path)
-            for a in open_asks(records) if headless(records) else []:
+            for a in headless_asks(path):
                 text = a["question"] + " " + " ".join(a["options"])
                 if m.personal.search(text) or m.secret.search(text):
                     continue
@@ -3246,7 +3354,7 @@ def cmd_pending(m, args):
                               **({"compartment": compartment} if m.compartments is not None else {})})
     queues = args.queues or m.queues
     if queues and (m.compartments is None or
-                   path_compartment(m.compartments, queues, os.getcwd()) != "fenced") and Path(queues).expanduser().is_dir():
+                   path_compartment(m.compartments, queues, cwd) != "fenced") and Path(queues).expanduser().is_dir():
         items += [{**q, "id": f"{q['project']}:{q['key']}:{q['line']}"}
                   for q in open_control_qs(m, Path(queues).expanduser())]
         items += [{**a, "id": f"{a['project']}:{a['key']}:A:{a['line']}"}
