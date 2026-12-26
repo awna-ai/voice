@@ -70,9 +70,9 @@ impl Filters {
             (Kind::Personal, &self.personal, &self.personal_loose),
             (Kind::Secret, &self.secret, &self.secret_loose),
         ] {
-            add_lines(&mut found, kind, raw, text, false);
+            raw_lines(&mut found, kind, raw, text);
             if let Some(pattern) = loose {
-                add_lines(&mut found, kind, pattern, &plain, true);
+                loose_lines(&mut found, kind, pattern, &plain);
             }
         }
         found.into_iter().collect()
@@ -112,34 +112,49 @@ fn compile_loose(pattern: &str) -> Option<Regex> {
     })
 }
 
-fn add_lines(
-    found: &mut BTreeMap<usize, Kind>,
-    kind: Kind,
-    pattern: &Regex,
-    text: &str,
-    trim_gap: bool,
-) {
-    let mut offset = 0;
-    let mut line = 1;
-    let mut search = 0;
-    while let Some(hit) = pattern.find_at(text, search) {
-        let leading = if trim_gap {
-            hit.as_str()
-                .char_indices()
-                .find(|&(_, c)| !" \n\r\x01>*_~`\\-".contains(c))
-                .map_or(0, |(offset, _)| offset)
-        } else {
-            0
-        };
-        let start = hit.start() + leading;
-        line += text.as_bytes()[offset..start]
+struct LineCounter {
+    offset: usize,
+    line: usize,
+}
+impl LineCounter {
+    fn new() -> Self {
+        Self { offset: 0, line: 1 }
+    }
+
+    fn advance(&mut self, text: &str, position: usize) -> usize {
+        self.line += text.as_bytes()[self.offset..position]
             .iter()
             .filter(|&&b| b == b'\n')
             .count();
-        offset = start;
-        found.insert(line, kind);
-        // Search from the next reported line, retaining the full haystack so
-        // assertions such as word boundaries still see the preceding character.
+        self.offset = position;
+        self.line
+    }
+}
+
+fn raw_lines(found: &mut BTreeMap<usize, Kind>, kind: Kind, pattern: &Regex, text: &str) {
+    let mut counter = LineCounter::new();
+    for hit in pattern.find_iter(text) {
+        found.insert(counter.advance(text, hit.start()), kind);
+    }
+}
+
+fn loose_lines(found: &mut BTreeMap<usize, Kind>, kind: Kind, pattern: &Regex, text: &str) {
+    let mut counter = LineCounter::new();
+    let mut search = 0;
+    while let Some(hit) = pattern.find_at(text, search) {
+        let leading = hit
+            .as_str()
+            .char_indices()
+            .find(|&(_, c)| !" \n\r\x01>*_~`\\-".contains(c))
+            .map_or(0, |(offset, _)| offset);
+        let start = hit.start() + leading;
+        found.insert(counter.advance(text, start), kind);
+        // Do not search the same long, cross-line hit again from every line.
+        if hit.as_str().contains('\n') {
+            search = hit.end();
+            continue;
+        }
+        // Keep the full haystack so word boundaries still see the preceding character.
         let Some(newline) = text.as_bytes()[start..].iter().position(|&b| b == b'\n') else {
             break;
         };
