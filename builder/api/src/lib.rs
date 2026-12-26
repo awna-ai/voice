@@ -2,6 +2,7 @@
 pub mod ask;
 pub mod assistants;
 pub mod calendar;
+pub mod check_text;
 pub(crate) mod chosen;
 pub use ask::{ask, ask_in};
 pub use assistants::*;

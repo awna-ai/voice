@@ -147,18 +147,24 @@ fn term_hits(text: &str, rules: &Rules) -> Vec<Range<usize>> {
     hits
 }
 
-pub(super) fn private_name(text: &str, rules: &Rules) -> bool {
+pub(super) fn kinds(text: &str, rules: &Rules) -> BTreeSet<&'static str> {
+    let mut kinds = BTreeSet::new();
     if rules
         .terms
         .iter()
         .any(|t| t.text.chars().any(|c| c.is_alphabetic() && !c.is_ascii()))
         && text.chars().any(|c| ('\u{0300}'..='\u{036f}').contains(&c))
     {
-        return true;
+        kinds.insert("accent mark");
     }
     let text = super::scrub(text);
     let masked = mask(&text, rules, &[]);
     let mut found = BTreeSet::new();
     scan(&masked, rules, &[], 1, true, &mut found);
-    !found.is_empty()
+    kinds.extend(found.into_iter().map(|(_, kind)| kind));
+    kinds
+}
+
+pub(super) fn private_name(text: &str, rules: &Rules) -> bool {
+    !kinds(text, rules).is_empty()
 }

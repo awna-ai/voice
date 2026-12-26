@@ -2,7 +2,10 @@
 use radio_panels::Block;
 use regex::Regex;
 use std::{collections::BTreeSet, sync::LazyLock};
-use voice_ingest::filters::{Filters, Kind};
+use voice_ingest::{
+    anonymize::Rules,
+    filters::{Filters, Kind},
+};
 
 static PATHS: LazyLock<[Result<Regex, regex::Error>; 5]> = LazyLock::new(|| {
     [
@@ -91,6 +94,19 @@ pub fn post_findings_refs(
     found.into_iter().collect()
 }
 
+/// Sorted kinds of private details in a text shared without changing it.
+pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec<&'static str> {
+    let mut found: BTreeSet<_> = post_findings_refs(text, None, &[filters])
+        .into_iter()
+        .collect();
+    let unescaped = unescaped(text);
+    let cleaned = radio_panels::clean(text, usize::MAX);
+    for value in [text, unescaped.as_str(), cleaned.as_str()] {
+        found.extend(voice_ingest::anonymize::text_kinds(value, rules));
+    }
+    found.into_iter().collect()
+}
+
 // The text with its JSON escapes read as characters: a model reads them so in any block or prose, and
 // only the last block is decoded.
 fn unescaped(text: &str) -> String {
@@ -127,5 +143,36 @@ pub fn guard_input(text: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(crate::text::input_findings(&found))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn shared_text_keeps_every_post_finding_and_checks_all_text_forms() {
+        let member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        let filters = Filters::compile(&member.filters).unwrap();
+        let rules =
+            Rules::from_value(Some(&json!({"terms":["Pebble Freight"]})), Path::new(".")).unwrap();
+        let text = "robin@pebble.example.com 212-555-0199 /Users/Robin/notes\n<!-- private -->\nPebble Freight";
+        let post = post_findings(text, None, &[filters]);
+        assert!(!post.is_empty());
+        let filters = Filters::compile(&member.filters).unwrap();
+        let shared = shared_text_findings(text, &filters, &rules);
+        for kind in post {
+            assert!(shared.contains(&kind), "missing {kind}");
+        }
+        for kind in ["home folder", "private marker", "your term"] {
+            assert!(shared.contains(&kind), "missing {kind}");
+        }
+        assert!(shared.windows(2).all(|pair| pair[0] < pair[1]));
+        for text in [r"\u0050ebble Freight", "Pebble\u{7}Freight"] {
+            assert!(shared_text_findings(text, &filters, &rules).contains(&"your term"));
+        }
     }
 }

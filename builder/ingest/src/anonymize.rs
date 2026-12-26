@@ -135,6 +135,37 @@ static HOMES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)/Users/[^/\s"'`<>()\[\]{}]+|/home/[^/\s"'`<>()\[\]{}]+|(?i:[a-z]:\\Users\\[^\\/\s"'`<>()\[\]{}]+)"#).expect("fixed regex")
 });
 
+/// Check a text that will be shared as it is, without replacing private details.
+pub fn text_kinds(text: &str, rules: &Rules) -> BTreeSet<&'static str> {
+    let mut found = scan::kinds(text, rules);
+    let scrubbed = scrub(text);
+    if HOMES
+        .find_iter(&scrubbed)
+        .any(|hit| private_home(hit.as_str()))
+    {
+        found.insert("home folder");
+    }
+    if scrubbed
+        .lines()
+        .any(|line| private_start(line) || private_end(line))
+    {
+        found.insert("private marker");
+    }
+    found
+}
+
+fn private_home(home: &str) -> bool {
+    !home.eq_ignore_ascii_case("/Users/Shared")
+}
+
+fn private_start(line: &str) -> bool {
+    line.trim().eq_ignore_ascii_case("<!-- private -->")
+}
+
+fn private_end(line: &str) -> bool {
+    line.trim().eq_ignore_ascii_case("<!-- /private -->")
+}
+
 pub(crate) fn exclusion(relative: &Path, size: usize, rules: &Rules) -> Option<LeftOut> {
     if relative.to_str().is_none() {
         return Some(LeftOut::OddName);
@@ -189,10 +220,10 @@ pub fn file(relative: &Path, bytes: &[u8], rules: &Rules, mapping: &mut Mapping)
     }
     let text = HOMES
         .replace_all(&text, |cap: &regex::Captures<'_>| {
-            if cap[0].eq_ignore_ascii_case("/Users/Shared") {
-                cap[0].to_owned()
-            } else {
+            if private_home(&cap[0]) {
                 "~".into()
+            } else {
+                cap[0].to_owned()
             }
         })
         .into_owned();
@@ -237,13 +268,13 @@ fn sections(text: &str) -> (String, Vec<usize>, BTreeSet<(usize, &'static str)>)
     let mut open = None;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let n = index + 1;
-        if line.trim().eq_ignore_ascii_case("<!-- private -->") {
+        if private_start(line) {
             if open.is_some() {
                 found.insert((n, "private marker"));
             } else {
                 open = Some(n);
             }
-        } else if line.trim().eq_ignore_ascii_case("<!-- /private -->") {
+        } else if private_end(line) {
             if open.take().is_none() {
                 found.insert((n, "private marker"));
             }
@@ -396,4 +427,97 @@ pub fn report_id(id: &str, rules: &Rules) -> String {
         })
         .collect::<Vec<_>>()
         .join(":")
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn text_reports_home_folders_that_file_replaces() {
+        let rules = Rules::builtin();
+        for text in [
+            "/Users/Robin/notes",
+            "/home/robin/notes",
+            r"C:\Users\Robin\notes",
+        ] {
+            assert_eq!(text_kinds(text, &rules), BTreeSet::from(["home folder"]));
+            assert!(
+                matches!(file(Path::new("SKILL.md"), text.as_bytes(), &rules, &mut Mapping::default()), FileResult::Kept(value) if value.starts_with('~'))
+            );
+        }
+    }
+
+    #[test]
+    fn text_reports_both_private_markers_even_when_balanced() {
+        let text = "before\n \t<!-- PRIV\u{200b}ATE -->\nquiet\n<!-- /private -->\nafter\n";
+        let rules = Rules::builtin();
+        assert_eq!(text_kinds(text, &rules), BTreeSet::from(["private marker"]));
+        assert!(
+            matches!(file(Path::new("SKILL.md"), text.as_bytes(), &rules, &mut Mapping::default()), FileResult::Kept(value) if value == "before\nafter\n")
+        );
+        for marker in ["<!-- private -->", "<!-- /PRIVATE -->"] {
+            assert_eq!(
+                text_kinds(marker, &rules),
+                BTreeSet::from(["private marker"])
+            );
+        }
+        assert!(text_kinds("inline <!-- private --> text", &rules).is_empty());
+    }
+
+    #[test]
+    fn text_passes_the_shared_home_folder() {
+        for text in ["/Users/Shared/notes", "/users/shared"] {
+            assert!(text_kinds(text, &Rules::builtin()).is_empty());
+        }
+    }
+
+    #[test]
+    fn text_reports_terms_without_replacing_them_and_respects_allow() {
+        let rules = Rules::from_value(
+            Some(&json!({"terms":["Pebble Freight"],"allow":["Pebble Freight sample"]})),
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(
+            text_kinds("Pebble Freight", &rules),
+            BTreeSet::from(["your term"])
+        );
+        assert!(text_kinds("Pebble Freight sample", &rules).is_empty());
+    }
+
+    #[test]
+    fn private_names_keep_the_existing_scan_behavior() {
+        let rules = Rules::from_value(
+            Some(&json!({"terms":["Pebble Freight", "Café"],"allow":["Pebble Freight sample"]})),
+            Path::new("."),
+        )
+        .unwrap();
+        for text in [
+            "Pebble Freight",
+            "Peb\u{200b}ble Freight",
+            "Ｐｅｂｂｌｅ Ｆｒｅｉｇｈｔ",
+            "Cafe\u{034f}",
+            "212-555-0199",
+        ] {
+            assert!(name_holds_private_detail(text, &rules));
+        }
+        for text in [
+            "ordinary notes",
+            "Pebble Freight sample",
+            "/Users/Robin",
+            "<!-- private -->",
+        ] {
+            assert!(!name_holds_private_detail(text, &rules));
+        }
+    }
+
+    #[test]
+    fn text_checks_accent_marks_before_scrubbing() {
+        let rules = Rules::from_value(Some(&json!({"terms":["Café"]})), Path::new(".")).unwrap();
+        assert_eq!(
+            text_kinds("plain\u{034f}", &rules),
+            BTreeSet::from(["accent mark"])
+        );
+    }
 }

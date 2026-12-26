@@ -27,6 +27,7 @@ use voice_steps::input::RecordList as Records;
 mod ask;
 mod assistants;
 mod calendar;
+mod check_text;
 mod growth;
 mod other_panels;
 mod panel;
@@ -155,6 +156,16 @@ fn ceilings(command: CeilingsCommand) -> Result<()> {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check a text for private details, and print only the kinds found
+    #[command(
+        long_about = "Check a text for private details, and print only the kinds found.\n\nThe text comes on stdin as UTF-8, at most 64 KiB.\n\nExit 0 means checked with nothing found; stdout is empty.\nExit 3 means something was found; stdout holds the sorted kinds, one per line, with no repeats.\nExit 4 means Voice's own checks found nothing, but the requested model check did not run; stdout is empty.\nEvery other exit means the text was not checked: 1 for an error, 2 for wrong usage, 101 for a crash; stdout is empty.\n\nFindings take precedence over a model check that did not run: exit 3, with a note on stderr. Only exit 0 is clean."
+    )]
+    CheckText {
+        member_dir: PathBuf,
+        /// Also ask this assistant's own model server, if one is set up; it can add a finding, never clear one
+        #[arg(long)]
+        model_check: bool,
+    },
     /// Ask your assistant one question
     Ask {
         member_dir: PathBuf,
@@ -3033,6 +3044,10 @@ fn status(claude_home: Option<PathBuf>) -> Result<()> {
 
 fn run(cli: Cli) -> Result<std::process::ExitCode> {
     let result = match cli.command {
+        Some(Command::CheckText {
+            member_dir,
+            model_check,
+        }) => return check_text::run(member_dir, model_check),
         Some(Command::Reader { step }) => {
             std::panic::set_hook(Box::new(|_| {}));
             let home = std::env::var_os("HOME")
