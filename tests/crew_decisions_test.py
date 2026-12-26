@@ -5125,6 +5125,126 @@ class Compartments(unittest.TestCase):
                     if path.is_file():
                         self.assertNotIn("plum harbor lantern", path.read_text())
 
+    def _fixed_name_cases(self, target):
+        """Return (label, link, crew arguments), with separate files and state for every command."""
+        marker = "plum harbor lantern"
+        target.mkdir()
+        self.h.session(ENCODED_HOME + "-projects-work", "fixture",
+                       said("2026-09-01T00:00:00Z", "keep the review queue"))
+        commands = [
+            ("inspect", "export/conversations.json", ("claudeai", "inspect", "--export", "EXPORT")),
+            ("titles", "export/conversations.json", ("claudeai", "titles", "--export", "EXPORT",
+                                                    "--out", "TITLES")),
+            ("mine", "export/conversations.json", ("claudeai", "mine", "--export", "EXPORT",
+                                                  "--review", "REVIEW", "--out", "MINED")),
+            ("record", "state/live.jsonl", ("record", "--work", "~/projects/work/notes.md", "--kind", "decided",
+                                             "--category", "scope", "--tier", "high", "--question", "Keep it?",
+                                             "--ada-pick", "Keep it")),
+            ("mark", "state/sources/notes-review.tsv", ("sources", "mark", "--name", "notes", "--as", "y", "--all")),
+            ("review", "state/sources/notes-review.tsv", ("sources", "review", "--name", "notes",
+                                                         "--projects", str(self.h.projects))),
+            ("documents", "state/sources/notes-review.tsv", ("documents", "--sources", "--out-dir", "DOCUMENTS")),
+            ("similar", "state/decisions.jsonl", ("similar", "--query", "harbor lantern", "--compartment", "all")),
+            ("pending", "state/autonomous/seen.json", ("pending", "--projects", str(self.h.projects))),
+            ("live", "state/decisions-fixture.jsonl", ("sources", "mine", "--name", "answers")),
+            ("privacy-check", "kit/member.json", ("privacy-check", "--dir", "KIT")),
+        ]
+        conversation = [{"uuid": "fixture", "name": marker, "created_at": "2026-09-01T00:00:00Z",
+                         "updated_at": "2026-09-01T00:00:00Z", "chat_messages": [
+                             {"uuid": "message", "sender": "human", "text": marker,
+                              "created_at": "2026-09-01T00:00:00Z"}]}]
+        record = {"id": "fixture", "kind": "question", "timestamp": "2026-09-01T00:00:00Z",
+                  "date": "2026-09-01", "project": "work", "question": marker, "text": marker,
+                  "context": "", "session": "fixture", "compartment": "work", "split": "train",
+                  "options": [{"label": "Keep it", "description": ""}, {"label": "Drop it", "description": ""}],
+                  "header": "", "recommended": "Keep it", "picks": ["Keep it"], "own_words": "",
+                  "outcome": "recommended", "notes": ""}
+        template = json.loads((SCRIPTS.parent / "crew/_template/member.json").read_text())
+        contents = {
+            "export/conversations.json": json.dumps(conversation),
+            "state/live.jsonl": json.dumps({"question": marker}) + "\n",
+            "state/sources/notes-review.tsv": "mine\tmodified\tkind\tclaude\tpath\n"
+                                              f"y\t2026-09-01\ttext\t\t{marker}.txt\n",
+            "state/decisions.jsonl": json.dumps(record) + "\n",
+            "state/autonomous/seen.json": json.dumps([marker]),
+            "state/decisions-fixture.jsonl": json.dumps(record) + "\n",
+            "kit/member.json": json.dumps({"filters": template["filters"], "note": marker}),
+        }
+        cases = []
+        for label, relative, command in commands:
+            folder = self.h.root / "cases" / label
+            folder.mkdir(parents=True)
+            state = folder / "state"
+            state.mkdir()
+            docs = folder / "docs"
+            docs.mkdir()
+            (docs / f"{marker}.txt").write_text("open words\n")
+            (state / "live.jsonl").write_text("")
+            (folder / "review.tsv").write_text(
+                "mine\tcreated\tupdated\tmessages\tproject\ttitle\tuuid\n"
+                "y\t2026-09-01\t2026-09-01\t1\twork\tFixture\tfixture\n")
+            member = self.h.member({**ADA, "state_dir": str(state),
+                                    "compartments": str(self.h.root / "compartments.json")},
+                                   f"cases/{label}/member.json")
+            self.h.write(f"cases/{label}/private.json", {"sources": [
+                {"name": "notes", "kind": "folder", "path": str(docs), "consent": "2026-09-01"},
+                {"name": "answers", "kind": "live", "consent": "2026-09-01"},
+            ]})
+            link = folder / relative
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.unlink(missing_ok=True)
+            source = target / f"{label}.txt"
+            source.write_text(contents[relative])
+            link.symlink_to(source)
+            paths = {"EXPORT": folder / "export", "TITLES": folder / "titles.tsv",
+                     "REVIEW": folder / "review.tsv", "MINED": folder / "mined.jsonl",
+                     "DOCUMENTS": folder / "documents", "KIT": folder / "kit"}
+            argv = [member, *(str(paths.get(arg, arg)) for arg in command)]
+            cases.append((label, link, argv))
+        return cases
+
+    def test_fixed_name_file_linked_into_a_fence_is_refused(self):
+        marker = "plum harbor lantern"
+        private = self.h.root / "private"
+        self.config["fenced"] = [str(private)]
+        self.h.write("compartments.json", self.config)
+        for label, link, argv in self._fixed_name_cases(private):
+            with self.subTest(command=label):
+                proc = self.h.crew(*argv)
+                self.assertEqual(proc.returncode, 4, proc.stderr)
+                self.assertEqual(proc.stderr, "crew_decisions: refusing: fenced\n")
+                self.assertNotIn(marker, proc.stdout)
+                self.assertNotIn(marker, proc.stderr)
+                self.assertTrue(link.is_symlink())
+                for path in self.h.root.rglob("*"):
+                    if private not in path.parents and not path.is_symlink() and path.is_file():
+                        self.assertNotIn(marker, path.read_text(), str(path))
+
+    def test_fixed_name_file_linked_outside_a_fence_is_read(self):
+        private = self.h.root / "private"
+        private.mkdir()
+        self.config["fenced"] = [str(private)]
+        self.h.write("compartments.json", self.config)
+        for label, link, argv in self._fixed_name_cases(self.h.root / "allowed"):
+            with self.subTest(command=label):
+                proc = self.h.crew(*argv)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_privacy_check_refuses_a_folder_holding_a_fence(self):
+        folder = self.h.root / "kit"
+        private = folder / "private"
+        private.mkdir(parents=True)
+        (folder / "member.json").write_text("{}")
+        name = "hidden-lantern.txt"
+        (private / name).write_text("my therapist moved the meeting\n")
+        self.config["fenced"] = [str(private)]
+        self.h.write("compartments.json", self.config)
+        proc = self.h.crew(self.member, "privacy-check", "--dir", str(folder))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("overlaps fenced paths", proc.stderr)
+        self.assertNotIn(name, proc.stdout)
+        self.assertNotIn(name, proc.stderr)
+
     def test_overlaps_fenced_sees_every_spelling_of_a_holding_folder(self):
         root = self.holding_folder()
         m = self.c.load_member(self.c.read_member(self.member))
