@@ -102,6 +102,10 @@ One record per slice, newest first. Paraphrase only; no real person.
   on 400 files takes about 0.1 s longer (her measurement). No third pass: the last change adds five test lines.
 - **Found on the way:** `test_unrelated_folder_takes_zero_matcher_steps` fails when the random temp folder's name happens to start
   like its `straße` fence. It is on main too, and is its own card, VF90 `dfF4qHJ9`.
+- **First land:** the full gate passed on Mimi on `05df5c74`, ai-personas' tests included, but VF34 landed while it ran and this
+  records file conflicted. Rebased onto `95372570` with both entries kept; every other commit's patch is unchanged (the
+  commit names above are from before the rebase). VF34 changes how a fence is resolved, which these checks call, so on the
+  combined code the whole file (437 tests, Python 3.12 and 3.9), the mutants and ai-personas' tests ran again: all as before.
 - **Not verified:** Linux, a case-sensitive disk, and a real claude.ai export.
 - **Skills:** ✅ tdd-skill, security-and-hardening, project-config, flightdeck; ⚠️ code-quality through the briefs and reviews.
 
