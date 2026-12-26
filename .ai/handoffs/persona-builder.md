@@ -53,6 +53,10 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier, fifth pass** (Opus, on `61b77967`): FAIL, rightly. Fix-up 5's reading had taken the place of fix-up 4's, so a
   filter with its own mark in it (the shipped `patient #4`) was lost across a line wrap. Fix-up 6 adds readings and
   replaces none, reads typographic hyphens as plain ones, and reads a hyphen at a wrap both dropped and kept.
+- **Verifier, sixth pass** (Opus, on `3099ddfe`): FAIL. Nothing found at `7db0d0e2` was lost over 5,000 inputs, but Markdown
+  emphasis beside a filter's own mark (`**Patient** #4`) reads as clean, and 14 inputs with a curly apostrophe beside a hidden
+  character, found at `61b77967`, are missed. **Status: not landed.** Fix-up 7 is briefed (`plans/briefs/VF77-fixup-7.md`)
+  and not built; the brief ends with the checks that pass did not reach and a stopping rule.
 - **Accepted, so exit 0 does not cover it.** Against the member's own filters: two hidden characters that Voice treats
   alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); full-width letters; and marks
   outside the list in `filter_reading`, such as a bracket, a quotation mark or `==` between the words. For every
