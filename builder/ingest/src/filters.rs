@@ -89,11 +89,27 @@ fn plain_copy(text: &str) -> Cow<'_, str> {
 }
 
 fn compile_loose(pattern: &str) -> Option<Regex> {
-    RegexBuilder::new(&loose::loosen(pattern)?)
-        .case_insensitive(true)
-        .size_limit(100 * 1024 * 1024)
-        .build()
-        .ok()
+    fn build(pattern: &str) -> Option<Regex> {
+        RegexBuilder::new(pattern)
+            .case_insensitive(true)
+            .size_limit(100 * 1024 * 1024)
+            .dfa_size_limit(32 * 1024 * 1024)
+            .build()
+            .ok()
+    }
+    let joined = loose::loosen(pattern)?;
+    build(&joined).or_else(|| {
+        let alternatives: Vec<_> = loose::loosen_alternatives(pattern)
+            .into_iter()
+            .filter(|part| build(part).is_some())
+            .map(|part| format!("(?:{part})"))
+            .collect();
+        if alternatives.is_empty() {
+            None
+        } else {
+            build(&alternatives.join("|"))
+        }
+    })
 }
 
 fn add_lines(
@@ -105,11 +121,12 @@ fn add_lines(
 ) {
     let mut offset = 0;
     let mut line = 1;
-    for hit in pattern.find_iter(text) {
+    let mut search = 0;
+    while let Some(hit) = pattern.find_at(text, search) {
         let leading = if trim_gap {
             hit.as_str()
                 .char_indices()
-                .find(|&(_, c)| !c.is_whitespace() && c != '\u{200b}' && !">#*_~`|/\\-".contains(c))
+                .find(|&(_, c)| !" \n\r\x01>*_~`\\-".contains(c))
                 .map_or(0, |(offset, _)| offset)
         } else {
             0
@@ -121,6 +138,12 @@ fn add_lines(
             .count();
         offset = start;
         found.insert(line, kind);
+        // Search from the next reported line, retaining the full haystack so
+        // assertions such as word boundaries still see the preceding character.
+        let Some(newline) = text.as_bytes()[start..].iter().position(|&b| b == b'\n') else {
+            break;
+        };
+        search = start + newline + 1;
     }
 }
 
@@ -187,7 +210,7 @@ mod loose_tests {
                 || (c.is_control()
                     && !matches!(c, '\n' | '\r' | '\t' | '\u{b}' | '\u{c}' | '\u{85}'))
             {
-                assert_eq!(plain(&c.to_string()), "\u{200b}");
+                assert_eq!(plain(&c.to_string()), "\x01");
             }
         }
         assert_eq!(plain("unchanged\nwords"), "unchanged\nwords");
