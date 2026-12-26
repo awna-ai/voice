@@ -941,3 +941,22 @@ The two picks are V-Q46's: the switch starts off for each assistant, and the num
   of the other app's, only its room's id. It starts again when Voice is opened again.
 - **The permission text names these turns, so it is version 4:** a yes given to an earlier version is asked again, once.
   Until then nothing is read or spent for that assistant, as at versions 2 and 3.
+
+## 2026-12-26: `voice check-text` prints only the kinds of finding, and only exit 0 is clean (VF77)
+
+Another program on this computer can ask Voice whether a text holds anything private before it shares it. The rules
+stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, shared, not copied.
+
+- **Only 0 is clean.** 3 means something was found; 5 means nothing was, but the assistant has no `anonymizer` list, so
+  nothing of the person's own was looked for; 4 means the model check that was asked for didn't run. Anything else
+  means the text wasn't checked. "Found" isn't 1 or 2, because an error and wrong usage already use those. When more
+  than one is true, 3 comes before 5, and 5 before 4, because the model check is optional.
+- **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A
+  caller that is fine with Voice's own checks alone accepts 5 on purpose; `"anonymizer": {}` says there is nothing to list.
+- **The text is reported, never changed.** What the anonymizer would replace in a copied skill (a term, a home folder, a
+  private section) is a finding here, because this text goes out as it is.
+- **No words come back.** The kinds are fixed, errors are fixed sentences without a path or a setting, and a crash prints
+  one line, because Rust's own message can quote the text.
+- **The model check only adds.** It asks the assistant's own model server and nothing else, whichever provider the
+  assistant uses, and its "clean" removes nothing. A text over 8 KiB isn't sent, because a server may cut a long prompt
+  short without saying so.

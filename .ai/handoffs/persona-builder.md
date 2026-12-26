@@ -24,6 +24,28 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier:** not run; a 12-line test change on no trigger path.
 - **Skills:** ✅ tdd-skill, security-and-hardening, project-config, code-quality.
 
+## VF77: `voice check-text` prints only the kinds of private detail in a text (2026-12-26, lane: V1)
+
+- **Status: built, not landed.** Fix-up 2 is briefed (`plans/briefs/VF77-fixup-2.md`) and not built.
+- **What:** a text on stdin, at most 64 KiB, checked with the panel guard's checks and the anonymizer's rules, shared
+  and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
+  `.ai/DECISIONS.md`, under this date.
+- **Commits:** `e1e7f1bf` (the command), `e8161c33` (fix-up 1), and this record with fix-up 2's brief.
+- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md`.
+- **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
+  Fixed in fix-up 1: control characters, forms cut at 8,000 characters, a missing private list read as clean, a long text
+  a model server could cut short, private markers inside a line. Put in the command's help: an allowed phrase passes, `--help`
+  exits 0, text given as an argument is echoed. Accepted: a repeated key in the model's answer takes the last value, which
+  is no worse than a model that answers `false`, and never clears a rules finding.
+- **Verifier** (Fable, on `e8161c33`): PASS-WITH-SHOULD-FIX. One hole, for fix-up 2: a JSON-escaped control character
+  beside a second hidden character gets a phrase past the member's own filters. Her nit that a text with nothing visible
+  reads as clean is taken too. Her other nit, that 8 KiB counts bytes and not the model's tokens, is accepted: a server
+  with a very small window could still cut the text, and nothing here can see that.
+- **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole, and the command's 28 tests, all green, the fake
+  model server's cases included. Eight of nine mutants killed; the ninth is item 3 of fix-up 2.
+- **Not verified:** a real model server; the panic hook (no text was found that causes a crash); a side-by-side run
+  against `voice anonymize`; the full `ci-local.sh`.
+
 ## VF34: the runtime fence walk takes the load's guards and follow rule (2026-12-16, lane: V9; finished 2026-12-26, lane: V2)
 
 - **Why:** `fenced_forms` re-walked each fence's parent with `walk_resolve(raw.parent, ())`, no guards and no
