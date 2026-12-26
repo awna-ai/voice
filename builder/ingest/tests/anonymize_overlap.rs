@@ -41,6 +41,32 @@ macro_rules! pattern_case {
 fn file(text: &str, rules: &Rules, kind: &str) {
     file_kind(text, rules, kind, 1);
 }
+
+macro_rules! held_end_case {
+    ($name:ident, $check:ident) => {
+        #[test]
+        fn $name() {
+            let r = rules(json!({
+                "patterns": [r"maple|\b|-orchard-"],
+                "allow": ["maple-orchard"]
+            }));
+            $check("maple-orchard-", &r, "your pattern");
+        }
+    };
+}
+held_end_case!(held_end_file, file);
+held_end_case!(held_end_kinds, kinds);
+held_end_case!(held_end_pattern, pattern);
+
+#[test]
+fn held_end_allowed_phrase_alone() {
+    let r = rules(json!({
+        "patterns": [r"maple|\b|-orchard-"],
+        "allow": ["maple-orchard"]
+    }));
+    clean("maple-orchard", &r);
+}
+
 pattern_case!(later_start_file, "maple orchard|orchard budget", file);
 pattern_case!(later_start_kinds, "maple orchard|orchard budget", kinds);
 pattern_case!(later_start_pattern, "maple orchard|orchard budget", pattern);

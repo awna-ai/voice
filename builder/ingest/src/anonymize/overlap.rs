@@ -58,9 +58,9 @@ impl Pattern {
         self.first.is_match(text)
     }
 
-    /// Only a hit held by one allowed range can hide another match: every other hit
-    /// is already a finding. Revisit starts inside held hits, taking the longest
-    /// match at each start, which reaches outside if any match at that start does.
+    /// Only held hits can hide another match; every other hit is already a finding.
+    /// Revisit their character starts and ends: find_iter also skips an empty match
+    /// touching the previous match. The longest match reaches outside if any does.
     pub fn reaching(&self, text: &str, allowed: &Allowed) -> Vec<Range<usize>> {
         let mut hits = Vec::new();
         for hit in self.find_iter(text) {
@@ -68,12 +68,11 @@ impl Pattern {
                 hits.push(hit);
                 continue;
             }
-            for start in std::iter::once(hit.start).chain(
-                text[hit.clone()]
-                    .char_indices()
-                    .skip(1)
-                    .map(|(offset, _)| hit.start + offset),
-            ) {
+            for start in text[hit.clone()]
+                .char_indices()
+                .map(|(offset, _)| hit.start + offset)
+                .chain(std::iter::once(hit.end))
+            {
                 let input = Input::new(text)
                     .span(start..text.len())
                     .anchored(Anchored::Yes);
@@ -92,6 +91,7 @@ impl Pattern {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regex_automata::nfa::thompson::pikevm::PikeVM;
 
     #[test]
     fn one_range_must_hold_the_whole_hit() {
@@ -104,13 +104,36 @@ mod tests {
     }
 
     #[test]
-    fn reaching_agrees_with_exhaustive_slices() {
+    fn reaching_agrees_with_exhaustive_spans() {
         for source in [
-            "a|ab", "ab|a", "a|ba", "ba|a", "a+?", "a+", "ab?", "a*?", "",
+            "a|ab",
+            "ab|a",
+            "a|ba",
+            "ba|a",
+            "a+?",
+            "a+",
+            "ab?",
+            "a*?",
+            "",
+            r"a|\b| b ",
+            r"a|\B|ab",
+            r"\ba|a b",
+            "b$|ab",
+            "^a|a ",
+            r"(?:a|\b)(?: b)?",
         ] {
             let pattern = Pattern::new(source, false, 1 << 20).unwrap();
-            let whole = Regex::new(&format!(r"\A(?:{source})\z")).unwrap();
-            for len in 0..=7 {
+            let oracle = PikeVM::builder()
+                .configure(PikeVM::config().match_kind(MatchKind::All))
+                .build(source)
+                .unwrap();
+            let mut cache = oracle.create_cache();
+            let whole = if [r"\b", r"\B", "^", "$"].iter().any(|s| source.contains(s)) {
+                None
+            } else {
+                Some(Regex::new(&format!(r"\A(?:{source})\z")).unwrap())
+            };
+            for len in 0..=6 {
                 for mut number in 0..3usize.pow(len as u32) {
                     let text: String = (0..len)
                         .map(|_| {
@@ -122,7 +145,14 @@ mod tests {
                     let mut matches = Vec::new();
                     for start in 0..=len {
                         for end in start..=len {
-                            if whole.is_match(&text[start..end]) {
+                            let input = Input::new(&text).span(start..end).anchored(Anchored::Yes);
+                            let matched = oracle
+                                .find(&mut cache, input)
+                                .is_some_and(|hit| hit.end() == end);
+                            if let Some(whole) = &whole {
+                                assert_eq!(matched, whole.is_match(&text[start..end]));
+                            }
+                            if matched {
                                 matches.push(start..end);
                             }
                         }
