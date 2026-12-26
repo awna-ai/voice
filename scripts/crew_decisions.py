@@ -3065,7 +3065,9 @@ def import_core(m, args):
 def cmd_similar(m, args):
     compartment = resolve_compartment(m, args.compartment, cwd_of(args))
     query = stdin_object(args.usage_error, ("query",))["query"] if args.stdin else args.query
-    corpus = read_jsonl(args.corpus or m.state("decisions.jsonl"))
+    corpus_path = args.corpus or m.state("decisions.jsonl")
+    refuse_fenced_path(m, corpus_path)
+    corpus = read_jsonl(corpus_path)
     if m.compartments is not None:
         if fence_name_spellings(m.compartments)[1]:
             print("similar: a fence covers the home folder, ~/projects or another Mac's home, "
@@ -3170,6 +3172,7 @@ def cmd_record(m, args):
     if values.get("mode") is not None:
         line["mode"] = values["mode"]
     log = Path(args.log or m.state("live.jsonl")).expanduser()
+    refuse_fenced_path(m, log)
     previous = log.read_text() if log.exists() else ""
     private_write(log, previous + json.dumps(line, ensure_ascii=False) + "\n")
     print(f"recorded a {values['kind']} {values['category']} decision ({values['tier']}) for {values['work']}")
@@ -3364,6 +3367,7 @@ def cmd_pending(m, args):
         if args.compartment not in names and not PROJECT_COMPARTMENT.fullmatch(args.compartment):
             raise CompartmentConfigError(f"pending: unknown compartment; known: {', '.join(sorted(names))}, or p:<project>")
     seen_path = Path(args.seen or m.state("autonomous/seen.json")).expanduser()
+    refuse_fenced_path(m, seen_path)
     if m.compartments is None:
         data = json.loads(seen_path.read_text()) if seen_path.exists() else []
         seen = {entry for entry in data if not isinstance(entry, list)} if isinstance(data, list) else set(data)
@@ -3448,8 +3452,11 @@ def export_files(m, path):
     path = Path(path).expanduser()
     refuse_fenced_path(m, path)
     if path.is_dir():
+        conversations = path / "conversations.json"
+        # The folder's check does not see a link on a file inside it.
+        refuse_fenced_path(m, conversations)
         names = sorted(p.name for p in path.iterdir() if p.is_file())
-        return names, json.loads((path / "conversations.json").read_text())
+        return names, json.loads(conversations.read_text())
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
             names = sorted(n for n in z.namelist() if not n.endswith("/"))
@@ -4209,6 +4216,7 @@ def history_questions(m):
     for path in m.state_dir.glob("decisions-*.jsonl"):
         if path.name == "decisions-live.jsonl":
             continue
+        refuse_fenced_path(m, path)
         for r in read_jsonl(path):
             if isinstance(r, dict) and r.get("kind") == "question" and isinstance(r.get("question"), str):
                 known.add(asked(r["question"]))
@@ -4415,7 +4423,9 @@ def folder_files(m, source, root, skipped):
 
 
 def review_file(m, source):
-    return m.state_dir / "sources" / f"{source['name']}-review.tsv"
+    path = m.state_dir / "sources" / f"{source['name']}-review.tsv"
+    refuse_fenced_path(m, path)
+    return path
 
 
 def read_file_review(path):
@@ -4705,8 +4715,10 @@ def cmd_privacy_check(m, args):
     The member's own filters are the patterns, so they are compared with the template's instead;
     the gitignored private.json is skipped."""
     folder = Path(args.dir).expanduser().resolve()
+    refuse_fenced_root(m, folder)
     paths = privacy_files(folder)
     member = folder / "member.json"
+    refuse_fenced_path(m, member)
     if not member.is_file():
         raise Failed(f"{member}: no member.json to check")
     config = read_json(member)
