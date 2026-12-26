@@ -5946,15 +5946,18 @@ class Compartments(unittest.TestCase):
             self.assertGreaterEqual(len(expected) - matches, 1_000)
 
     def test_unrelated_folder_takes_zero_matcher_steps(self):
-        name = self.c.fold(claude_code_spelling("~/projects/plot"))
-        for fence in ("~/garden-club", "~/ſecret", "~/straße", "~/café"):
-            with self.subTest(fence=fence):
-                self.config["fenced"] = [fence]
-                c = self.save_config().compartments
-                answer, steps = matcher_steps(
-                    self.c, lambda: self.c.folder_fenced(c, name), "key_in", "dashed_in")
-                self.assertFalse(answer)
-                self.assertEqual(steps, 0)
+        # A random home can hold a fence's fixed letters (ra of strasse),
+        # in which case the matcher rightly runs.
+        with patch.dict(os.environ, {"HOME": "/Users/sam"}):
+            name = self.c.fold(claude_code_spelling("~/projects/plot"))
+            for fence in ("~/garden-club", "~/ſecret", "~/straße", "~/café"):
+                with self.subTest(fence=fence):
+                    self.config["fenced"] = [fence]
+                    c = self.save_config().compartments
+                    answer, steps = matcher_steps(
+                        self.c, lambda: self.c.folder_fenced(c, name), "key_in", "dashed_in")
+                    self.assertFalse(answer)
+                    self.assertEqual(steps, 0)
 
     def test_folder_fences_keep_plain_and_unicode_matches(self):
         for fence, typed in (("garden-club", "garden-club"), ("ſecret", "ſecret"),
