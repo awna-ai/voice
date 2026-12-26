@@ -247,27 +247,108 @@ fn missing_member_and_invalid_anonymizer_are_not_clean() {
     );
 }
 #[test]
-fn no_private_list_prints_a_note_without_changing_clean_exit() {
+fn no_private_list_is_exit_five_with_a_note() {
     let f = Fixture::new();
     fs::remove_file(f.dir.join("private.json")).unwrap();
     let output = f.run(CLEAN.as_bytes(), false);
-    checked(&output, CLEAN.as_bytes(), 0, "", &[]);
+    checked(&output, CLEAN.as_bytes(), 5, "", &[]);
     let note = String::from_utf8(output.stderr).unwrap();
-    assert!(note.contains("built-in checks"));
-    assert!(note.contains("member.json"));
-    assert!(note.contains("no private list"));
+    assert!(note.contains("no anonymizer list"));
+    assert!(note.contains("nothing from the person's own list was checked"));
 }
 #[test]
-fn private_list_folder_prints_a_note_without_changing_clean_exit() {
+fn private_list_folder_is_damaged_settings() {
     let f = Fixture::new();
     fs::remove_file(f.dir.join("private.json")).unwrap();
     fs::create_dir(f.dir.join("private.json")).unwrap();
-    let output = f.run(CLEAN.as_bytes(), false);
-    checked(&output, CLEAN.as_bytes(), 0, "", &[]);
-    let note = String::from_utf8(output.stderr).unwrap();
-    assert!(note.contains("built-in checks"));
-    assert!(note.contains("member.json"));
-    assert!(note.contains("no private list"));
+    checked(
+        &f.run(CLEAN.as_bytes(), false),
+        CLEAN.as_bytes(),
+        1,
+        "",
+        &[],
+    );
+}
+#[test]
+fn absent_or_misspelled_anonymizer_is_not_a_list() {
+    let f = Fixture::new();
+    for settings in [json!({}), json!({"anonymiser": {}})] {
+        fs::write(f.dir.join("private.json"), settings.to_string()).unwrap();
+        checked(
+            &f.run(CLEAN.as_bytes(), false),
+            CLEAN.as_bytes(),
+            5,
+            "",
+            &[],
+        );
+    }
+    f.private(json!({}));
+    checked(
+        &f.run(CLEAN.as_bytes(), false),
+        CLEAN.as_bytes(),
+        0,
+        "",
+        &[],
+    );
+}
+#[test]
+fn findings_then_missing_list_then_missing_model_determine_exit_and_keep_notes() {
+    let f = Fixture::new();
+    fs::remove_file(f.dir.join("private.json")).unwrap();
+    for (input, code, kinds) in [(CLEAN, 5, ""), ("hidden family detail", 3, "private\n")] {
+        let output = f.run(input.as_bytes(), true);
+        checked(&output, input.as_bytes(), code, kinds, &[]);
+        let note = String::from_utf8(output.stderr).unwrap();
+        assert!(note.contains("no anonymizer list"));
+        assert!(note.contains("model check did not run"));
+    }
+}
+#[test]
+fn control_characters_are_not_checked() {
+    let f = Fixture::new();
+    for input in [
+        "p\0u\0b\0l\0i\0c\0",
+        "public\u{7}guide",
+        "public\u{85}guide",
+    ] {
+        let output = f.run(input.as_bytes(), false);
+        checked(&output, input.as_bytes(), 1, "", &[]);
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("control characters")
+        );
+    }
+    checked(
+        &f.run(b"public\n\r\tguide", false),
+        b"public\n\r\tguide",
+        0,
+        "",
+        &[],
+    );
+}
+#[test]
+fn json_escaped_control_characters_cannot_hide_a_term() {
+    let f = Fixture::new();
+    let input = br"Peb\u0007ble Freight";
+    checked(&f.run(input, false), input, 3, "your term\n", &[]);
+}
+#[test]
+fn private_markers_anywhere_and_json_escaped_newlines_are_found() {
+    let f = Fixture::new();
+    for input in [
+        "> <!-- PrIvAtE -->",
+        "inline <!-- /PRIVATE --> text",
+        r"before\n> <!-- private -->\nafter",
+    ] {
+        checked(
+            &f.run(input.as_bytes(), false),
+            input.as_bytes(),
+            3,
+            "private marker\n",
+            &[],
+        );
+    }
 }
 #[test]
 fn missing_or_unreachable_model_is_not_clean_and_does_not_hide_findings() {
@@ -445,4 +526,42 @@ fn closed_stdout_pipe_is_an_error_instead_of_a_finding() {
     let _ = child.stdin.take().unwrap().write_all(TERM.as_bytes());
     let output = child.wait_with_output().unwrap();
     checked(&output, TERM.as_bytes(), 1, "", &[]);
+}
+
+#[test]
+fn model_server_size_limit_checks_bytes_and_never_sends_oversize_text() {
+    let f = Fixture::new();
+    let server = model_server::FakeServer::new(&f.home, "ari", |_| json!({"private": false}));
+    let mut input = "é".repeat(4096).into_bytes();
+    checked(&f.run(&input, true), &input, 0, "", &[]);
+    assert_eq!(server.calls(), 1);
+    input.push(b'z');
+    let output = f.run(&input, true);
+    checked(&output, &input, 4, "", &[]);
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("too long for the model check")
+    );
+    assert_eq!(server.calls(), 1);
+}
+
+#[test]
+fn long_help_explains_safe_use_and_all_incomplete_exits() {
+    let output = Command::new(env!("CARGO_BIN_EXE_voice"))
+        .args(["check-text", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    for phrase in [
+        "Exit 5",
+        "only ever read from stdin",
+        "must not be given as an argument",
+        "passes unchanged",
+        "put -- before the folder",
+        "--help also exits 0",
+    ] {
+        assert!(help.contains(phrase), "missing {phrase}");
+    }
 }

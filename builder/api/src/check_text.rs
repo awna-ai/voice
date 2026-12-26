@@ -14,6 +14,9 @@ use voice_core::{
 };
 use voice_ingest::{anonymize::Rules, filters::Filters};
 
+// A server may silently cut a longer prompt to its window.
+const MODEL_MAX_BYTES: usize = 8 * 1024;
+const TOO_LONG: &str = "The text is too long for the model check; it must be at most 8 KiB.";
 const MODEL_FAILED: &str = "The model check did not run, so only Voice's own checks were made. Check this assistant's model server and private state folder, then try again.";
 const NO_SERVER: &str =
     "The model check did not run because this assistant has no model server set up.";
@@ -55,6 +58,9 @@ fn check_model(
     home: &Path,
     text: &str,
 ) -> std::result::Result<bool, &'static str> {
+    if text.len() > MODEL_MAX_BYTES {
+        return Err(TOO_LONG);
+    }
     // Provider and ledger errors can include paths or saved settings. Never pass them on.
     let server = SelfHosted::load(home, &member.slug)
         .map_err(|_| MODEL_FAILED)?
@@ -114,5 +120,12 @@ mod tests {
         ] {
             assert_eq!(model_answer(&output), None);
         }
+    }
+    #[test]
+    fn oversized_text_is_refused_before_loading_a_model_server() {
+        let member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        let text = "é".repeat(MODEL_MAX_BYTES / 2) + "z";
+        assert_eq!(check_model(&member, Path::new("."), &text), Err(TOO_LONG));
     }
 }

@@ -145,10 +145,8 @@ pub fn text_kinds(text: &str, rules: &Rules) -> BTreeSet<&'static str> {
     {
         found.insert("home folder");
     }
-    if scrubbed
-        .lines()
-        .any(|line| private_start(line) || private_end(line))
-    {
+    let lower = scrubbed.to_ascii_lowercase();
+    if lower.contains("<!-- private -->") || lower.contains("<!-- /private -->") {
         found.insert("private marker");
     }
     found
@@ -462,7 +460,10 @@ mod text_tests {
                 BTreeSet::from(["private marker"])
             );
         }
-        assert!(text_kinds("inline <!-- private --> text", &rules).is_empty());
+        for text in ["> <!-- PrIvAtE -->", "inline <!-- /PRIVATE --> text"] {
+            assert_eq!(text_kinds(text, &rules), BTreeSet::from(["private marker"]));
+            assert_eq!(sections(text).0, text);
+        }
     }
 
     #[test]

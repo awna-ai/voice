@@ -79,30 +79,44 @@ pub fn post_findings_refs(
         let forwarded = forwarded(value);
         for filter in filters {
             for checked in [value, scrubbed.as_str(), forwarded.as_str()] {
-                match filter.kind(checked) {
-                    Some(Kind::Personal) => {
-                        found.insert("private");
-                    }
-                    Some(Kind::Secret) => {
-                        found.insert("secret");
-                    }
-                    None => {}
-                }
+                found.extend(filter_kind(checked, filter));
             }
         }
     }
     found.into_iter().collect()
 }
 
+fn filter_kind(text: &str, filter: &Filters) -> Option<&'static str> {
+    match filter.kind(text) {
+        Some(Kind::Personal) => Some("private"),
+        Some(Kind::Secret) => Some("secret"),
+        None => None,
+    }
+}
+
 /// Sorted kinds of private details in a text shared without changing it.
+/// Check full-length forms because the panel guard cuts its cleaned copy at 8,000 characters.
 pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec<&'static str> {
     let mut found: BTreeSet<_> = post_findings_refs(text, None, &[filters])
         .into_iter()
         .collect();
     let unescaped = unescaped(text);
-    let cleaned = radio_panels::clean(text, usize::MAX);
-    for value in [text, unescaped.as_str(), cleaned.as_str()] {
-        found.extend(voice_ingest::anonymize::text_kinds(value, rules));
+    let mut forms = BTreeSet::new();
+    for form in [text, unescaped.as_str()] {
+        forms.insert(form.to_owned());
+        forms.insert(scrub(form));
+        forms.insert(radio_panels::clean(form, usize::MAX));
+        forms.insert(radio_panels::clean(&scrub(form), usize::MAX));
+        forms.insert(
+            form.chars()
+                .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+                .collect(),
+        );
+    }
+    for value in forms {
+        found.extend(text_findings(&value));
+        found.extend(filter_kind(&value, filters));
+        found.extend(voice_ingest::anonymize::text_kinds(&value, rules));
     }
     found.into_iter().collect()
 }
@@ -174,5 +188,47 @@ mod tests {
         for text in [r"\u0050ebble Freight", "Pebble\u{7}Freight"] {
             assert!(shared_text_findings(text, &filters, &rules).contains(&"your term"));
         }
+    }
+    fn full_length_finding(tail: &str, kind: &str) {
+        let mut member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        member.filters.personal = "hidden family detail".into();
+        let filters = Filters::compile(&member.filters).unwrap();
+        let rules =
+            Rules::from_value(Some(&json!({"terms":["Pebble Freight"]})), Path::new(".")).unwrap();
+        let text = format!("{} {tail}", "z".repeat(8001));
+        assert!(
+            shared_text_findings(&text, &filters, &rules).contains(&kind),
+            "missing {kind}"
+        );
+    }
+
+    #[test]
+    fn shared_text_checks_full_length_control_stripped_email() {
+        full_length_finding("robin\u{7}@pebble.com", "email");
+    }
+
+    #[test]
+    fn shared_text_checks_full_length_cleaned_personal_filter() {
+        full_length_finding("hidden family\u{2028}detail", "private");
+    }
+
+    #[test]
+    fn shared_text_checks_full_length_unescaped_cleaned_personal_filter() {
+        full_length_finding(r"hidden family\u2028detail", "private");
+    }
+
+    #[test]
+    fn shared_text_checks_full_length_unescaped_control_stripped_term() {
+        full_length_finding(r"Peb\u0007ble Freight", "your term");
+    }
+
+    #[test]
+    fn shared_text_keeps_line_breaks_between_short_numbers() {
+        let member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        let filters = Filters::compile(&member.filters).unwrap();
+        let rules = Rules::from_value(None, Path::new(".")).unwrap();
+        assert!(shared_text_findings("Order 1234\n5678 trees", &filters, &rules).is_empty());
     }
 }
