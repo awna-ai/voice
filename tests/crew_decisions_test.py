@@ -5475,6 +5475,277 @@ class Compartments(unittest.TestCase):
                     self.assertEqual(self.c.COMMANDS[args.cmd](m, args), 0)
                 self.c.claude_touched(m, self.h.projects)
 
+    def test_key_producers_matches_plain_codepoint_loop(self):
+        expected = {}
+        for cp in range(0x110000):
+            if 0xd800 <= cp <= 0xdfff:
+                continue
+            char = chr(cp)
+            if char.isascii() and char.isalnum():
+                continue
+            nfd = unicodedata.normalize("NFD", char)
+            if nfd == char and char.casefold() == char:
+                continue
+            key = unicodedata.normalize("NFD", nfd.casefold())
+            units = 2 if cp > 0xffff else 1
+            if key == char or (len(key) == 1 and not key.isascii()
+                               and units == (2 if ord(key) > 0xffff else 1)):
+                continue
+            clusters = self.c.key_clusters(key)
+            covers_ascii = any(ch.isascii() and ch.isalnum() for ch in key)
+            expected.setdefault(clusters[0][0], set()).add((clusters, units, covers_ascii))
+        self.c.key_producers.cache_clear()
+        self.assertEqual(self.c.key_producers(),
+                         {starter: tuple(sorted(entries)) for starter, entries in expected.items()})
+
+    def test_key_producers_normalizes_fewer_than_100000_times(self):
+        self.c.key_producers.cache_clear()
+        original = unicodedata.normalize
+        calls = 0
+        def counted(*args):
+            nonlocal calls
+            calls += 1
+            return original(*args)
+        with patch.object(unicodedata, "normalize", counted):
+            self.c.key_producers()
+        self.assertLess(calls, 100_000)
+
+    def test_fixed_text_is_nonempty_for_a_plain_fence(self):
+        self.assertTrue(hasattr(self.c, "fixed_text"), "fixed_text is missing")
+        self.assertTrue(self.c.fixed_text("garden-club", self.c.FOLDS_TO_ASCII))
+
+    def test_fixed_key_text_is_nonempty_for_a_plain_fence(self):
+        self.assertTrue(hasattr(self.c, "fixed_key_text"), "fixed_key_text is missing")
+        self.assertTrue(self.c.fixed_key_text(self.c.fence_key("garden-club")))
+
+    def test_matcher_shortcuts_preserve_20000_seeded_pairs(self):
+        import random
+        rng = random.Random(87)
+        alphabet = ("a", "s", "k", "f", "i", "l", "t", "-", ".", "/",
+                    "ß", "ſ", "ﬁ", "K", "İ", "é", "e\u0301", "ş")
+        pairs = []
+        for i in range(20_000):
+            fence = "".join(rng.choice(alphabet) for _ in range(rng.randint(2, 12)))
+            if i % 3 == 0:
+                name = "".join(rng.choice("zvx-") for _ in range(rng.randint(2, 20)))
+            else:
+                name = claude_code_spelling(fence, form=rng.choice(("NFC", "NFD", None)))
+                if i % 5 == 0 and name:
+                    at = rng.randrange(len(name))
+                    name = name[:at] + rng.choice("zvx-") + name[at + 1:]
+                if i % 7 == 0 and len(name) > 1:
+                    name = name[:rng.randrange(1, len(name))]
+                name = rng.choice(("", "pre-", "x-")) + name + rng.choice(("", "-tail", "-x"))
+            pairs.append((self.c.fold(self.c.fence_encode(fence)), self.c.fence_key(fence),
+                          self.c.fold(name), self.c.fold_runs((fence,)),
+                          bool(i % 2), bool((i // 2) % 2)))
+
+        def results():
+            self.c.key_in.cache_clear()
+            self.c.dashed_in.cache_clear()
+            return [(self.c.dashed_in(spelling, name, runs),
+                     self.c.key_in(key, name, anchored=anchored, prefix=prefix))
+                    for spelling, key, name, runs, anchored, prefix in pairs]
+
+        actual = results()
+        # create=True lets today's matchers supply the baseline before the helpers exist.
+        with patch.object(self.c, "fixed_text", return_value=(), create=True), \
+                patch.object(self.c, "fixed_key_text", return_value=(), create=True):
+            expected = results()
+        self.c.key_in.cache_clear()
+        self.c.dashed_in.cache_clear()
+        for i, (got, want) in enumerate(zip(actual, expected)):
+            self.assertEqual(got, want, (i, pairs[i]))
+        for matcher in (0, 1):
+            matches = sum(row[matcher] for row in expected)
+            self.assertGreaterEqual(matches, 1_000)
+            self.assertGreaterEqual(len(expected) - matches, 1_000)
+
+    def test_unrelated_folder_takes_zero_matcher_steps(self):
+        name = self.c.fold(claude_code_spelling("~/projects/plot"))
+        for fence in ("~/garden-club", "~/ſecret", "~/straße", "~/café"):
+            with self.subTest(fence=fence):
+                self.config["fenced"] = [fence]
+                c = self.save_config().compartments
+                answer, steps = matcher_steps(
+                    self.c, lambda: self.c.folder_fenced(c, name), "key_in", "dashed_in")
+                self.assertFalse(answer)
+                self.assertEqual(steps, 0)
+
+    def test_folder_fences_keep_plain_and_unicode_matches(self):
+        for fence, typed in (("garden-club", "garden-club"), ("ſecret", "ſecret"),
+                             ("straße", "strasse"), ("café", "café"), ("café", "cafe\u0301")):
+            with self.subTest(fence=fence, typed=typed):
+                self.config["fenced"] = ["~/" + fence]
+                c = self.save_config().compartments
+                self.assertTrue(self.c.folder_fenced(c, self.c.fold(
+                    claude_code_spelling("~/" + typed, form=None))))
+
+    def test_ascii_fence_encodings_equal_the_long_way(self):
+        for path in ("/tmp/garden-club", "/tmp/Az09_ .:/plot", "relative/FiLe-87", "/"):
+            with self.subTest(path=path):
+                folded = "".join(ch if ch.isascii() else ch.casefold()
+                                 for ch in unicodedata.normalize("NFC", path))
+                expected = self.c.fence_encode(path), re.sub(r"[^A-Za-z0-9]", "-", folded)
+                self.c.expanded_fence_encodings.cache_clear()
+                self.assertEqual(self.c.expanded_fence_encodings(path), expected)
+
+    def pending_output(self, m, projects=None):
+        """Run pending in process over this fixture and return its exact output."""
+        args = self.c.parser_for(m, "test").parse_args([
+            "pending", "--projects", str(projects or self.h.projects),
+            "--seen", str(self.h.root / "seen.json")])
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(self.c.cmd_pending(m, args), 0)
+        return output.getvalue()
+
+    def guard_fence(self, stack, roots, forbidden_stat=()):
+        """Reject metadata, listing and open calls within a fixture fence before delegating."""
+        for owner, method in ((os, "lstat"), (os, "stat"), (os, "scandir"), (os, "listdir"),
+                              (builtins, "open"), (io, "open")):
+            original = getattr(owner, method)
+            def guarded(path, *args, _original=original, _method=method, **kwargs):
+                if not isinstance(path, int):
+                    self.assertFalse(any(self.c.under(Path(path), root) for root in roots),
+                                     "looked inside a fence with " + _method)
+                    if _method == "stat":
+                        self.assertNotIn(Path(path), forbidden_stat, "followed a link into a fence")
+                return _original(path, *args, **kwargs)
+            stack.enter_context(patch.object(owner, method, guarded))
+
+    def test_pending_resolves_one_parent_for_three_plain_folders(self):
+        folders = []
+        for name in ("work", "client", "work-site"):
+            folder = self.c.encode("~/projects/" + name)
+            self.h.session(folder, name, asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli"))
+            folders.append(self.h.projects / folder)
+        m = self.save_config()
+        with patch.object(self.c, "safe_resolve", wraps=self.c.safe_resolve) as resolved:
+            output = self.pending_output(m)
+        self.assertEqual({json.loads(line)["id"] for line in output.splitlines()},
+                         {name + ":t" for name in ("work", "client", "work-site")})
+        paths = [call.args[1] for call in resolved.call_args_list]
+        self.assertEqual(paths.count(self.h.projects), 1)
+        self.assertTrue(all(folder not in paths for folder in folders), "resolved a passing plain folder")
+
+    def test_pending_follows_plain_folder_link_but_never_a_fenced_target(self):
+        self.h.projects.mkdir()
+        plain = self.h.root / "plain-target"
+        secret = self.h.root / "secret-target"
+        for root in (plain, secret):
+            root.mkdir()
+            (root / "recent.jsonl").write_text(json.dumps(
+                asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")) + "\n")
+        link = self.h.projects / self.c.encode("~/projects/work")
+        self.config["fenced"] = [str(secret)]
+        for target, expected in ((plain, ["recent:t"]), (secret, [])):
+            with self.subTest(fenced=target == secret):
+                link.symlink_to(target, target_is_directory=True)
+                os.utime(link, (1, 1), follow_symlinks=False)
+                m = self.save_config()
+                with ExitStack() as stack:
+                    self.guard_fence(stack, (secret, secret.resolve()),
+                                          (link, self.h.projects.resolve() / link.name) if not expected else ())
+                    output = self.pending_output(m)
+                self.assertEqual([json.loads(line)["id"] for line in output.splitlines()], expected)
+                link.unlink()
+                (self.h.root / "seen.json").unlink(missing_ok=True)
+
+    def test_pending_linked_parent_checks_real_folder_fence_before_looking(self):
+        real_parent = self.h.root.resolve() / "transcript-store"
+        hidden = real_parent / "zzvault"
+        hidden.mkdir(parents=True)
+        (hidden / "recent.jsonl").write_text(json.dumps(
+            asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")) + "\n")
+        self.h.projects.symlink_to(real_parent, target_is_directory=True)
+        self.config["fenced"] = [str(hidden)]
+        m = self.save_config()
+        listed = self.h.projects / hidden.name
+        self.assertFalse(self.c.folder_fenced(m.compartments, listed.name))
+        with ExitStack() as stack:
+            self.guard_fence(stack, (hidden, listed))
+            output = self.pending_output(m)
+        self.assertEqual(output, "")
+        self.assertFalse((self.h.root / "seen.json").exists())
+
+    def test_pending_attended_session_parses_only_the_start(self):
+        records = [{"type": "system", "entrypoint": "cli"},
+                   asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")]
+        self.h.session(self.c.encode("~/projects/work"), "attended", *records)
+        m = self.save_config()
+        original = json.loads
+        parsed = []
+        def counted(line, *args, **kwargs):
+            value = original(line, *args, **kwargs)
+            parsed.append(value)
+            return value
+        with patch.object(self.c.json, "loads", counted):
+            output = self.pending_output(m)
+        self.assertEqual(output, "")
+        self.assertNotIn(records[1], parsed, "parsed after an attended entrypoint")
+
+    def test_pending_headless_without_asks_parses_fewer_than_ten_lines(self):
+        records = [{"type": "system", "entrypoint": "sdk-cli"}]
+        records += [said("2026-12-25T00:00:00Z", "The queue is ready.") for _ in range(199)]
+        self.h.session(self.c.encode("~/projects/work"), "quiet", *records)
+        m = self.save_config()
+        with patch.object(self.c.json, "loads", wraps=json.loads) as parsed:
+            output = self.pending_output(m)
+        self.assertEqual(output, "")
+        self.assertLess(parsed.call_count, 10)
+
+    def test_pending_tool_name_in_text_is_not_an_ask(self):
+        self.h.session(self.c.encode("~/projects/work"), "mention",
+                       {"type": "system", "entrypoint": "sdk-cli"},
+                       said("2026-12-25T00:00:00Z", "AskUserQuestion and mcp__ccd_turn__wrap_up are tool names."))
+        self.assertEqual(self.pending_output(self.save_config()), "")
+
+    def test_pending_prints_only_the_open_ask_and_keeps_seen_bytes(self):
+        self.h.session(self.c.encode("~/projects/work"), "mixed",
+                       asking("2026-12-25T00:00:00Z", "answered", "Which queue?", "sdk-cli"),
+                       {"type": "user", "message": {"content": [
+                           {"type": "tool_result", "tool_use_id": "answered", "content": "a"}]}},
+                       asking("2026-12-25T00:01:00Z", "open", "Which order?", "sdk-cli"))
+        m = self.save_config()
+        output = self.pending_output(m)
+        self.assertEqual(output, json.dumps({
+            "kind": "ask", "tool_id": "open", "when": "2026-12-25T00:01:00Z",
+            "question": "Which order?", "options": ["a", "b"], "session": "mixed",
+            "project": "work", "id": "mixed:open", "compartment": "work"}, ensure_ascii=False) + "\n")
+        self.assertEqual((self.h.root / "seen.json").read_bytes(), b'[["work", "mixed:open"]]')
+        self.assertEqual(self.pending_output(m), "")
+
+    def test_pending_wrap_up_asks_keep_later_reply_semantics(self):
+        for answered in (False, True):
+            with self.subTest(answered=answered):
+                wrap = {"type": "assistant", "timestamp": "2026-12-25T00:00:00Z", "entrypoint": "sdk-cli",
+                        "message": {"content": [{"type": "tool_use", "name": "mcp__ccd_turn__wrap_up",
+                            "id": "wrap", "input": {"ask": "Which queue?", "actions": [{"label": "Keep it"}]}}]}}
+                records = [wrap] + ([said("2026-12-25T00:01:00Z", "Keep the queue.")] if answered else [])
+                self.h.session(self.c.encode("~/projects/work"), "closing", *records)
+                output = self.pending_output(self.save_config())
+                self.assertEqual([json.loads(line)["id"] for line in output.splitlines()],
+                                 [] if answered else ["closing:wrap"])
+                (self.h.root / "seen.json").unlink(missing_ok=True)
+
+    def test_pending_unicode_line_breaks_match_read_session(self):
+        for separator in ("\u2028", "\u0085"):
+            with self.subTest(separator=repr(separator)):
+                folder = self.c.encode("~/projects/work")
+                self.h.session(folder, "breaks")
+                path = self.h.projects / folder / "breaks.jsonl"
+                broken = asking("2026-12-25T00:00:00Z", "broken", "Which" + separator + "queue?", "sdk-cli")
+                valid = asking("2026-12-25T00:01:00Z", "valid", "Which order?", "sdk-cli")
+                path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in (
+                    {"type": "system", "entrypoint": "sdk-cli"}, broken, valid)) + "\n")
+                expected = self.c.open_asks(self.c.read_session(path))
+                self.assertEqual([ask["tool_id"] for ask in expected], ["valid"])
+                output = self.pending_output(self.save_config())
+                rows = [json.loads(line) for line in output.splitlines()]
+                self.assertEqual([{key: row[key] for key in expected[0]} for row in rows], expected)
+                (self.h.root / "seen.json").unlink(missing_ok=True)
+
     def test_pending_checks_no_old_file_in_a_folder_that_passed(self):
         old = []
         for name in ("work", "client", "work-site"):
