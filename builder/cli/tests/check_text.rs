@@ -747,6 +747,8 @@ fn long_help_names_simplified_copies_and_their_limits() {
     let help = String::from_utf8(output.stdout).unwrap();
     let missing: Vec<_> = [
         "An allowed phrase on the person's list is skipped by that list's own checks",
+        "and by the checks for keys, ticket ids and private addresses that run with them",
+        "a check that was stopped did not finish, so its text is not clean",
         "The member's filters and Voice's other checks can still report it",
         "a simplified copy that changes the phrase",
         "or in the simplified copies of it that Voice also reads",
@@ -761,7 +763,7 @@ fn long_help_names_simplified_copies_and_their_limits() {
         "A listed phrase can still be missed when several of these are combined",
         "when a mark is inside a word or beside a number",
         "when the pattern has a mark of its own",
-        "x-ray/results and **x**-ray results are not found for x-ray results",
+        "x-ray/results and **x**-ray results are not found for the pattern x-ray results",
         "A word broken without a hyphen, a different spelling or HTML between the words is not found",
         "Email addresses, keys and numbers are found only as they are normally written",
         "(202)555-0147 and 202/555/0147 are not found",

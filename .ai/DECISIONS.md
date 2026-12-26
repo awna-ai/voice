@@ -961,8 +961,9 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
   results`) can still get past. Seven checks each found one more, so another copy isn't the answer. The general fix is to let
   the patterns allow formatting between their words, once for every reader of them (VF91). A caller that needs more now
   adds the model check or asks the person.
-- **An allowed phrase only quiets the list it is on.** The member's filters and Voice's other checks can still report it, and so
-  can a copy that changes it, so a text that was fine may be refused. The reverse has one known case, on `main` before this:
+- **An allowed phrase quiets the person's list and the built-in checks that run with it** (keys, ticket ids, private hosts
+  and addresses), as in `voice anonymize`. The member's filters and the panel guard's checks (email, path, some phones and
+  keys) never read the allowed list, and a copy can change the phrase, so a text that was fine may be refused. The reverse has one known case, on `main` before this:
   an allowed phrase can hide a longer one that overlaps it when one pattern matches both (VF92).
 - **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A
   caller that is fine with Voice's own checks alone accepts 5 on purpose; `"anonymizer": {}` says there is nothing to list.

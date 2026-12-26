@@ -30,7 +30,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
   `.ai/DECISIONS.md`, under this date.
 - **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 7 (the repeat passes) and
-  8 (V1's own probe) and 9 (the seventh Verifier pass).
+  8 (V1's own probe), 9 (the seventh Verifier pass) and 10 (wording, V1 directly).
   The review and the first pass read `e1e7f1bf` and `e8161c33`, the same commits before the rebase onto VF90.
 - **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-9.md`.
 - **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
@@ -66,6 +66,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   are missed, so the help promised too much. Fix-up 9 closes the wrap in code and makes the help say what is true: the copies
   undo common formatting and can be got past. **Why not one more copy:** seven checks each found one more combination.
   The general fix, in the patterns and not the text, is VF91's, with every case found here on its card.
+- **Verifier, eighth pass** (Opus, on `2bc177ea`): FAIL on one false sentence and nothing in the code: about 12,350 inputs, no
+  listed formatting missed, no loss, no leak. The decision said an allowed phrase quiets only its own list; it also quiets the
+  built-in checks that run with it. Fix-up 10 corrects that sentence and the help, and tells a caller about the slowest text.
 - **Accepted, so exit 0 does not cover it.** A pattern with a `#`, `/`, `\`, `-` or `_` of its own, when one of those marks
   stands where it has a space (`x-ray/results`), or when markup touches that mark (`**x**-ray results`, `c\# lessons`), or when
   its own mark is `*`, `|`, `~`, `>` or a backtick and markup is added anywhere in it. A mark between two digits (`plan 9/2024`). Against the member's filters and the person's own patterns: two hidden characters that Voice treats
@@ -83,7 +86,8 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Left for VF92** (https://trello.com/c/LaB7B0l1): an allowed phrase can hide a longer hit of the same pattern that overlaps it (`mask` in `scan.rs`), on `main`
   before this and shared by `voice anonymize`.
 - **Compared with the older builds:** 1,500 random disguises of 18 phrases, then 900 and 600 with the person's own
-  patterns added: nothing that `61b77967`, `8cad65c6`, fix-up 7 or fix-up 8 found was lost. The slowest 64 KiB text took 4.8 seconds in a debug build, and 8.9 in the Verifier's on a busy machine.
+  patterns added: nothing that `61b77967`, `8cad65c6`, fix-up 7 or fix-up 8 found was lost. A 64 KiB text takes 0.04 seconds in a release build. The slowest one found (hidden characters,
+  escapes, curly marks and wraps mixed) takes 4.9, and up to 90 in a debug build on a busy machine, so a caller needs a time limit.
 - **One kind for each filter reading:** a text with both a personal and a secret phrase can be reported as `secret` alone,
   because the member's filters give one answer for a text, as in the panel guard. The exit is 3 either way.
 - **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's own tests, the fake model server's
