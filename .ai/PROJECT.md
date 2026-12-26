@@ -9,7 +9,7 @@ member and no real person's data.
 | --- | --- | --- |
 | `crew/_template/` | Member template, filled by `bootstrap/install.sh --name <Name>` | `tests/crew_install_test.sh` |
 | `bootstrap/` | The guided build (`PROMPT.md`) and its installer | `tests/crew_install_test.sh` |
-| `scripts/ci-local.sh` | The gate: `--tier full` (default) runs everything; `--tier touched` runs the changed crates and their dependents plus the repo-wide scans, and falls back to full for anything it can't map; `--list` prints the steps | `tests/ci_local_test.sh` |
+| `scripts/ci-local.sh` | The gate: `--tier full` (default) runs everything; `--tier touched` runs the changed crates and their dependents plus the repo-wide scans, and falls back to full for anything it can't map; `--list` prints the steps. When a checkout of `ai-personas` (a private repo that uses `scripts/crew_decisions.py`) is beside this one, or `AI_PERSONAS_DIR` names it, it also runs that repo's tests; otherwise it prints a line saying it skipped them | `tests/ci_local_test.sh` |
 | `scripts/verify-main.sh` | Checks the remote's `main` with the full gate, moves `refs/green/main` on a pass, reruns a red once, and freezes releases with `refs/green/frozen` on a second red | `tests/verify_main_test.sh` |
 | `scripts/release-check.sh` | Refuses a release of a commit that is not green, or any release while frozen | `tests/verify_main_test.sh` |
 | `scripts/crew_decisions.py` | Mine, split, tally, label, score, record, privacy-check | `tests/crew_*_test.py` |

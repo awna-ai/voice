@@ -97,6 +97,23 @@ keystore_steps() {
     fi
   done
 }
+# ai-personas imports the crew scripts, so changes here must pass its tests too.
+personas_tests() {
+  VOICE_DIR=$PWD bash "$personas_dir/scripts/ci.sh"
+}
+personas_steps() {
+  local common_dir
+  personas_dir=${AI_PERSONAS_DIR:-}
+  if [ -z "$personas_dir" ]; then
+    common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+    personas_dir=$(dirname "$(dirname "$common_dir")")/ai-personas
+  fi
+  if [ -f "$personas_dir/scripts/ci.sh" ]; then
+    add 'ai-personas: bash scripts/ci.sh' personas_tests
+  else
+    note "ci-local: no ai-personas checkout at $personas_dir, skipping its tests (set AI_PERSONAS_DIR to run them)"
+  fi
+}
 screens_steps() {
   if command -v pnpm >/dev/null 2>&1; then
     # --list must not execute pnpm, even for --version. Apply its gate only on runs.
@@ -129,6 +146,7 @@ crates=()
 python_picked=' '
 shell_picked=' '
 screens=false
+personas=false
 pick() { picked[${#picked[@]}]=$1; }
 fallback() {
   note "ci-local: can't tell what changed ($1), running the full gate"
@@ -191,7 +209,8 @@ map_path() {
     docs/examples/*) pick voice-agent ;;
     # Rust parity tests and the installer read the shared crew Python tools/fixtures.
     scripts/crew_*.py|tests/crew_*.py)
-      pick voice-core; python_picked=" $python_suites "; shell_picked+='crew_install ' ;;
+      pick voice-core; python_picked=" $python_suites "; shell_picked+='crew_install '
+      case "$path" in scripts/crew_*.py) personas=true ;; esac ;;
     # Python suites read the scripts; the crew installer test copies scripts/.
     scripts/*.py) python_picked=" $python_suites "; shell_picked+='crew_install ' ;;
     # Python suites import one another; the crew installer test copies scripts/, not tests/.
@@ -299,6 +318,7 @@ if [ "$tier" = full ]; then
   else
     cargo_missing
   fi
+  personas_steps
   screens_steps
 else
   # Repo-wide scans always run: shellcheck, the drift guard, fmt, feature trees, generated types.
@@ -332,6 +352,7 @@ else
   else
     cargo_missing
   fi
+  if $personas; then personas_steps; fi
   if $screens; then screens_steps; fi
 fi
 
