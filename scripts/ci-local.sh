@@ -99,6 +99,12 @@ keystore_steps() {
 }
 # ai-personas imports the crew scripts, so changes here must pass its tests too.
 personas_tests() {
+  local commit changes
+  commit=$(git -C "$personas_dir" rev-parse --short HEAD 2>/dev/null) || commit='an unknown commit'
+  if changes=$(git -C "$personas_dir" status --porcelain 2>/dev/null) && [ -n "$changes" ]; then
+    commit="$commit, with uncommitted changes"
+  fi
+  echo "ci-local: ai-personas at $commit"
   VOICE_DIR=$PWD bash "$personas_dir/scripts/ci.sh"
 }
 personas_steps() {
@@ -108,10 +114,10 @@ personas_steps() {
     common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
     personas_dir=$(dirname "$(dirname "$common_dir")")/ai-personas
   fi
-  if [ -f "$personas_dir/scripts/ci.sh" ]; then
+  if [ -f "$personas_dir/scripts/ci.sh" ] && [ -O "$personas_dir" ] && [ -O "$personas_dir/scripts/ci.sh" ]; then
     add 'ai-personas: bash scripts/ci.sh' personas_tests
   else
-    note "ci-local: no ai-personas checkout at $personas_dir, skipping its tests (set AI_PERSONAS_DIR to run them)"
+    note "ci-local: no ai-personas checkout of yours at $personas_dir, skipping its tests (set AI_PERSONAS_DIR to run them)"
   fi
 }
 screens_steps() {

@@ -105,3 +105,31 @@ commit. Touch no other file. No real person's name, handle or path anywhere.
    runs that repo's tests; otherwise it prints a line saying it skipped them``. On one line, as a table row needs.
 
 Run `bash tests/ci_local_test.sh` and the two-file shellcheck again. Touch nothing else, and don't commit.
+
+## Fix-up 2 (the Verifier and the security review)
+
+Files: `scripts/ci-local.sh`, `tests/ci_local_test.sh`, `.ai/SECURITY.md`. Write each test first and see it fail.
+
+1. **Only the user's own checkout runs.** Someone else's folder beside a clone in a shared place must not run. In
+   `personas_steps`, the step is added only when `$personas_dir/scripts/ci.sh` is a file and both `$personas_dir` and that
+   file are owned by the user (`[ -O … ]`). Otherwise the note, now worded:
+   `ci-local: no ai-personas checkout of yours at <personas_dir>, skipping its tests (set AI_PERSONAS_DIR to run them)`.
+   Test, as case 9: `AI_PERSONAS_DIR` names a folder whose `scripts/ci.sh` is a symlink to `/bin/ls` (a file root owns).
+   The gate exits 0, runs nothing there, and prints that note once. Skip the case with a printed line when `id -u` is 0.
+2. **Say what was judged.** `personas_tests` first prints one line to stdout, because the checkout is used as it stands:
+   `ci-local: ai-personas at <short sha>`, plus `, with uncommitted changes` when
+   `git -C "$personas_dir" status --porcelain` prints anything. When the folder is not a git checkout, the line is
+   `ci-local: ai-personas at an unknown commit`, and git's own error is not shown. A failing git call must never end the gate here. Test:
+   cases 1 and 4 have plain folders, so assert the unknown line in case 1. For case 4 make `$tmp/named` a git repo with one
+   commit: assert the short sha line, then add an untracked file and assert the longer line in a second run.
+   `$tmp` is not inside a git checkout; keep it so.
+3. **The vacuous half of case 7.** For `scripts/slack_mine.py` and `tests/crew_decisions_test.py`, also list with
+   `AI_PERSONAS_DIR="$tmp/no-personas"` and assert there is no skip note. For `scripts/crew_decisions.py`, with the same
+   missing folder, assert the note is printed once.
+4. `.ai/SECURITY.md`: one row at the end of the *Controls* table. Risk: the gate runs a script from outside this
+   repo. Control: `scripts/ci-local.sh` runs only `scripts/ci.sh` in the `ai-personas` checkout that `AI_PERSONAS_DIR` names or
+   that sits beside the main checkout, only when the user owns the folder and the script, and prints the commit it
+   ran and whether it had uncommitted changes. Its output can hold private text, so it stays in the local log and is never
+   quoted in this repo. Proven how: `tests/ci_local_test.sh`.
+
+Run `bash tests/ci_local_test.sh` and the two-file shellcheck again. Touch nothing else, and don't commit.

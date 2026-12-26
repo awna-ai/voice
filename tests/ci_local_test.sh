@@ -269,6 +269,8 @@ gate_on Darwin
 [ "$(grep -Fxc "personas beside $beside_voice" "$CI_LOCAL_MARKER")" = 1 ] || fail 'ai-personas case 1: sibling did not run exactly once with this checkout'
 grep -Fx "$personas_label" "$tmp/out" >/dev/null || fail 'ai-personas case 1: missing label'
 if grep -F 'ci-local: no ai-personas checkout' "$tmp/err"; then fail 'ai-personas case 1: unexpected skip note'; fi
+grep -Fx 'ci-local: ai-personas at an unknown commit' "$tmp/out" >/dev/null || fail 'ai-personas case 1: missing unknown commit line'
+if grep -F 'fatal:' "$tmp/err"; then fail 'ai-personas case 1: git error leaked'; fi
 
 linked_voice=$(cd "$tmp/linked" && pwd -P)
 cd "$linked_voice"
@@ -283,16 +285,29 @@ CI_PERSONAS_EXIT=3 gate_on Darwin
 [ "$status" = 3 ] || fail "ai-personas case 3: expected exit 3, got $status"
 if grep -Fx 'ci-local: all passed' "$tmp/out"; then fail 'ai-personas case 3: failure reported as passed'; fi
 
+git -C "$tmp/named" init -q
+(
+  cd "$tmp/named"
+  git add scripts/ci.sh
+  commit personas
+)
+personas_sha=$(git -C "$tmp/named" rev-parse --short HEAD)
 AI_PERSONAS_DIR="$tmp/named" gate_on Darwin
 [ "$status" = 0 ] || fail "ai-personas case 4: expected exit 0, got $status"
 [ "$(grep -Fxc "personas named $beside_voice" "$CI_LOCAL_MARKER")" = 1 ] || fail 'ai-personas case 4: named checkout did not run exactly once'
 if grep -F 'personas beside ' "$CI_LOCAL_MARKER"; then fail 'ai-personas case 4: sibling ran despite override'; fi
+grep -Fx "ci-local: ai-personas at $personas_sha" "$tmp/out" >/dev/null || fail 'ai-personas case 4: missing clean commit line'
+printf 'untracked\n' > "$tmp/named/untracked.txt"
+AI_PERSONAS_DIR="$tmp/named" gate_on Darwin
+[ "$status" = 0 ] || fail "ai-personas case 4 dirty: expected exit 0, got $status"
+[ "$(grep -Fxc "personas named $beside_voice" "$CI_LOCAL_MARKER")" = 1 ] || fail 'ai-personas case 4 dirty: named checkout did not run exactly once'
+grep -Fx "ci-local: ai-personas at $personas_sha, with uncommitted changes" "$tmp/out" >/dev/null || fail 'ai-personas case 4 dirty: missing uncommitted changes line'
 
 AI_PERSONAS_DIR="$tmp/no-personas" gate_on Darwin
 [ "$status" = 0 ] || fail "ai-personas case 5: expected exit 0, got $status"
 grep -Fx 'ci-local: all passed' "$tmp/out" >/dev/null || fail 'ai-personas case 5: gate did not finish'
 if grep -F 'personas ' "$CI_LOCAL_MARKER"; then fail 'ai-personas case 5: missing checkout ran'; fi
-personas_skip="ci-local: no ai-personas checkout at $tmp/no-personas, skipping its tests (set AI_PERSONAS_DIR to run them)"
+personas_skip="ci-local: no ai-personas checkout of yours at $tmp/no-personas, skipping its tests (set AI_PERSONAS_DIR to run them)"
 [ "$(grep -Fxc "$personas_skip" "$tmp/err")" = 1 ] || fail 'ai-personas case 5: exact skip note not printed once'
 
 gate_on Darwin --list
@@ -307,10 +322,22 @@ if [ -n "$real_cargo" ]; then
   [ "$last_cargo" -lt "$personas_line" ] && [ "$personas_line" -lt "$first_pnpm" ] || fail 'ai-personas case 8: label must follow cargo and precede pnpm'
 fi
 
+if [ "$(id -u)" = 0 ]; then
+  echo 'ci_local_test: ai-personas case 9 skipped as root'
+else
+  mkdir -p "$tmp/not-owned/scripts"
+  ln -s /bin/ls "$tmp/not-owned/scripts/ci.sh"
+  AI_PERSONAS_DIR="$tmp/not-owned" gate_on Darwin
+  [ "$status" = 0 ] || fail "ai-personas case 9: expected exit 0, got $status"
+  if grep -Fx "$personas_label" "$tmp/out"; then fail 'ai-personas case 9: script owned by someone else ran'; fi
+  if grep -F 'personas ' "$CI_LOCAL_MARKER"; then fail 'ai-personas case 9: checkout ran'; fi
+  personas_unowned_skip="ci-local: no ai-personas checkout of yours at $tmp/not-owned, skipping its tests (set AI_PERSONAS_DIR to run them)"
+  [ "$(grep -Fxc "$personas_unowned_skip" "$tmp/err")" = 1 ] || fail 'ai-personas case 9: exact skip note not printed once'
+fi
+
 for path in scripts/crew_decisions.py scripts/slack_mine.py tests/crew_decisions_test.py; do
   change "$path" '#'
   gate_on Darwin --tier touched --base HEAD~1 --list
-  reset
   [ "$status" = 0 ] || fail "ai-personas case 7 ($path): expected exit 0, got $status"
   [ ! -s "$CI_LOCAL_MARKER" ] || fail "ai-personas case 7 ($path): list ran a step"
   case "$path" in
@@ -320,6 +347,17 @@ for path in scripts/crew_decisions.py scripts/slack_mine.py tests/crew_decisions
       if grep -Fx "$personas_label" "$tmp/out"; then fail "ai-personas case 7 ($path): unexpected label"; fi ;;
   esac
   if grep -F 'ci-local: no ai-personas checkout' "$tmp/err"; then fail "ai-personas case 7 ($path): unexpected skip note"; fi
+  AI_PERSONAS_DIR="$tmp/no-personas" gate_on Darwin --tier touched --base HEAD~1 --list
+  [ "$status" = 0 ] || fail "ai-personas case 7 missing ($path): expected exit 0, got $status"
+  [ ! -s "$CI_LOCAL_MARKER" ] || fail "ai-personas case 7 missing ($path): list ran a step"
+  if grep -Fx "$personas_label" "$tmp/out"; then fail "ai-personas case 7 missing ($path): unexpected label"; fi
+  case "$path" in
+    scripts/crew_*.py)
+      [ "$(grep -Fxc "$personas_skip" "$tmp/err")" = 1 ] || fail "ai-personas case 7 missing ($path): exact skip note not printed once" ;;
+    *)
+      if grep -F 'ci-local: no ai-personas checkout' "$tmp/err"; then fail "ai-personas case 7 missing ($path): unexpected skip note"; fi ;;
+  esac
+  reset
 done
 echo 'ci_local_test: ai-personas run, failure and skip passed'
 cd "$tmp/wt"
