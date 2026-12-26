@@ -2,6 +2,32 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF92: an allowed phrase no longer hides a private match that overlaps it (2026-12-26, lane: V2)
+
+- **What:** `maple orchard|orchard budget` with `maple orchard` allowed read `maple orchard budget` as clean. A match that one
+  allowed phrase holds is now looked into again: from each character start in it, and from its end, for the longest match
+  there. A match is quiet only when ONE allowed phrase holds all of it. The rule is in `.ai/DECISIONS.md`.
+- **Who:** Mimi's runner 2, run `awna-work/2026-12-26T125606-0500-r2` (its commits say V1), finished in run
+  `awna-work/2026-12-26T150111-0500-r2`. Codex wrote it from `VF92-allowed-overlap.md` and `VF92-fixup-1.md`.
+- **Commits:** the change, the decision, fix-up 1, this record.
+- **Where:** `anonymize/overlap.rs` is new (`Allowed`, `Pattern`); `scan.rs` puts back only what reaches past, with the one
+  character on each side that `\b` and `\B` look at; the built-in checks apply their exemptions after the search; an unbounded term is
+  searched from every start. `voice check-text`, `voice anonymize` and the panel guard's `pattern_kind` share it.
+- **Dependency:** `regex-automata` `=0.4.18` (MIT or Apache-2.0) is now named directly. It is `regex`'s own engine, by the same authors, and
+  `Cargo.lock` already held that version, so nothing new is downloaded. Why: `regex` can't return the longest match.
+- **Red, then green:** the card's case and each form in the brief. Ten mutants, all killed; one lived until a test with a later
+  allowed phrase was added.
+- **Security review** (Sonnet, on the change before fix-up 1): nothing critical, high or medium, two low. An exempt address
+  (`a@example.com`) hides a real one that overlaps it where no allowed phrase is involved; older than this, and VF93's
+  (https://trello.com/c/wPWPXBAJ). A `.*` pattern on one very long line is quadratic, below; accepted.
+- **Verifier** (Fable, on `5e70b131`): FAIL, rightly. `maple|\b|-orchard-` with `maple-orchard` allowed read `maple-orchard-` as
+  clean, because `find_iter` drops an empty match that touches the match before it. Fix-up 1 looks at a held match's end too.
+- **Compared with the build before:** 180,000 random cases, three seeds, against a slow search in Python: nothing found before was lost, and
+  nothing missed or added. Some texts that are refused either way now name one kind fewer, or one more.
+- **Time** (release build, measured): 957 KiB with 500 patterns takes 2.1 seconds, as before; many emails or allowed phrases on
+  one line are much faster (999 KiB of emails: 9.2 seconds, now 0.1). The slow case is the person's own `.*` pattern beside an
+  allowed phrase repeated on one line: 0.09 seconds at 63 KiB, 5.4 at 511 KiB (0.6 before). `voice check-text` stops at 64 KiB.
+
 ## VF90: the zero-matcher-steps test no longer fails by chance (2026-12-26, lane: V2)
 
 - **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-26T075900-0500-r2`. Codex wrote the change from
