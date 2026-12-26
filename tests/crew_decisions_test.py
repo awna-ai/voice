@@ -5522,7 +5522,7 @@ class Compartments(unittest.TestCase):
         import random
         rng = random.Random(87)
         alphabet = ("a", "s", "k", "f", "i", "l", "t", "-", ".", "/",
-                    "ß", "ſ", "ﬁ", "K", "İ", "é", "e\u0301", "ş")
+                    "ß", "ſ", "ﬁ", "K", "İ", "é", "e\u0301", "ş", "ﬀ", "t\u0301")
         pairs = []
         for i in range(20_000):
             fence = "".join(rng.choice(alphabet) for _ in range(rng.randint(2, 12)))
@@ -5546,6 +5546,12 @@ class Compartments(unittest.TestCase):
             return [(self.c.dashed_in(spelling, name, runs),
                      self.c.key_in(key, name, anchored=anchored, prefix=prefix))
                     for spelling, key, name, runs, anchored, prefix in pairs]
+
+        # Overlapping folds and a mark between letters must not create a fixed run.
+        for fence, name in (("fff", "fﬀ"), ("at\u0301b", "at-b")):
+            pairs.append((self.c.fold(self.c.fence_encode(fence)), self.c.fence_key(fence),
+                          self.c.fold(claude_code_spelling(name, form=None)),
+                          self.c.fold_runs((fence,)), False, False))
 
         actual = results()
         # create=True lets today's matchers supply the baseline before the helpers exist.
@@ -5669,10 +5675,70 @@ class Compartments(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertFalse((self.h.root / "seen.json").exists())
 
+    def test_pending_retargeted_parent_never_lists_the_fence(self):
+        real_parent = self.h.root.resolve() / "transcript-store"
+        secret = self.h.root.resolve() / "secret-store"
+        folder = self.c.encode("~/projects/work")
+        for root in (real_parent, secret):
+            (root / folder).mkdir(parents=True)
+            (root / folder / "recent.jsonl").write_text(json.dumps(
+                asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")) + "\n")
+        self.h.projects.symlink_to(real_parent, target_is_directory=True)
+        self.config["fenced"] = [str(secret)]
+        m = self.save_config()
+        original = self.c.transcript_place
+        placed = []
+        def retarget(*args, **kwargs):
+            answer = original(*args, **kwargs)
+            placed.append(answer)
+            self.h.projects.unlink()
+            self.h.projects.symlink_to(secret, target_is_directory=True)
+            return answer
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(self.c, "transcript_place", retarget))
+            self.guard_fence(stack, (secret, self.h.projects / folder))
+            output = self.pending_output(m)
+        self.assertEqual(len(placed), 1)
+        self.assertEqual(output, "")
+        self.assertFalse((self.h.root / "seen.json").exists())
+
+    def test_transcript_place_with_parent_keeps_a_vanished_folder(self):
+        self.h.projects.mkdir()
+        folder = self.h.projects / self.c.encode("~/projects/work")
+        folder.mkdir()
+        m = self.save_config()
+        real_parent = self.h.projects.resolve()
+        folder.rmdir()
+        self.assertEqual(self.c.transcript_place(m, folder, real_parent, os.getcwd()),
+                         ("work", real_parent / folder.name))
+
+    def test_pending_real_projects_path_keeps_a_fence_through_a_followed_link(self):
+        home = self.h.root / "home"
+        real_parent = home.resolve() / "transcript-store"
+        folder = self.c.encode("~/projects/work")
+        hidden = real_parent / folder
+        hidden.mkdir(parents=True)
+        (hidden / "recent.jsonl").write_text(json.dumps(
+            asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")) + "\n")
+        (home / "p2").symlink_to(real_parent, target_is_directory=True)
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.config["follow"] = ["~/p2"]
+            self.config["fenced"] = ["~/p2/" + folder]
+            m = self.save_config()
+            with ExitStack() as stack:
+                self.guard_fence(stack, (hidden, home / "p2" / folder))
+                output = self.pending_output(m, real_parent)
+        self.assertEqual(output, "")
+        self.assertFalse((self.h.root / "seen.json").exists())
+
     def test_pending_attended_session_parses_only_the_start(self):
         records = [{"type": "system", "entrypoint": "cli"},
                    asking("2026-12-25T00:00:00Z", "t", "Which queue?", "sdk-cli")]
-        self.h.session(self.c.encode("~/projects/work"), "attended", *records)
+        records += [said("2026-12-25T00:00:00Z", "The queue is ready. " * 100) for _ in range(1000)]
+        folder = self.c.encode("~/projects/work")
+        self.h.session(folder, "attended", *records)
+        path = self.h.projects / folder / "attended.jsonl"
+        size = path.stat().st_size
         m = self.save_config()
         original = json.loads
         parsed = []
@@ -5680,14 +5746,28 @@ class Compartments(unittest.TestCase):
             value = original(line, *args, **kwargs)
             parsed.append(value)
             return value
-        with patch.object(self.c.json, "loads", counted):
+        from contextlib import contextmanager
+        original_open = Path.open
+        positions = []
+        @contextmanager
+        def tracked_open(target, *args, **kwargs):
+            with original_open(target, *args, **kwargs) as stream:
+                try:
+                    yield stream
+                finally:
+                    if target == path:
+                        positions.append(stream.buffer.tell())
+        with patch.object(self.c.json, "loads", counted), patch.object(Path, "open", tracked_open):
             output = self.pending_output(m)
         self.assertEqual(output, "")
         self.assertNotIn(records[1], parsed, "parsed after an attended entrypoint")
+        self.assertEqual(len(positions), 1)
+        self.assertLess(positions[0], size // 2, "read the rest of an attended session")
 
     def test_pending_headless_without_asks_parses_fewer_than_ten_lines(self):
         records = [{"type": "system", "entrypoint": "sdk-cli"}]
         records += [said("2026-12-25T00:00:00Z", "The queue is ready.") for _ in range(199)]
+        records[100] = said("2026-12-25T00:00:00Z", "AskUserQuestion is a tool name.")
         self.h.session(self.c.encode("~/projects/work"), "quiet", *records)
         m = self.save_config()
         with patch.object(self.c.json, "loads", wraps=json.loads) as parsed:

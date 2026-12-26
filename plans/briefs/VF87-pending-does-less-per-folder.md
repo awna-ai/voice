@@ -151,3 +151,36 @@ whole file once at the end with `python3 tests/crew_decisions_test.py` (about 70
    keep the non-empty pieces, once each.
 
 Then run the whole file on both Pythons and `tests/crew_hardening_test.py`. No test is edited.
+
+## Fix-up 2 (after the security review and the mutation checks)
+
+Code, `scripts/crew_decisions.py`:
+
+1. **List the folder that was checked.** `real_parent` is resolved once, but `cmd_pending` still calls `folder.is_dir()` and
+   `folder.glob("*.jsonl")` on the listed path. If the transcripts folder is a link that is pointed into a fence during the
+   call, a folder there is listed. Use `real_folder.is_dir()`, and loop over `sorted(real_folder.glob("*.jsonl"))` with
+   `path = folder / found.name`, so every check and read after that keeps the path as listed. With no map `real_folder` is
+   `folder`, so nothing changes.
+
+Tests, `tests/crew_decisions_test.py` (only tests this branch added may be edited):
+
+2. A test for item 1, red first: the transcripts folder is a link; when the first folder's place is worked out (wrap
+   `transcript_place`), the link is pointed at a fenced folder that holds folders of the same names. Nothing in the fence is listed or
+   looked at (the `guard_fence` helper).
+3. `test_matcher_shortcuts_preserve_20000_seeded_pairs`: add `"ﬀ"` and `"t\u0301"` to the alphabet (`t` with an acute accent has no
+   single character), so it fails when `fixed_text` misses an overlapping run (`fff` typed `fﬀ`), and when
+   `fixed_key_text` joins the letters on either side of a mark. If 20,000 seeded pairs still miss either, add the pair by hand.
+4. `transcript_place` with a parent, for a folder that is gone by the time it is looked at: `(name, real)`, no error.
+5. `test_pending_headless_without_asks_parses_fewer_than_ten_lines`: one of the 199 messages names `AskUserQuestion`. Most real
+   transcripts do.
+6. A fence written through a followed link (`"follow": ["~/p2"]` and `"fenced": ["~/p2/<name>"]`, `~/p2` a link), with
+   `--projects` given by the real path: nothing in the fence is looked at. It must fail when `entry_fenced` checks the resolved
+   path against `lexical_fences` in place of `fenced_forms`.
+7. `test_pending_attended_session_parses_only_the_start`: also hold that the rest of the file is not read, not only not parsed
+   (a file well over the read buffer, and the size `read` returned or the position reached, whichever is simpler to see).
+
+Docstring, `expanded_fence_encodings`: the one-spelling sentence holds for a path that came through `Path`, as its one caller's
+does. Say so in the same sentence.
+
+**Accepted, no change:** a tool name written by hand with a JSON escape (`AskUser\u0051uestion`) is no longer seen. Claude Code
+never writes one, and whoever can edit the transcript can leave the ask out.

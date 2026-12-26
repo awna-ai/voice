@@ -426,7 +426,7 @@ def expanded_fence_encodings(path):
     """fence_encode(path), and the same folded spelling not normalized again. NFC turns ǰ's fold (j plus U+030C)
     back into ǰ, while a cwd typed J̌ keeps two characters; without NFC, ΐ and Ϊ́ spell apart. Any two names APFS
     opens as one folder share at least one of the two (a scan of every cased letter, alone and with one mark).
-    An ASCII path has one spelling, since nothing in it folds or normalizes further."""
+    An ASCII path that came through Path has one spelling, since nothing in it folds or normalizes further."""
     if path.isascii() and not path.startswith("~"):
         spelling = fence_encode(path)
         return spelling, spelling
@@ -3336,9 +3336,11 @@ def cmd_pending(m, args):
         compartment, real_folder = transcript_place(m, folder, real_parent, cwd)
         if compartment == "fenced":
             continue
-        if not folder.is_dir() or m.excluded.search(folder.name):
+        if not real_folder.is_dir() or m.excluded.search(folder.name):
             continue
-        for path in sorted(folder.glob("*.jsonl")):
+        # List the folder that was checked, in case a link on the listed path moves; name each file as listed.
+        for found in sorted(real_folder.glob("*.jsonl")):
+            path = folder / found.name
             if m.compartments is not None and old_regular_file(m.compartments, path, real_folder, cutoff, cwd):
                 continue
             if m.compartments is not None and path_compartment(m.compartments, path, cwd) == "fenced":
