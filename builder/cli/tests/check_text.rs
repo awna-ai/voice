@@ -343,8 +343,24 @@ fn control_characters_are_not_checked() {
 #[test]
 fn json_escaped_control_characters_cannot_hide_a_term() {
     let f = Fixture::new();
-    let input = br"Peb\u0007ble Freight";
-    checked(&f.run(input, false), input, 3, "your term\n", &[]);
+    let cases: Vec<_> = [
+        r"Peb\u0007ble Freight",
+        r"Peb\bble Freight",
+        r"Peb\fble Freight",
+    ]
+    .into_iter()
+    .map(|input| (input, f.run(input.as_bytes(), false)))
+    .collect();
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 3]
+    );
+    for (input, output) in cases {
+        checked(&output, input.as_bytes(), 3, "your term\n", &[]);
+    }
 }
 
 #[test]
@@ -356,6 +372,11 @@ fn combined_json_escaped_hidden_characters_cannot_hide_a_personal_filter() {
             r"hidden fam\u0007\u200bily detail",
             r"hidden fam\u007f\u00adily detail",
             r"hidden family\u2028det\u0007ail",
+            r"hidden\u200bfam\u0007ily detail",
+            r"hidden fam\u0007ily\u200bdetail",
+            r"hidden\u200bfam\u00adily detail",
+            r"hidden fam\bily detail",
+            r"hidden fam\fily detail",
         ] {
             let input = format!("{} {tail}", "z".repeat(filler));
             let output = f.run(input.as_bytes(), false);
@@ -367,7 +388,7 @@ fn combined_json_escaped_hidden_characters_cannot_hide_a_personal_filter() {
             .iter()
             .map(|(_, output)| output.status.code())
             .collect::<Vec<_>>(),
-        vec![Some(3); 6]
+        vec![Some(3); 16]
     );
     for (input, output) in cases {
         checked(

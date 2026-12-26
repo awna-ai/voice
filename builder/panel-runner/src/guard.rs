@@ -103,18 +103,17 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
     let unescaped = unescaped(text);
     let mut forms = BTreeSet::new();
     for form in [text, unescaped.as_str()] {
-        forms.insert(form.to_owned());
-        forms.insert(scrub(form));
-        forms.insert(radio_panels::clean(form, usize::MAX));
-        forms.insert(radio_panels::clean(&scrub(form), usize::MAX));
         let control_stripped: String = form
             .chars()
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
             .collect();
-        let scrubbed = scrub(&control_stripped);
-        forms.insert(control_stripped);
-        forms.insert(radio_panels::clean(&scrubbed, usize::MAX));
-        forms.insert(scrubbed);
+        for value in [form, control_stripped.as_str()] {
+            forms.insert(value.to_owned());
+            forms.insert(scrub(value));
+            forms.insert(radio_panels::clean(value, usize::MAX));
+            forms.insert(radio_panels::clean(&scrub(value), usize::MAX));
+            forms.insert(scrub(&radio_panels::clean(value, usize::MAX)));
+        }
     }
     for value in forms {
         found.extend(text_findings(&value));
@@ -139,6 +138,8 @@ fn unescaped(text: &str) -> String {
             .and_then(|hex| u16::from_str_radix(hex, 16).ok());
         let (unit, length) = match (code, rest.as_bytes().first()) {
             (Some(code), _) => (code, 5),
+            (None, Some(b'b')) => (0x0008, 1),
+            (None, Some(b'f')) => (0x000c, 1),
             (None, Some(b'n' | b'r' | b't')) => (u16::from(b' '), 1),
             (None, Some(&c @ (b'\\' | b'/' | b'"'))) => (u16::from(c), 1),
             _ => (u16::from(b'\\'), 0),
