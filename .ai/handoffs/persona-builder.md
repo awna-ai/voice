@@ -2,6 +2,28 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF90: the zero-matcher-steps test no longer fails by chance (2026-12-26, lane: V2)
+
+- **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-26T075900-0500-r2`. Codex wrote the change from
+  `plans/briefs/VF90-zero-steps-test-home.md`; Claude briefed, reviewed and measured. Commit `48c150fb` before its rebase.
+- **Why it failed:** `test_unrelated_folder_takes_zero_matcher_steps` ran in a random temporary home, whose name is part of
+  the fence and of the folder it compares. `~/straße` leaves `ra` as fixed letters, so a home that held `ra` ruled nothing
+  out and the matcher rightly ran.
+- **The change:** one test, no script. It runs with `HOME` set to the invented `/Users/sam`, as another test there does.
+- **Red, then green:** under a temporary folder named `straq` it failed every time (315 steps), and passes now, there and
+  with the default folder. Three mutants, all killed: `fixed_text` returning nothing, and each matcher's skip removed.
+- **The other step-counting tests, checked:** many accents, equal pairs, NFC changes, steps count work, steps grow linearly,
+  hub steps, hub slices, no cap or blow-up, and the two megabyte hub tests. All pass under `straq`, a name made of dashes and fold letters, and `notesfab`.
+  Their bounds are upper limits with headroom, or both sides share the home, so a random name can't tip them.
+- **What a chosen folder can still break, left as it is:** a `TMPDIR` of about 160 characters or more pushes folder names past
+  the 200-character cut, and three tests then fail; one named after the fixtures' own words (`garden-…`) fails two filter
+  tests; one under `/tmp` itself fails `test_tmp_link_requires_follow`, whose outside folder is then under the same link. None is
+  random: a gate's own temporary folder has none of these.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `48c150fb`, 2 files, +47 -9): no findings. If a
+  machine has a real `/Users/sam`, loading the map only looks at its metadata.
+- **Verifier:** not run; a 12-line test change on no trigger path.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config, code-quality.
+
 ## VF34: the runtime fence walk takes the load's guards and follow rule (2026-12-16, lane: V9; finished 2026-12-26, lane: V2)
 
 - **Why:** `fenced_forms` re-walked each fence's parent with `walk_resolve(raw.parent, ())`, no guards and no
