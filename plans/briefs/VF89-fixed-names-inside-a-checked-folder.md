@@ -56,3 +56,39 @@ text only, one `subTest` per command. `MARKER = "plum harbor lantern"`.
 - **`test_privacy_check_refuses_a_folder_holding_a_fence`**: a folder with `member.json` and a fenced subfolder
   holding a text file the filters match. Expect a non-zero exit, `overlaps fenced paths` in stderr, and the
   fenced file's name in neither stream.
+
+## Fix-up 1 (after the security review and the Verifier)
+
+What they found, all in the same two commands, and all of it on `main` before this slice except the order in 1:
+
+1. `privacy-check` looked at a linked `member.json`'s target (a stat, inside the fence) before its check ran.
+2. In a git clone, `git ls-files` still lists `notes/diary.md` after `notes` was replaced by a link into a fence.
+   The file was read, and its name and line printed.
+3. Any other link in the folder had its target looked at before it was skipped.
+4. A `.git` that links into a fence made git read that repo's index.
+5. `claudeai --export <folder>` looked at the target of every other link in the folder, only to count files.
+
+In `scripts/crew_decisions.py`:
+
+- `privacy_files(folder)` becomes `privacy_files(m, folder)`. After the list is built, `refuse_fenced_path(m, path)`
+  for every path in it; then return the regular files, asking `is_symlink()` before `is_file()`.
+- `cmd_privacy_check`: directly after `refuse_fenced_root(m, folder)`, set `member` and `refuse_fenced_path` both
+  `folder / ".git"` and `member`; only then call `privacy_files(m, folder)`. One comment: git opens `.git` itself.
+- `export_files`: the listing asks `not p.is_symlink()` before `p.is_file()`, so a link is not counted.
+
+Accepted, not changed: a fence whose own name is the state folder's plus `-live`, `-autonomous` or `-decisions` (or
+an export folder's plus `-conversations`) now refuses those default files too, because the matcher compares dashed
+names and fails closed, as it already did for an explicit `--log`; a `.git` *file* naming a repo inside a fence.
+
+### Tests, beside the first three
+
+- **`test_fixed_name_file_linked_into_a_fence_is_never_opened`** (`@unittest.skipUnless(sandbox_usable(), …)` as its
+  neighbours): the same cases as `..._is_refused`, each through `tripwire_crew(self.h, argv[0], [private],
+  *argv[1:], allow_root_metadata=True)`. Exit 4 for each: a kill means the file was looked at before the check.
+- **`test_privacy_check_refuses_links_into_a_fence`**, one `subTest` each, a fresh crew folder with a valid
+  `member.json`, the fence outside the folder: (a) a git clone where the tracked folder `notes`, holding
+  `hidden-lantern.txt`, was replaced by a link to a fenced folder that holds a file of that name which the filters
+  match; (b) a plain folder with a link to one fenced file; (c) a folder whose `.git` links to a fenced repo. Exit 4,
+  stderr exactly `crew_decisions: refusing: fenced\n`, `hidden-lantern` in neither stream.
+- **`test_export_listing_does_not_follow_links`** (needs `sandbox_usable()`): a plain valid `conversations.json` beside a
+  `users.json` that links into the fence; `claudeai inspect` through `tripwire_crew` exits 0 and prints `files: 1`.

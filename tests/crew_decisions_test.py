@@ -5245,6 +5245,77 @@ class Compartments(unittest.TestCase):
         self.assertNotIn(name, proc.stdout)
         self.assertNotIn(name, proc.stderr)
 
+    @unittest.skipUnless(sandbox_usable(), "sandbox-exec cannot apply a profile here")
+    def test_fixed_name_file_linked_into_a_fence_is_never_opened(self):
+        private = self.h.root / "private"
+        self.config["fenced"] = [str(private)]
+        self.h.write("compartments.json", self.config)
+        for label, link, argv in self._fixed_name_cases(private):
+            with self.subTest(command=label):
+                proc = tripwire_crew(self.h, argv[0], [private], *argv[1:], allow_root_metadata=True)
+                self.assertEqual(proc.returncode, 4, proc.stderr)
+
+    def test_privacy_check_refuses_links_into_a_fence(self):
+        template = json.loads((SCRIPTS.parent / "crew/_template/member.json").read_text())
+        config = json.dumps({"filters": template["filters"]})
+        git = ["git", "-c", "user.name=Fixture Lantern", "-c", "user.email=lantern@example.com",
+               "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        for case in ("a-tracked-folder", "b-file", "c-git-directory"):
+            with self.subTest(case=case):
+                root = self.h.root / case
+                folder = root / "kit"
+                folder.mkdir(parents=True)
+                private = root / "private"
+                private.mkdir()
+                self.config["fenced"] = [str(private)]
+                self.h.write("compartments.json", self.config)
+                (folder / "member.json").write_text(config)
+                hidden = private / "hidden-lantern.txt"
+                hidden.write_text("my therapist moved the meeting\n")
+                if case == "b-file":
+                    (folder / hidden.name).symlink_to(hidden)
+                else:
+                    source = root / "source" if case == "a-tracked-folder" else private / "repository"
+                    source.mkdir()
+                    (source / "member.json").write_text(config)
+                    if case == "a-tracked-folder":
+                        (source / "notes").mkdir()
+                        (source / "notes" / hidden.name).write_text("keep the review queue\n")
+                    for command in (("init",), ("add", "."), ("commit", "-m", "Create fictional fixture.")):
+                        subprocess.run([*git, *command], cwd=source, check=True, capture_output=True,
+                                       env={**os.environ, "HOME": str(TEST_HOME)}, timeout=subprocess_timeout())
+                    if case == "a-tracked-folder":
+                        shutil.rmtree(folder)
+                        subprocess.run([*git, "clone", str(source), str(folder)], cwd=root, check=True,
+                                       capture_output=True, env={**os.environ, "HOME": str(TEST_HOME)},
+                                       timeout=subprocess_timeout())
+                        shutil.rmtree(folder / "notes")
+                        (folder / "notes").symlink_to(private, target_is_directory=True)
+                    else:
+                        (folder / ".git").symlink_to(source / ".git", target_is_directory=True)
+                proc = self.h.crew(self.member, "privacy-check", "--dir", str(folder))
+                self.assertEqual(proc.returncode, 4, proc.stderr)
+                self.assertEqual(proc.stderr, "crew_decisions: refusing: fenced\n")
+                self.assertNotIn("hidden-lantern", proc.stdout)
+                self.assertNotIn("hidden-lantern", proc.stderr)
+
+    @unittest.skipUnless(sandbox_usable(), "sandbox-exec cannot apply a profile here")
+    def test_export_listing_does_not_follow_links(self):
+        private = self.h.root / "private"
+        private.mkdir()
+        self.config["fenced"] = [str(private)]
+        self.h.write("compartments.json", self.config)
+        folder = self.h.root / "export"
+        folder.mkdir()
+        (folder / "conversations.json").write_text("[]")
+        users = private / "users.json"
+        users.write_text("[]")
+        (folder / users.name).symlink_to(users)
+        proc = tripwire_crew(self.h, self.member, [private], "claudeai", "inspect", "--export", str(folder),
+                             allow_root_metadata=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("files: 1", proc.stdout)
+
     def test_overlaps_fenced_sees_every_spelling_of_a_holding_folder(self):
         root = self.holding_folder()
         m = self.c.load_member(self.c.read_member(self.member))
