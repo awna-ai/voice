@@ -225,6 +225,19 @@ fn invalid_utf8_empty_and_white_space_are_not_clean() {
         checked(&f.run(input, false), input, 1, "", &[]);
     }
 }
+
+#[test]
+fn invisible_only_text_is_not_clean() {
+    let f = Fixture::new();
+    let cases = ["\u{200b}", "\u{feff}"].map(|input| (input, f.run(input.as_bytes(), false)));
+    assert_eq!(
+        cases.each_ref().map(|(_, output)| output.status.code()),
+        [Some(1); 2]
+    );
+    for (input, output) in cases {
+        checked(&output, input.as_bytes(), 1, "", &[]);
+    }
+}
 #[test]
 fn missing_member_and_invalid_anonymizer_are_not_clean() {
     let f = Fixture::new();
@@ -332,6 +345,39 @@ fn json_escaped_control_characters_cannot_hide_a_term() {
     let f = Fixture::new();
     let input = br"Peb\u0007ble Freight";
     checked(&f.run(input, false), input, 3, "your term\n", &[]);
+}
+
+#[test]
+fn combined_json_escaped_hidden_characters_cannot_hide_a_personal_filter() {
+    let f = Fixture::new();
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for tail in [
+            r"hidden fam\u0007\u200bily detail",
+            r"hidden fam\u007f\u00adily detail",
+            r"hidden family\u2028det\u0007ail",
+        ] {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 6]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "private\n",
+            &["hidden family detail"],
+        );
+    }
 }
 #[test]
 fn private_markers_anywhere_and_json_escaped_newlines_are_found() {

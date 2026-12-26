@@ -107,11 +107,14 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
         forms.insert(scrub(form));
         forms.insert(radio_panels::clean(form, usize::MAX));
         forms.insert(radio_panels::clean(&scrub(form), usize::MAX));
-        forms.insert(
-            form.chars()
-                .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
-                .collect(),
-        );
+        let control_stripped: String = form
+            .chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+            .collect();
+        let scrubbed = scrub(&control_stripped);
+        forms.insert(control_stripped);
+        forms.insert(radio_panels::clean(&scrubbed, usize::MAX));
+        forms.insert(scrubbed);
     }
     for value in forms {
         found.extend(text_findings(&value));
@@ -211,6 +214,17 @@ mod tests {
     #[test]
     fn shared_text_checks_full_length_cleaned_personal_filter() {
         full_length_finding("hidden family\u{2028}detail", "private");
+    }
+
+    #[test]
+    fn shared_text_checks_full_length_cleaned_word_separator() {
+        full_length_finding("hidden family\u{200b}detail", "private");
+    }
+
+    #[test]
+    fn shared_text_checks_full_length_scrubbed_then_cleaned_personal_filter() {
+        // Stripping the control would join words; cleaning it must keep their separator.
+        full_length_finding("hidden\u{7}fam\u{200b}ily\u{2028}detail", "private");
     }
 
     #[test]

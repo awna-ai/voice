@@ -43,7 +43,7 @@ pub fn run(member_dir: PathBuf, model_check: bool) -> Result<ExitCode> {
             "The text was not checked because it contains control characters other than a newline, carriage return or tab.".into(),
         ));
     }
-    if text.trim().is_empty() {
+    if voice_ingest::anonymize::scrub(text).trim().is_empty() {
         return Err(Error::Invalid(
             "The text must contain more than white space.".into(),
         ));
