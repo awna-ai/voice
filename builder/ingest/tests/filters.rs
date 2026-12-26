@@ -624,3 +624,185 @@ fn fixup_literal_structure_mark_sets_the_reported_line() {
         assert_eq!(f.lines(&text), [(1, Kind::Personal)], "{pattern}");
     }
 }
+
+// Each case is a separate test so a failure cannot hide the next regression.
+macro_rules! fixup3_case {
+    ($name:ident, $filter:expr, $text:expr, $kind:expr) => {
+        #[test]
+        fn $name() {
+            let f = $filter;
+            for (prefix, line) in [("", 1), ("clear\nclear\nclear\n", 4)] {
+                let text = format!("{prefix}{}", $text);
+                assert_eq!(f.kind(&text), $kind, "kind: {text:?}");
+                let lines: Vec<_> = $kind.into_iter().map(|kind| (line, kind)).collect();
+                assert_eq!(f.lines(&text), lines, "lines: {text:?}");
+            }
+        }
+    };
+}
+fixup3_case!(
+    fixup3_patient,
+    Filters::compile(&template()).unwrap(),
+    "The file is sorted by patient\nID, then by date.",
+    Some(Kind::Secret)
+);
+fixup3_case!(
+    fixup3_participant,
+    Filters::compile(&template()).unwrap(),
+    "participant\nnumber 12",
+    Some(Kind::Secret)
+);
+fixup3_case!(
+    fixup3_student_no,
+    Filters::compile(&template()).unwrap(),
+    "student\nno. 4",
+    Some(Kind::Secret)
+);
+fixup3_case!(
+    fixup3_student_quote,
+    Filters::compile(&template()).unwrap(),
+    "> the student\n> number is on the form",
+    Some(Kind::Secret)
+);
+fixup3_case!(
+    fixup3_participant_bold,
+    Filters::compile(&template()).unwrap(),
+    "**Participant** #4",
+    Some(Kind::Secret)
+);
+fixup3_case!(
+    fixup3_heading_space,
+    Filters::compile(&template()).unwrap(),
+    "We briefed the participant\n# 3 Results",
+    None
+);
+fixup3_case!(
+    fixup3_heading,
+    Filters::compile(&template()).unwrap(),
+    "We briefed the participant\n#3 is next",
+    None
+);
+fixup3_case!(
+    fixup3_optional_hash_digits,
+    invented(r"participant #?\d+"),
+    "participant\n4",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_optional_hash_bold,
+    invented(r"participant #?\d+"),
+    "participant **#4**",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_room_digits,
+    invented("room #?4 key"),
+    "room\n4 key",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_room_heading,
+    invented("room #?4 key"),
+    "room\n#4 key",
+    None
+);
+fixup3_case!(
+    fixup3_group_day,
+    invented("maple ?(?:#4|day)"),
+    "maple\nday",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_group_heading,
+    invented("maple ?(?:#4|day)"),
+    "maple\n#4",
+    None
+);
+fixup3_case!(
+    fixup3_nested_day,
+    invented("a (?:(?:#4|b)|)"),
+    "a\nb",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_empty_branch,
+    invented("a (?:#4|)$"),
+    "a\n",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_slash_wrap,
+    invented("24/7 clinic"),
+    "24/\n7 clinic",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_slash_bold,
+    invented("24/7 clinic"),
+    "24/**7** clinic",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_slash_escape,
+    invented("24/7 clinic"),
+    "24\\/7 clinic",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_number_range,
+    invented("12-14 maple street"),
+    "12-\n14 maple street",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_mixed_range,
+    invented("p0-3 case"),
+    "p0-\n3 case",
+    Some(Kind::Personal)
+);
+
+#[test]
+fn fixup3_digit_gaps_stay_written() {
+    let mut unexpected = Vec::new();
+    for pattern in [
+        r"(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}",
+        r"(?:\+1[-. ])?\d{3}[-. ]\d{3}[-. ]\d{4}",
+        r"\+?1?[-. ]?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}",
+        r"\b123 \d{4}\b",
+    ] {
+        let text = if pattern.starts_with(r"\b") {
+            "123\t4567"
+        } else {
+            "512\t640\t1024"
+        };
+        for joined in [false, true] {
+            let mut c = template();
+            c.personal = "never-personal-sentinel".into();
+            c.secret = if joined {
+                format!("(?:{})|(?:{pattern})", c.secret)
+            } else {
+                pattern.into()
+            };
+            let f = Filters::compile(&c).unwrap();
+            if f.kind(text).is_some() || !f.lines(text).is_empty() {
+                unexpected.push((pattern, joined));
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "digit gaps loosened: {unexpected:?}");
+    let f = invented("plan 9 2024 budget");
+    assert_eq!(f.kind("plan 9\n2024 budget"), Some(Kind::Personal));
+}
+
+fixup3_case!(
+    fixup3_gap_beside_literal_mark,
+    invented("9 #4"),
+    "9 **#4**",
+    Some(Kind::Personal)
+);
+fixup3_case!(
+    fixup3_mark_beside_literal_mark,
+    invented("2-/7"),
+    "2-\n/7",
+    Some(Kind::Personal)
+);

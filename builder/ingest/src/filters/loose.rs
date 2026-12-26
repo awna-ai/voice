@@ -138,7 +138,7 @@ pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
             && parser.offset == pattern.len()
         {
             let mut changed = false;
-            let printed = print(&branches, false, &mut changed);
+            let printed = print(&branches, false, None, &mut changed);
             if changed {
                 output.push(printed);
             }
@@ -169,8 +169,8 @@ struct Piece {
     group: Option<(String, Branches)>,
 }
 impl Piece {
-    fn word_like(&self) -> bool {
-        self.has_word && !self.has_other
+    fn literal(&self) -> bool {
+        matches!(self.kind, Kind::Word | Kind::Mark) && self.quantifier.is_empty()
     }
     // Marks in a number prefix must not enable a loose number alternative.
     fn letter_like(&self) -> bool {
@@ -458,13 +458,67 @@ impl Parser<'_> {
     }
 }
 
-fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
+// Keep class extras and optionality identical in the inline and ordinary forms.
+fn print_gap(piece: &Piece, inline: bool) -> String {
+    let pattern = if inline { INLINE_GAP } else { GAP };
+    let gap = if piece.kind == (Kind::Gap { extra: true }) {
+        if piece.quantifier.is_empty() {
+            format!("(?:{}|{pattern})", piece.text)
+        } else {
+            format!("(?:{0}*{pattern}{0}*|{0}+)", piece.text)
+        }
+    } else {
+        pattern.into()
+    };
+    if piece.quantifier.starts_with(['?', '*'])
+        || piece
+            .quantifier
+            .strip_prefix('{')
+            .and_then(|s| s.split([',', '}']).next())
+            .is_some_and(|n| n.parse::<usize>() == Ok(0))
+    {
+        format!("(?:{gap})?")
+    } else {
+        gap
+    }
+}
+
+fn print_gap_atom(gap: &Piece, atom: &Piece, changed: &mut bool) -> String {
+    let together = if let Some((header, branches)) = &atom.group
+        && (atom.quantifier.is_empty() || atom.quantifier == "?")
+    {
+        format!("{header}{})", print(branches, true, Some(gap), changed))
+    } else {
+        let text = atom
+            .group
+            .as_ref()
+            .map(|(header, branches)| format!("{header}{})", print(branches, true, None, changed)));
+        format!(
+            "{}{}",
+            print_gap(gap, atom.starts_with_hash()),
+            text.as_deref().unwrap_or(&atom.text)
+        )
+    };
+    if atom.quantifier == "?" {
+        format!("(?:{together}|{})", print_gap(gap, false))
+    } else {
+        format!("{together}{}", atom.quantifier)
+    }
+}
+
+fn print(
+    branches: &Branches,
+    preceded: bool,
+    leading_gap: Option<&Piece>,
+    changed: &mut bool,
+) -> String {
     branches
         .iter()
         .map(|sequence| {
             let atoms: Vec<_> = sequence.iter().filter(|p| p.kind != Kind::Zero).collect();
             let mut index: usize = 0;
             let mut output = String::new();
+            let mut pending_gap = leading_gap;
             for piece in sequence {
                 if piece.kind == Kind::Zero {
                     output.push_str(if piece.text == r"\b" {
@@ -474,34 +528,44 @@ fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
                     });
                     continue;
                 }
+                if let Some(gap) = pending_gap.take() {
+                    output.push_str(&print_gap_atom(gap, piece, changed));
+                    index += 1;
+                    continue;
+                }
                 let previous = index.checked_sub(1).map(|i| atoms[i]);
                 let text = piece.group.as_ref().map(|(header, branches)| {
                     format!(
                         "{header}{})",
-                        print(branches, previous.is_some() || preceded, changed)
+                        print(branches, previous.is_some() || preceded, None, changed)
                     )
                 });
                 let text = text.as_deref().unwrap_or(&piece.text);
                 let next = atoms.get(index + 1).copied();
-                let enabled =
-                    previous.is_some_and(|p| p.word_like()) || next.is_some_and(|p| p.word_like());
+                let enabled = previous.is_some_and(|p| p.letter_like())
+                    || next.is_some_and(|p| p.letter_like())
+                    || (previous.is_some_and(|p| p.literal()) && next.is_some_and(|p| p.literal()));
                 let previous_mark = previous.is_some_and(|p| p.kind == Kind::Mark)
                     && (piece.letter_like()
-                        || index.checked_sub(2).is_some_and(|i| atoms[i].letter_like()));
+                        || index.checked_sub(2).is_some_and(|i| atoms[i].letter_like())
+                        || (piece.literal()
+                            && index.checked_sub(2).is_some_and(|i| atoms[i].literal())));
                 let mut prefix = "";
                 if previous_mark {
                     *changed = true;
                     output.push_str(MARK_JUNK);
                     if index
                         .checked_sub(2)
-                        .is_some_and(|i| atoms[..=i].iter().any(|p| p.word_like()))
+                        .is_some_and(|i| atoms[..=i].iter().any(|p| p.has_word && !p.has_other))
                     {
                         output.push_str(MARK_WRAP);
                     }
                 } else if previous.is_some()
                     && piece.kind == Kind::Mark
                     && (previous.is_some_and(|p| p.letter_like())
-                        || next.is_some_and(|p| p.letter_like()))
+                        || next.is_some_and(|p| p.letter_like())
+                        || (previous.is_some_and(|p| p.literal())
+                            && next.is_some_and(|p| p.literal())))
                 {
                     *changed = true;
                     output.push_str(MARK_JUNK);
@@ -514,39 +578,19 @@ fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
                             || (p.kind == Kind::Word && piece.kind == Kind::Word)
                     })
                 {
-                    *changed = true;
+                    // Digit-only word junk must not enable reading normalized tabs or dashes.
+                    *changed |= piece.has_letter || previous.is_some_and(|p| p.has_letter);
                     prefix = WORD_JUNK;
                 }
-                if let Kind::Gap { extra } = piece.kind
+                if let Kind::Gap { .. } = piece.kind
                     && enabled
                     && (previous.is_some() || preceded)
                 {
                     *changed = true;
-                    // A literal hash after a gap must not pull in a heading below it.
-                    let gap_pattern = if next.is_some_and(|p| p.starts_with_hash()) {
-                        INLINE_GAP
+                    if next.is_some_and(|p| p.starts_with_hash()) {
+                        pending_gap = Some(piece);
                     } else {
-                        GAP
-                    };
-                    let gap = if extra {
-                        if piece.quantifier.is_empty() {
-                            format!("(?:{text}|{gap_pattern})")
-                        } else {
-                            format!("(?:{text}*{gap_pattern}{text}*|{text}+)")
-                        }
-                    } else {
-                        gap_pattern.into()
-                    };
-                    if piece.quantifier.starts_with(['?', '*'])
-                        || piece
-                            .quantifier
-                            .strip_prefix('{')
-                            .and_then(|s| s.split([',', '}']).next())
-                            .is_some_and(|n| n.parse::<usize>() == Ok(0))
-                    {
-                        output.push_str(&format!("(?:{gap})?"));
-                    } else {
-                        output.push_str(&gap);
+                        output.push_str(&print_gap(piece, false));
                     }
                 } else if !prefix.is_empty() && !piece.quantifier.is_empty() {
                     output.push_str(&format!("(?:{prefix}{text}){}", piece.quantifier));
@@ -556,6 +600,9 @@ fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
                     output.push_str(&piece.quantifier);
                 }
                 index += 1;
+            }
+            if let Some(gap) = pending_gap {
+                output.push_str(&print_gap(gap, false));
             }
             output
         })
