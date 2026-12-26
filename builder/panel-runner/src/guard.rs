@@ -194,14 +194,23 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
             .collect();
         let invisible_spaced = voice_ingest::anonymize::space_invisibles(form);
+        let scrubbed = scrub(form);
         let joined = unwrapped(form, false);
         let hyphen_kept = unwrapped(form, true);
+        let scrubbed_joined = unwrapped(&scrubbed, false);
+        let scrubbed_hyphen_kept = unwrapped(&scrubbed, true);
+        let invisible_spaced_joined = unwrapped(&invisible_spaced, false);
+        let invisible_spaced_hyphen_kept = unwrapped(&invisible_spaced, true);
         for value in [
             form,
             control_stripped.as_str(),
             invisible_spaced.as_str(),
             joined.as_str(),
             hyphen_kept.as_str(),
+            scrubbed_joined.as_str(),
+            scrubbed_hyphen_kept.as_str(),
+            invisible_spaced_joined.as_str(),
+            invisible_spaced_hyphen_kept.as_str(),
         ] {
             forms.insert(value.to_owned());
             forms.insert(scrub(value));

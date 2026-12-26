@@ -625,6 +625,39 @@ fn json_line_breaks_unwrap_phone_numbers_and_personal_words() {
 }
 
 #[test]
+fn hidden_characters_at_wraps_cannot_hide_personal_filters() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("my doctor"));
+    checked_spellings(
+        &f,
+        &[
+            ("my doc-\u{200b}\ntor", "private\n"),
+            ("my doc-\n\u{200b}tor", "private\n"),
+            ("my\u{00ad}doc-\ntor", "private\n"),
+            (r"my doc-\u200b\ntor", "private\n"),
+        ],
+        &["my doctor"],
+    );
+}
+
+#[test]
+fn hidden_characters_at_wraps_cannot_hide_terms() {
+    let f = Fixture::new();
+    checked_spellings(&f, &[("Peb-\u{200b}\nble Freight", "your term\n")], &[TERM]);
+}
+
+#[test]
+fn hidden_characters_at_wraps_cannot_hide_own_patterns() {
+    let f = Fixture::new();
+    f.private(json!({"terms": [TERM], "patterns": ["maple orchard budget"]}));
+    checked_spellings(
+        &f,
+        &[("maple orch-\u{200b}\nard budget", "your pattern\n")],
+        &["maple", "orchard", "budget"],
+    );
+}
+
+#[test]
 fn own_patterns_get_every_extra_reading() {
     let f = Fixture::new();
     f.private(json!({
@@ -705,7 +738,7 @@ fn own_pattern_readings_keep_allowed_phrases_and_separate_numbers_clean() {
 }
 
 #[test]
-fn long_help_names_own_patterns_and_both_reading_limits() {
+fn long_help_names_simplified_copies_and_their_limits() {
     let output = Command::new(env!("CARGO_BIN_EXE_voice"))
         .args(["check-text", "--help"])
         .output()
@@ -713,40 +746,25 @@ fn long_help_names_own_patterns_and_both_reading_limits() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     let missing: Vec<_> = [
-        "the member's filters and the person's own patterns",
-        r"a #, /, \, - or _ of its own",
-        "one of those marks stands where it has a space",
-        "x-ray/results",
-        "x-ray - results",
-        "x-ray results",
-        "Hidden characters are read between words or inside a word, not both in one phrase",
-        "Email addresses, keys and numbers are found only as they are normally written",
-    ]
-    .into_iter()
-    .filter(|phrase| !help.contains(phrase))
-    .collect();
-    assert!(missing.is_empty(), "missing help phrases: {missing:?}");
-}
-
-#[test]
-fn long_help_names_the_closed_list_of_readings_and_phone_limits() {
-    let output = Command::new(env!("CARGO_BIN_EXE_voice"))
-        .args(["check-text", "--help"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).unwrap();
-    let missing: Vec<_> = [
-        "spaces, tabs and line breaks",
+        "An allowed phrase on the person's list is skipped by that list's own checks",
+        "The member's filters and Voice's other checks can still report it",
+        "a simplified copy that changes the phrase",
+        "or in the simplified copies of it that Voice also reads",
+        "The copies undo common formatting",
+        "extra spaces, tabs and line breaks",
         "a hyphen at the end of a line",
         r"> # * _ ~ | / \ -",
         "a backtick between words",
         "curly apostrophes and hyphens",
-        "hidden characters",
-        "Anything else is not read",
-        "A phone number is found only as the patterns write it",
-        "(202)555-0147",
-        "202/555/0147",
+        "most hidden characters",
+        "JSON escapes",
+        "A listed phrase can still be missed when several of these are combined",
+        "when a mark is inside a word or beside a number",
+        "when the pattern has a mark of its own",
+        "x-ray/results and **x**-ray results are not found for x-ray results",
+        "A word broken without a hyphen, a different spelling or HTML between the words is not found",
+        "Email addresses, keys and numbers are found only as they are normally written",
+        "(202)555-0147 and 202/555/0147 are not found",
     ]
     .into_iter()
     .filter(|phrase| !help.contains(phrase))
@@ -1200,13 +1218,12 @@ fn long_help_explains_safe_use_and_all_incomplete_exits() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for phrase in [
-        "none of the patterns Voice and the person listed was found in the text as it is written",
+        "none of the patterns Voice and the person listed was found in the text",
         "not a promise that nothing private is in it",
         "A word broken without a hyphen, a different spelling or HTML between the words is not found",
         "Exit 5",
         "only ever read from stdin",
         "must not be given as an argument",
-        "passes unchanged",
         "put -- before the folder",
         "--help also exits 0",
     ] {

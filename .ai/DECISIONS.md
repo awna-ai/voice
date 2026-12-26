@@ -952,17 +952,18 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
   means the text wasn't checked. "Found" isn't 1 or 2, because an error and wrong usage already use those. When more
   than one is true, 3 comes before 5, and 5 before 4, because the model check is optional.
 - **Clean means no listed pattern was found, not that nothing private is there.** The filters and terms are patterns, and
-  another spelling always gets past a pattern. So the text is also read in the ways on one closed list: spaces, tabs and
-  line breaks; a hyphen at the end of a line; the marks `> # * _ ~ | / \ -` and a backtick between words; curly apostrophes
-  and hyphens; hidden characters; and all of these in JSON-escaped text. The member's filters and the person's own
-  patterns get every reading. Each is checked beside the others and none replaces another, because a filter may hold the
-  very mark another reading takes out.
-- **Anything off that list isn't found, and the help says so.** A word broken without a hyphen, a different spelling and
-  HTML between the words aren't on it, and numbers, email addresses and keys are found only as they are normally written.
-  Two limits are named: a pattern with a `#`, `/`, `\`, `-` or `_` of its own isn't found when one of those marks stands
-  where it has a space (`x-ray/results`), and hidden characters both between and inside the words of one phrase can hide
-  it. A new spelling is a change to this list, not a fault in the check. A caller that needs more adds the model check or
-  asks the person.
+  another spelling always gets past a pattern. Voice reads the text as it is and also simplified copies of it, which undo
+  common formatting: extra spaces, tabs and line breaks; a hyphen at the end of a line; the marks `> # * _ ~ | / \ -` and a
+  backtick between words; curly apostrophes and hyphens; most hidden characters; JSON escapes. Copies are added, and none
+  replaces another, because a filter may hold the very mark another copy takes out.
+- **The copies are a help, not a promise, and the command says so.** Rewriting the text can't cover every combination:
+  several kinds of formatting at once, a mark inside a word, or a pattern with a mark of its own (`x-ray/results` for `x-ray
+  results`) can still get past. Seven checks each found one more, so another copy isn't the answer. The general fix is to let
+  the patterns allow formatting between their words, once for every reader of them (VF91). A caller that needs more now
+  adds the model check or asks the person.
+- **An allowed phrase only quiets the list it is on.** The member's filters and Voice's other checks can still report it, and so
+  can a copy that changes it, so a text that was fine may be refused. The reverse has one known case, on `main` before this:
+  an allowed phrase can hide a longer one that overlaps it when one pattern matches both (VF92).
 - **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A
   caller that is fine with Voice's own checks alone accepts 5 on purpose; `"anonymizer": {}` says there is nothing to list.
 - **The text is reported, never changed.** What the anonymizer would replace in a copied skill (a term, a home folder, a

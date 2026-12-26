@@ -30,9 +30,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
   `.ai/DECISIONS.md`, under this date.
 - **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 7 (the repeat passes) and
-  8 (V1's own probe).
+  8 (V1's own probe) and 9 (the seventh Verifier pass).
   The review and the first pass read `e1e7f1bf` and `e8161c33`, the same commits before the rebase onto VF90.
-- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-8.md`.
+- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-9.md`.
 - **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
   Fixed in fix-up 1: control characters, forms cut at 8,000 characters, a missing private list read as clean, a long text
   a model server could cut short, private markers inside a line. Put in the command's help: an allowed phrase passes, `--help`
@@ -60,21 +60,30 @@ One record per slice, newest first. Paraphrase only; no real person.
   curly marks as plain ones in every copy and a JSON line break as a line break, and the help now gives a closed list.
 - **V1's probe of that list** (each listed spelling, one at a time, against every kind of phrase) found one more hole: the
   person's own `patterns` never got the extra readings, so one broken by a line wrap or a bold word read as clean. Fix-up 8
-  gives them the same readings as the member's filters, and the help names the two limits that stay.
+  gives them the same readings as the member's filters.
+- **Verifier, seventh pass** (Opus, on `5476d177`): FAIL. No loss over 2,200 random inputs, no text in any output, and every
+  listed spelling found on its own; but combinations beside a pattern's own marks, and a hidden character at a hyphenated wrap,
+  are missed, so the help promised too much. Fix-up 9 closes the wrap in code and makes the help say what is true: the copies
+  undo common formatting and can be got past. **Why not one more copy:** seven checks each found one more combination.
+  The general fix, in the patterns and not the text, is VF91's, with every case found here on its card.
 - **Accepted, so exit 0 does not cover it.** A pattern with a `#`, `/`, `\`, `-` or `_` of its own, when one of those marks
-  stands where it has a space (`x-ray/results`). Against the member's filters and the person's own patterns: two hidden characters that Voice treats
+  stands where it has a space (`x-ray/results`), or when markup touches that mark (`**x**-ray results`, `c\# lessons`), or when
+  its own mark is `*`, `|`, `~`, `>` or a backtick and markup is added anywhere in it. A mark between two digits (`plan 9/2024`). Against the member's filters and the person's own patterns: two hidden characters that Voice treats
   alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); full-width letters; and marks
   outside the list in `filter_reading`, such as a bracket, a quotation mark or `==` between the words. For every
   check: a word broken without a hyphen; a different spelling; HTML between the words; markup inside a number or an
-  email address; and, inside a word, a hidden
-  character outside the shared list (U+2800, U+FFF9 to U+FFFB, U+1BCA0, U+E0080).
-- **Accepted the other way:** code with `\b` or `\f` in it can be reported as holding a path, and words that only meet over
+  email address; and, a hidden
+  character outside the shared list, between words or inside one (U+2800, U+FFF9 to U+FFFB, U+1BCA0, U+E0080).
+- **Accepted the other way:** an allowed phrase with a mark, a curly apostrophe or two spaces in it can be reported, because a copy
+  changes the text and not the phrase; an allowed phrase never quiets the member's filters. Code with `\b` or `\f` in it can be reported as holding a path, and words that only meet over
   a paragraph break or a list item can be reported as a phrase. Numbers set apart by extra spaces, or a quoted column of them, can be
   reported as a phone number, because they can't be told from one.
 - **Left for VF91** (https://trello.com/c/8FbefzT9): every other reader of a member's filters, the privacy check and the panel
   guard included, still misses a phrase that a line wrap breaks.
-- **Compared with the older builds:** 1,500 random disguises of 18 phrases, then 900 with the person's own patterns added:
-  nothing that `61b77967`, `8cad65c6` or fix-up 7 found was lost. The slowest 64 KiB text took 4.8 seconds in a debug build.
+- **Left for VF92** (https://trello.com/c/LaB7B0l1): an allowed phrase can hide a longer hit of the same pattern that overlaps it (`mask` in `scan.rs`), on `main`
+  before this and shared by `voice anonymize`.
+- **Compared with the older builds:** 1,500 random disguises of 18 phrases, then 900 and 600 with the person's own
+  patterns added: nothing that `61b77967`, `8cad65c6`, fix-up 7 or fix-up 8 found was lost. The slowest 64 KiB text took 4.8 seconds in a debug build, and 8.9 in the Verifier's on a busy machine.
 - **One kind for each filter reading:** a text with both a personal and a secret phrase can be reported as `secret` alone,
   because the member's filters give one answer for a text, as in the panel guard. The exit is 3 either way.
 - **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's own tests, the fake model server's
