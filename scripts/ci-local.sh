@@ -100,9 +100,16 @@ keystore_steps() {
 # ai-personas imports the crew scripts, so changes here must pass its tests too.
 personas_tests() {
   local commit changes
-  commit=$(git -C "$personas_dir" rev-parse --short HEAD 2>/dev/null) || commit='an unknown commit'
-  if changes=$(git -C "$personas_dir" status --porcelain 2>/dev/null) && [ -n "$changes" ]; then
-    commit="$commit, with uncommitted changes"
+  if commit=$(git -C "$personas_dir" rev-parse --short HEAD 2>/dev/null); then
+    if changes=$(git --no-optional-locks -C "$personas_dir" status --porcelain 2>/dev/null); then
+      if [ -n "$changes" ]; then
+        commit="$commit, with uncommitted changes"
+      fi
+    else
+      commit="$commit, changes unknown"
+    fi
+  else
+    commit='an unknown commit'
   fi
   echo "ci-local: ai-personas at $commit"
   VOICE_DIR=$PWD bash "$personas_dir/scripts/ci.sh"

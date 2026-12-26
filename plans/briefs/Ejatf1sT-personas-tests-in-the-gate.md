@@ -133,3 +133,20 @@ Files: `scripts/ci-local.sh`, `tests/ci_local_test.sh`, `.ai/SECURITY.md`. Write
    quoted in this repo. Proven how: `tests/ci_local_test.sh`.
 
 Run `bash tests/ci_local_test.sh` and the two-file shellcheck again. Touch nothing else, and don't commit.
+
+## Fix-up 3 (the second Verifier pass)
+
+Files: `scripts/ci-local.sh`, `tests/ci_local_test.sh`, `.ai/SECURITY.md`. Test first.
+
+1. `personas_tests`: when the commit is known but `git status` fails, the line must not read as clean. It ends
+   `, changes unknown`. Run that status as `git --no-optional-locks -C "$personas_dir" status --porcelain`, so it never writes the other checkout's
+   index. The unknown-commit line stays exactly as it is, with no suffix. Test: a third run in case 4 with
+   `$tmp/named/.git/index` overwritten by the word `broken` asserts
+   `ci-local: ai-personas at <short sha>, changes unknown`, exit 0, and that the named script still ran once.
+2. A one-line comment at case 9: it covers the script's owner only, because a folder another account owns can't be made
+   without root.
+3. The new row of `.ai/SECURITY.md`: the control says it prints the commit it ran, or that the commit or its changes are
+   unknown; the output goes only to the gate's own output, and not quoting it in this repo is a rule for people, not
+   enforced. *Proven how* becomes: `tests/ci_local_test.sh` (the script's owner; the folder's owner is checked by reading only).
+
+Run `bash tests/ci_local_test.sh` and the two-file shellcheck again. Touch nothing else, and don't commit.

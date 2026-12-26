@@ -302,6 +302,11 @@ AI_PERSONAS_DIR="$tmp/named" gate_on Darwin
 [ "$status" = 0 ] || fail "ai-personas case 4 dirty: expected exit 0, got $status"
 [ "$(grep -Fxc "personas named $beside_voice" "$CI_LOCAL_MARKER")" = 1 ] || fail 'ai-personas case 4 dirty: named checkout did not run exactly once'
 grep -Fx "ci-local: ai-personas at $personas_sha, with uncommitted changes" "$tmp/out" >/dev/null || fail 'ai-personas case 4 dirty: missing uncommitted changes line'
+printf 'broken\n' > "$tmp/named/.git/index"
+AI_PERSONAS_DIR="$tmp/named" gate_on Darwin
+[ "$status" = 0 ] || fail "ai-personas case 4 broken index: expected exit 0, got $status"
+[ "$(grep -Fxc "personas named $beside_voice" "$CI_LOCAL_MARKER")" = 1 ] || fail 'ai-personas case 4 broken index: named checkout did not run exactly once'
+grep -Fx "ci-local: ai-personas at $personas_sha, changes unknown" "$tmp/out" >/dev/null || fail 'ai-personas case 4 broken index: missing changes unknown line'
 
 AI_PERSONAS_DIR="$tmp/no-personas" gate_on Darwin
 [ "$status" = 0 ] || fail "ai-personas case 5: expected exit 0, got $status"
@@ -322,6 +327,7 @@ if [ -n "$real_cargo" ]; then
   [ "$last_cargo" -lt "$personas_line" ] && [ "$personas_line" -lt "$first_pnpm" ] || fail 'ai-personas case 8: label must follow cargo and precede pnpm'
 fi
 
+# Case 9 covers only the script's owner; a folder another account owns needs root.
 if [ "$(id -u)" = 0 ]; then
   echo 'ci_local_test: ai-personas case 9 skipped as root'
 else
