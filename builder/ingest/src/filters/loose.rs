@@ -1,7 +1,7 @@
-const WORD_JUNK: &str = r"(?:\x{200B}|-[ \x{200B}]*[\n\r][ >\x{200B}]*)*";
-const MARK_JUNK: &str = r"[*_~`|>\\\x{200B}]*";
-const MARK_WRAP: &str = r"(?:[ \x{200B}]*[\n\r][ >\x{200B}]*)?";
-const GAP: &str = r"[\s\x{200B}>#*_~`|/\\-]+";
+const WORD_JUNK: &str = r"(?:(?:-[ \x01]*|\x01+ *)[\n\r][ >\x01]*|\x01)*";
+const MARK_JUNK: &str = r"[*_~`|>\\\x01]*";
+const MARK_WRAP: &str = r"(?:[ \x01]*[\n\r][ >\x01]*)?";
+const GAP: &str = r"(?:[*_~`\\\x01]*(?:[ \x01-][ \x01*_~`\\-]*(?:[\n\r][ >\x01]*)?|[\n\r][ >\x01]*)[*_~`\\\x01]*)";
 
 pub(super) fn plain(text: &str) -> String {
     let mut chars = text.chars().peekable();
@@ -15,7 +15,7 @@ pub(super) fn plain(text: &str) -> String {
                 || matches!(c, '\u{2800}' | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0080}'..='\u{e00ff}')
                 || (c.is_control() && c != '\t') =>
             {
-                '\u{200b}'
+                '\x01'
             }
             c if c.is_whitespace() => ' ',
             '\u{2018}' | '\u{2019}' | '\u{2bc}' => '\'',
@@ -29,12 +29,123 @@ pub(super) fn plain(text: &str) -> String {
 }
 
 pub(super) fn loosen(pattern: &str) -> Option<String> {
-    let mut parser = Parser {
-        text: pattern,
-        offset: 0,
-    };
-    let branches = parser.branches(0)?;
-    (parser.offset == pattern.len()).then(|| print(&branches))
+    let alternatives = loosen_alternatives(pattern);
+    match alternatives.as_slice() {
+        [] => None,
+        [only] => Some(only.clone()),
+        _ => Some(
+            alternatives
+                .iter()
+                .map(|part| format!("(?:{part})"))
+                .collect::<Vec<_>>()
+                .join("|"),
+        ),
+    }
+}
+
+pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
+    fn collect(pattern: &str, depth: usize, output: &mut Vec<String>) {
+        if depth > 128 {
+            return;
+        }
+        let mut scanner = Parser {
+            text: pattern,
+            offset: 0,
+        };
+        let mut nesting = 0;
+        let mut start = 0;
+        let mut parts = Vec::new();
+        let mut bare_flags = false;
+        let mut first_close = None;
+        while let Some(c) = scanner.take() {
+            match c {
+                '\\' => {
+                    scanner.take();
+                }
+                '[' => {
+                    if scanner.class().is_none() {
+                        return;
+                    }
+                }
+                '(' => {
+                    if scanner.peek() == Some('?') {
+                        let saved = scanner.offset;
+                        match scanner.header() {
+                            Some(true) => {
+                                bare_flags |= nesting == 0;
+                                continue;
+                            }
+                            Some(false) => {
+                                nesting += 1;
+                                continue;
+                            }
+                            None => scanner.offset = saved,
+                        }
+                        scanner.take();
+                        while matches!(
+                            scanner.peek(),
+                            Some('i' | 'm' | 's' | 'u' | 'U' | 'R' | 'x' | '-')
+                        ) {
+                            scanner.take();
+                        }
+                        if scanner.peek() == Some(')') {
+                            scanner.take();
+                            bare_flags |= nesting == 0;
+                            continue;
+                        }
+                        scanner.offset = saved;
+                    }
+                    nesting += 1;
+                }
+                ')' => {
+                    if nesting == 0 {
+                        return;
+                    }
+                    nesting -= 1;
+                    if nesting == 0 && first_close.is_none() {
+                        first_close = Some(scanner.offset);
+                    }
+                }
+                '|' if nesting == 0 => {
+                    parts.push(&pattern[start..scanner.offset - 1]);
+                    start = scanner.offset;
+                }
+                _ => {}
+            }
+        }
+        if nesting != 0 {
+            return;
+        }
+        parts.push(&pattern[start..]);
+        if !bare_flags && parts.len() > 1 {
+            for part in parts {
+                collect(part, depth + 1, output);
+            }
+            return;
+        }
+        // Strip only a complete, unquantified noncapturing wrapper. This is how
+        // member configuration joins public and private filters.
+        if !bare_flags && pattern.starts_with("(?:") && first_close == Some(pattern.len()) {
+            collect(&pattern[3..pattern.len() - 1], depth + 1, output);
+            return;
+        }
+        let mut parser = Parser {
+            text: pattern,
+            offset: 0,
+        };
+        if let Some(branches) = parser.branches(0)
+            && parser.offset == pattern.len()
+        {
+            let mut changed = false;
+            let printed = print(&branches, false, &mut changed);
+            if changed {
+                output.push(printed);
+            }
+        }
+    }
+    let mut output = Vec::new();
+    collect(pattern, 0, &mut output);
+    output
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,6 +164,7 @@ struct Piece {
     quantifier: String,
     has_word: bool,
     has_other: bool,
+    group: Option<(String, Branches)>,
 }
 impl Piece {
     fn word_like(&self) -> bool {
@@ -124,20 +236,23 @@ impl Parser<'_> {
             c if c.is_alphanumeric() => Kind::Word,
             _ => Kind::Mark,
         };
-        let (text, has_word, has_other) = if let Some((header, branches)) = group {
-            let has_word = branches.iter().flatten().any(|p| p.has_word);
-            let has_other = branches.iter().flatten().any(|p| p.has_other);
-            (
-                format!("{header}{})", print(&branches)),
-                has_word,
-                has_other,
-            )
+        let has_word = group.as_ref().map_or(kind == Kind::Word, |(_, branches)| {
+            branches.iter().flatten().any(|p| p.has_word)
+        });
+        let has_other = group.as_ref().map_or(kind == Kind::Other, |(_, branches)| {
+            branches.iter().flatten().any(|p| p.has_other)
+        });
+        let text = if kind == Kind::Mark {
+            self.text[start..self.offset]
+                .chars()
+                .map(|c| match c {
+                    '\u{2018}' | '\u{2019}' | '\u{2bc}' => '\'',
+                    '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+                    c => c,
+                })
+                .collect()
         } else {
-            (
-                self.text[start..self.offset].to_owned(),
-                kind == Kind::Word,
-                kind == Kind::Other,
-            )
+            self.text[start..self.offset].to_owned()
         };
         let quantifier = if kind == Kind::Zero {
             String::new()
@@ -150,6 +265,7 @@ impl Parser<'_> {
             quantifier,
             has_word,
             has_other,
+            group,
         })
     }
     // Consume the header, including a closing ')' for a bare flag group.
@@ -181,9 +297,16 @@ impl Parser<'_> {
             }
             _ => {
                 let mut flags = false;
+                let mut disabling = false;
                 while let Some(c) = self.peek() {
                     match c {
-                        'i' | 'm' | 's' | 'u' | 'U' | 'R' | '-' => {
+                        'u' if disabling => return None,
+                        '-' => {
+                            disabling = true;
+                            flags = true;
+                            self.take();
+                        }
+                        'i' | 'm' | 's' | 'u' | 'U' | 'R' => {
                             flags = true;
                             self.take();
                         }
@@ -204,6 +327,10 @@ impl Parser<'_> {
         let mut gap = true;
         let mut depth = 1;
         let mut first = true;
+        if self.peek() == Some('^') {
+            self.take();
+            gap = false;
+        }
         while let Some(c) = self.take() {
             match c {
                 ']' if !first => {
@@ -225,12 +352,14 @@ impl Parser<'_> {
                     's' | 't' | 'n' | 'r' | 'f' | 'v' => whitespace = true,
                     c if c.is_whitespace() => whitespace = true,
                     c if !c.is_alphanumeric() && ".,-/_|*#~>\\:".contains(c) => {
-                        extra |= matches!(c, '.' | ',' | ':');
+                        extra |= matches!(c, '.' | ',' | ':' | '/' | '|' | '#' | '>');
                     }
                     _ => gap = false,
                 },
                 c if c.is_whitespace() => whitespace = true,
-                c if ".,-/_|*#~>\\:".contains(c) => extra |= matches!(c, '.' | ',' | ':'),
+                c if ".,-/_|*#~>\\:".contains(c) => {
+                    extra |= matches!(c, '.' | ',' | ':' | '/' | '|' | '#' | '>')
+                }
                 _ => gap = false,
             }
             first = false;
@@ -239,7 +368,13 @@ impl Parser<'_> {
     }
     fn escape(&mut self) -> Option<Kind> {
         match self.take()? {
-            'b' | 'A' | 'z' | 'B' => Some(Kind::Zero),
+            'b' => {
+                if self.peek() == Some('{') {
+                    self.through('}')?;
+                }
+                Some(Kind::Zero)
+            }
+            'A' | 'z' | 'B' => Some(Kind::Zero),
             's' => Some(Kind::Gap { extra: false }),
             'p' | 'P' => {
                 if self.peek() == Some('{') {
@@ -295,7 +430,7 @@ impl Parser<'_> {
     }
 }
 
-fn print(branches: &Branches) -> String {
+fn print(branches: &Branches, preceded: bool, changed: &mut bool) -> String {
     branches
         .iter()
         .map(|sequence| {
@@ -312,6 +447,13 @@ fn print(branches: &Branches) -> String {
                     continue;
                 }
                 let previous = index.checked_sub(1).map(|i| atoms[i]);
+                let text = piece.group.as_ref().map(|(header, branches)| {
+                    format!(
+                        "{header}{})",
+                        print(branches, previous.is_some() || preceded, changed)
+                    )
+                });
+                let text = text.as_deref().unwrap_or(&piece.text);
                 let next = atoms.get(index + 1).copied();
                 let enabled =
                     previous.is_some_and(|p| p.word_like()) || next.is_some_and(|p| p.word_like());
@@ -320,21 +462,34 @@ fn print(branches: &Branches) -> String {
                         || index.checked_sub(2).is_some_and(|i| atoms[i].word_like()));
                 let mut prefix = "";
                 if previous_mark {
+                    *changed = true;
                     output.push_str(MARK_JUNK);
-                    output.push_str(MARK_WRAP);
+                    if index
+                        .checked_sub(2)
+                        .is_some_and(|i| atoms[..=i].iter().any(|p| p.word_like()))
+                    {
+                        output.push_str(MARK_WRAP);
+                    }
                 } else if previous.is_some() && piece.kind == Kind::Mark && enabled {
+                    *changed = true;
                     output.push_str(MARK_JUNK);
                 } else if previous.is_some_and(|p| matches!(p.kind, Kind::Word | Kind::Group))
                     && matches!(piece.kind, Kind::Word | Kind::Group)
                 {
+                    *changed = true;
                     prefix = WORD_JUNK;
                 }
                 if let Kind::Gap { extra } = piece.kind
                     && enabled
-                    && previous.is_some()
+                    && (previous.is_some() || preceded)
                 {
+                    *changed = true;
                     let gap = if extra {
-                        format!("(?:{}|{GAP})", piece.text)
+                        if piece.quantifier.is_empty() {
+                            format!("(?:{text}|{GAP})")
+                        } else {
+                            format!("(?:{text}*{GAP}{text}*|{text}+)")
+                        }
                     } else {
                         GAP.into()
                     };
@@ -350,10 +505,10 @@ fn print(branches: &Branches) -> String {
                         output.push_str(&gap);
                     }
                 } else if !prefix.is_empty() && !piece.quantifier.is_empty() {
-                    output.push_str(&format!("(?:{prefix}{}){}", piece.text, piece.quantifier));
+                    output.push_str(&format!("(?:{prefix}{text}){}", piece.quantifier));
                 } else {
                     output.push_str(prefix);
-                    output.push_str(&piece.text);
+                    output.push_str(text);
                     output.push_str(&piece.quantifier);
                 }
                 index += 1;

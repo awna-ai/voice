@@ -115,7 +115,6 @@ fn formatting_and_wraps_are_found_at_the_phrase_start() {
             vec![
                 "x-**ray** results",
                 "**x**-ray results",
-                "x-ray/results",
                 "x-ray - results",
                 "x-\nray res-\nults",
             ],
@@ -127,7 +126,6 @@ fn formatting_and_wraps_are_found_at_the_phrase_start() {
         ),
         ("garden_club dues", vec!["garden\\_club dues"]),
         (r"ops \| legal review", vec!["ops | legal **review**"]),
-        ("plan 9 2024 budget", vec!["plan 9/2024 budget"]),
         ("robin's notes", vec!["robin’s notes"]),
         (r"\bmy doctor\b", vec!["_my doctor_"]),
     ] {
@@ -156,6 +154,8 @@ fn formatting_does_not_join_unrelated_words_or_numbers() {
         assert!(f.lines(text).is_empty());
     }
     for (pattern, text) in [
+        ("x-ray results", "x-ray/results"),
+        ("plan 9 2024 budget", "plan 9/2024 budget"),
         ("maple orchard", "maple big orchard"),
         ("maple orchard", "maples orchard"),
         (r"\bmy_?doctor\b", "my_doctor_name"),
@@ -221,6 +221,8 @@ fn raw_findings_are_never_lost_in_generated_texts() {
         "(?x) my doctor",
         r"(?P<shade>blue|green) house",
         r"(?i:maple) orchard",
+        r"maple\norchard|orchard",
+        r"maple\norchard|orchard\nmaple",
     ] {
         let mut c = config();
         c.personal = pattern.into();
@@ -228,6 +230,8 @@ fn raw_findings_are_never_lost_in_generated_texts() {
     }
     let words = [
         "maple orchard",
+        "maple\norchard",
+        "orchard\nmaple",
         "mydoctor",
         "my_doctor",
         "123-4567",
@@ -354,10 +358,10 @@ fn time_loose_filters_on_64_kib_inputs() {
 }
 
 #[test]
-fn class_ranges_keep_their_meaning_on_plain_text() {
+fn class_ranges_only_read_raw_text() {
     let f = invented("a[ -/]b");
-    assert_eq!(f.kind("a’b"), Some(Kind::Personal));
-    assert_eq!(f.lines("clean\na’b"), [(2, Kind::Personal)]);
+    assert_eq!(f.kind("a’b"), None);
+    assert!(f.lines("clean\na’b").is_empty());
 }
 
 #[test]
@@ -369,7 +373,7 @@ fn all_gap_hits_stay_on_their_starting_line() {
 #[test]
 fn zero_count_gap_quantifiers_allow_optional_formatting() {
     for pattern in ["a {0}?b", "a {00,2}?b"] {
-        assert_eq!(invented(pattern).kind("a/**b"), Some(Kind::Personal));
+        assert_eq!(invented(pattern).kind("a **b"), Some(Kind::Personal));
     }
 }
 
@@ -396,5 +400,156 @@ fn named_capture_headers_are_copied_whole() {
         let f = invented(pattern);
         assert_eq!(f.kind("maple\norchard"), Some(Kind::Personal));
         assert_eq!(f.lines("clean\nmaple\norchard"), [(2, Kind::Personal)]);
+    }
+}
+
+#[test]
+fn fixup_gap_does_not_cross_structure() {
+    let f = Filters::compile(&template()).unwrap();
+    let mut failures = vec![];
+    for text in [
+        "We briefed the participant\n\n## 3 Results",
+        "each participant\n- 3 sessions",
+        "| Sessions per participant | 12 |",
+        "| Subject | Number |",
+        "The subject\n\nNumber of trials: 4",
+        "## Tax\n\nReturn the form",
+        "- child\n- support",
+        "| my | partner |",
+        "per participant / 3 visits",
+        "credit_card",
+        "bank_account",
+        "participant_id",
+        "fn my_son()",
+        "docs/bank/account.md",
+        "https://example.com/my/family",
+    ] {
+        if f.kind(text).is_some() || !f.lines(text).is_empty() {
+            failures.push(text);
+        }
+    }
+    assert!(failures.is_empty(), "unexpected hits: {failures:?}");
+    for text in ["credit-card", "credit\ncard", "**credit** card"] {
+        assert!(f.kind(text).is_some(), "{text}");
+        assert!(!f.lines(text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn fixup_hidden_wrap_without_hyphen() {
+    for text in ["maple orch\u{ad}\nard", "maple orch\u{200b}\nard"] {
+        let f = invented("maple orchard");
+        assert_eq!(f.kind(text), Some(Kind::Personal), "{text}");
+        assert_eq!(f.lines(text), [(1, Kind::Personal)]);
+    }
+}
+
+#[test]
+fn fixup_extra_gap_mark_keeps_repetition() {
+    for pattern in [
+        "maple[. ]+orchard",
+        "maple[. ]{1,3}orchard",
+        "maple[. ]*orchard",
+        "maple[. ]?orchard",
+    ] {
+        let f = invented(pattern);
+        assert_eq!(
+            f.kind("maple. **orchard**"),
+            Some(Kind::Personal),
+            "{pattern}"
+        );
+        assert_eq!(f.lines("maple. **orchard**"), [(1, Kind::Personal)]);
+    }
+}
+
+#[test]
+fn fixup_gap_classes_keep_structure_marks_they_explicitly_name() {
+    for (pattern, text) in [
+        ("maple[/ ]+orchard", "maple/ **orchard**"),
+        ("maple[| ]+orchard", "maple| **orchard**"),
+        ("maple[# ]+orchard", "maple# **orchard**"),
+        ("maple[> ]+orchard", "maple> **orchard**"),
+    ] {
+        let f = invented(pattern);
+        assert_eq!(f.kind(text), Some(Kind::Personal), "{pattern}");
+        assert_eq!(f.lines(text), [(1, Kind::Personal)]);
+    }
+}
+
+#[test]
+fn fixup_leading_marks_do_not_wrap() {
+    let f = invented("-----BEGIN");
+    for text in ["-----\nBegin by installing", "Title\n-----\nBeginning"] {
+        assert_eq!(f.kind(text), None, "{text}");
+        assert!(f.lines(text).is_empty());
+    }
+}
+
+#[test]
+fn fixup_alternatives_stand_alone() {
+    let f = Filters::compile(&template()).unwrap();
+    for text in ["512\t640\t1024", "123\u{a0}456\u{a0}7890", "123–45–6789"] {
+        assert_eq!(f.kind(text), None, "{text}");
+        assert!(f.lines(text).is_empty());
+    }
+    for private in ["(?x) maple \\s orchard", "maple {1, 3}orchard"] {
+        let mut c = template();
+        c.personal = format!("(?:{})|(?:{private})", c.personal);
+        let f = Filters::compile(&c).unwrap();
+        assert_eq!(f.kind("my\npartner"), Some(Kind::Personal), "{private}");
+        assert_eq!(f.lines("my\npartner"), [(1, Kind::Personal)]);
+    }
+}
+
+#[test]
+fn fixup_small_pattern_shapes() {
+    for (pattern, text) in [
+        ("robin’s notes", "robin's\nnotes"),
+        ("x–ray", "x-**ray**"),
+        ("my(?: old)? orchard", "my **old** orchard"),
+        (r"\b{start}maple orchard\b{end}", "maple\norchard"),
+        (r"\b{start-half}maple orchard\b{end-half}", "maple\norchard"),
+        (r"[^]]maple orchard", "xmaple\norchard"),
+    ] {
+        let f = invented(pattern);
+        assert_eq!(f.kind(text), Some(Kind::Personal), "{pattern}");
+        assert_eq!(f.lines(text), [(1, Kind::Personal)]);
+    }
+}
+
+#[test]
+fn fixup_lines_preserve_boundary_context_and_cross_line_hits() {
+    let f = invented(r"maple\norchard|orchard");
+    assert_eq!(
+        f.lines("maple\norchard\nmaple\norchard"),
+        [
+            (1, Kind::Personal),
+            (2, Kind::Personal),
+            (3, Kind::Personal),
+            (4, Kind::Personal)
+        ]
+    );
+    let f = invented(r"\bmaple");
+    assert_eq!(f.lines("xmaple\nmaple"), [(2, Kind::Personal)]);
+}
+
+#[test]
+fn fixup_alternative_flags_keep_their_scope() {
+    let f = invented("(?:(?m)maple orchard)|^cobalt lantern");
+    assert_eq!(f.kind("clean\ncobalt\nlantern"), None);
+    assert!(f.lines("clean\ncobalt\nlantern").is_empty());
+    let f = invented("(?m)maple orchard|^cobalt lantern");
+    assert_eq!(f.kind("clean\ncobalt\nlantern"), Some(Kind::Personal));
+}
+
+#[test]
+fn fixup_literal_structure_mark_sets_the_reported_line() {
+    for pattern in ["/ maple orchard", "# maple orchard", r"\| maple orchard"] {
+        let text = format!(
+            "{}\nmaple orchard",
+            pattern.chars().find(|&c| c != '\\').unwrap()
+        );
+        let f = invented(pattern);
+        assert_eq!(f.lines(&text), [(1, Kind::Personal)], "{pattern}");
     }
 }
