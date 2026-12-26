@@ -146,3 +146,43 @@ Change only that test:
 
 Run `python3 tests/crew_decisions_test.py Compartments FenceLinks` and report its last lines and exit code. Leave the
 change uncommitted. Touch no other file.
+
+## Fix-up 3 (2026-12-26): the home walk and a fence's own real folder are guarded too
+
+Both reviews of fix-up 2 found that `runtime_fence_forms` (`scripts/crew_decisions.py`) can still look inside a fence.
+Write the tests first, in `tests/crew_decisions_test.py`, class `FenceLinks`, right after
+`test_runtime_walk_never_looks_inside_a_longer_fence_reached_through_a_followed_link`, in that test's style, with the
+`runtime_forms` helper and invented folders only. Run them red, then change the code.
+
+Tests. Each asserts that no `lstat` is at or under the fence's real folder (compare with `self.c.under`, in both the
+plain and the `.resolve()` spelling) and that `Path("/")` is in the roots. Call `runtime_forms` with `HOME` still
+patched the way the load had it.
+
+1. `test_runtime_walk_home_moved_into_a_linked_fence_never_looks_inside`: under `self.home`, make `u/h` (the home
+   for this test), `real/secret/h`, and the link `l` to `real`. Patch `HOME` to `self.home / "u/h"`. Fence
+   `<self.home>/l/secret`, follow `<self.home>/l` (absolute paths). Load. Then remove `u` and make it a link to
+   `real/secret`.
+2. `test_runtime_walk_home_moved_into_a_fence_by_its_real_path_never_looks_inside`: the same, with no link `l`, no
+   `follow`, and the fence written `<self.home>/real/secret`.
+3. `test_runtime_walk_never_looks_inside_its_own_fence`: `real/t/secret/t` a real folder, `links/s` a link to `real`,
+   follow `~/links`, fence `~/links/s/t/secret`. Load. Then point `links/s` at `real/t/secret`.
+
+Code, in `runtime_fence_forms` only:
+
+- Compute `at_load` before the home walk, and guard that walk with `FenceRoots([*lexical, *at_load.values()])`.
+- Start `looked` as `list(home_path)` after the home walk, so a look on the way to home is checked at the end too.
+- Guard each fence's walk with every load form, its own included: `list(at_load.values())`, with no `j != i`. The
+  load already refuses a map whose walk passes through its own real folder, so this fences nothing extra.
+- Keep the comment above the guards true.
+
+Test 2 may pass before the code change (the lexical guard covers it). Say so; it is there to pin that guard. Run
+`python3 tests/crew_decisions_test.py Compartments FenceLinks`, and report the red run, the green run and the exit code.
+Leave the change uncommitted. Touch no other file.
+
+Two mutants outlived those tests: the home walk guarded by the load's forms only, and `looked` started empty. Both
+matter for a plain dict, which carries no load forms. Add, inside the `HOME` patch and after the existing call:
+
+- test 1: assert that `fenced_forms` on a plain dict copy of the map has `Path("/")` in its roots, with a one-line
+  comment that a map with no saved forms can't stop the home walk first, so its look fails closed;
+- test 2: a second `runtime_forms` call on a `SimpleNamespace` whose `compartments` is a plain dict copy, asserting the
+  same two things about its roots and calls. Loop over both maps rather than repeating the assertions.

@@ -840,18 +840,18 @@ def runtime_fence_forms(c, cwd):
     lexical = [Path(os.path.abspath(raw)) for raw in raws]
     if not lexical:
         return []
+    at_load = getattr(c, "_load_fence_forms", None) or {}
     home_path = []
     home = Path(os.path.abspath(Path.home()))
-    home_resolved, home_blocked = walk_resolve(home, FenceRoots(lexical), looked=home_path)
+    home_resolved, home_blocked = walk_resolve(home, FenceRoots([*lexical, *at_load.values()]), looked=home_path)
     if home_blocked:
         return [*lexical, Path(raws[0].anchor)]
     _, allowed = follow_rule(c, home, home_resolved, home_path)
-    # The load's resolved forms guard every walk, so a shorter fence's walk stops before a longer fence's real folder.
-    at_load = getattr(c, "_load_fence_forms", None) or {}
-    resolved, looked = {}, []
+    resolved, looked = {}, list(home_path)
     for i in sorted(range(len(raws)), key=lambda i: len(lexical[i].parts)):
+        # Every load form guards the walk, including this fence's own real folder.
         guards = FenceRoots([path for j, path in enumerate(lexical) if j != i] + list(resolved.values())
-                            + [path for j, path in at_load.items() if j != i])
+                            + list(at_load.values()))
         try:
             # Resolve only the parent: never lstat the fence folder itself.
             parent, blocked = walk_resolve(raws[i].parent, guards, may_follow=allowed, looked=looked)

@@ -23,6 +23,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from crew_fixtures import assert_cli_error, ask, reply, said, sandbox_usable  # noqa: E402
@@ -1795,6 +1796,50 @@ class FenceLinks(unittest.TestCase):
         self.assertIn(Path("/"), roots)
         # A map with no forms saved at load can't stop the walk first, so its look fails closed.
         self.assertIn(Path("/"), self.c.fenced_forms(dict(m.compartments), "/"))
+
+    def test_runtime_walk_home_moved_into_a_linked_fence_never_looks_inside(self):
+        (self.home / "u/h").mkdir(parents=True)
+        (self.home / "real/secret/h").mkdir(parents=True)
+        (self.home / "l").symlink_to(self.home / "real", target_is_directory=True)
+        # The home walk resolves macOS's /var alias before reaching this absolute follow folder.
+        self.config.update(follow=[str(self.home.resolve() / "l")], fenced=[str(self.home / "l/secret")])
+        with patch.dict(os.environ, {"HOME": str(self.home / "u/h")}):
+            m = self.load()
+            shutil.rmtree(self.home / "u")
+            (self.home / "u").symlink_to(self.home / "real/secret", target_is_directory=True)
+            roots, calls = self.runtime_forms(m, "lstat")
+            # A map with no saved forms can't stop the home walk first, so its look fails closed.
+            self.assertIn(Path("/"), self.c.fenced_forms(dict(m.compartments), "/"))
+        fences = (self.home / "real/secret", self.home.resolve() / "real/secret")
+        self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
+        self.assertIn(Path("/"), roots)
+
+    def test_runtime_walk_home_moved_into_a_fence_by_its_real_path_never_looks_inside(self):
+        (self.home / "u/h").mkdir(parents=True)
+        (self.home / "real/secret/h").mkdir(parents=True)
+        self.config["fenced"] = [str(self.home / "real/secret")]
+        with patch.dict(os.environ, {"HOME": str(self.home / "u/h")}):
+            m = self.load()
+            shutil.rmtree(self.home / "u")
+            (self.home / "u").symlink_to(self.home / "real/secret", target_is_directory=True)
+            for member in (m, SimpleNamespace(compartments=dict(m.compartments))):
+                roots, calls = self.runtime_forms(member, "lstat")
+                fences = (self.home / "real/secret", self.home.resolve() / "real/secret")
+                self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
+                self.assertIn(Path("/"), roots)
+
+    def test_runtime_walk_never_looks_inside_its_own_fence(self):
+        (self.home / "real/t/secret/t").mkdir(parents=True)
+        (self.home / "links").mkdir()
+        (self.home / "links/s").symlink_to(self.home / "real", target_is_directory=True)
+        self.config.update(follow=["~/links"], fenced=["~/links/s/t/secret"])
+        m = self.load()
+        (self.home / "links/s").unlink()
+        (self.home / "links/s").symlink_to(self.home / "real/t/secret", target_is_directory=True)
+        roots, calls = self.runtime_forms(m, "lstat")
+        fences = (self.home / "real/t/secret", self.home.resolve() / "real/t/secret")
+        self.assertFalse([path for path in calls["lstat"] if any(self.c.under(path, root) for root in fences)])
+        self.assertIn(Path("/"), roots)
 
     def test_runtime_walk_refuses_a_link_no_follow_folder_allows(self):
         (self.home / "a/f").mkdir(parents=True)

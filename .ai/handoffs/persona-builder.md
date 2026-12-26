@@ -2,7 +2,7 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
-## VF34: the runtime fence walk takes the load's guards and follow rule (2026-12-16, lane: V9)
+## VF34: the runtime fence walk takes the load's guards and follow rule (2026-12-16, lane: V9; finished 2026-12-26, lane: V2)
 
 - **Why:** `fenced_forms` re-walked each fence's parent with `walk_resolve(raw.parent, ())`, no guards and no
   `follow` rule, so a folder swapped for a link after the load was followed and the walk could `lstat` inside another
@@ -15,7 +15,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   (fix-up 1) the resolved forms the load kept on the map (`_load_fence_forms`) as guards, and the follow rule; an
   unfollowed link, a blocked walk, a fenced home, or (fix-up 1) a walk that looked inside a fence adds the root form.
   `OSError` and `ValueError` still propagate, as before.
-- **Commits:** `45b6723` (brief, tests, code), `17d1ed5` (fix-up 1), this record.
+- **Commits:** (V9's, rebased) the brief, tests and code; fix-up 1; this record. (V2's) fix-ups 2 and 3, with this record.
 - **Who built it:** Claude-direct. Codex started from the brief `plans/briefs/VF34-runtime-fence-walk-guards.md` but
   her tool host timed out (`gRPC code-mode host timed out`) before she read it, and she changed nothing.
 - **Tests first:** the card's scenario and the unfollowed-link test were red on their assertions before the code
@@ -36,8 +36,24 @@ One record per slice, newest first. Paraphrase only; no real person.
   test; S2 (a linked home, a later fence guarded only by its lexical spelling) is closed by fix-up 1's load-forms
   guards. Nits left as they are: `OSError` propagates, the cache, `raw` versus `lexical`, no `mac_alias` re-check
   at runtime. Fix-up 1 adds 41 lines in files she saw, so her pass holds.
-- **Land:** not landed in this run: the full `ci-local.sh` gate has taken up to 3 hours under this load, longer than
-  the run had left. Branch `lane-v9/vf34` on `origin`; the next session lands it with `direct-to-main.sh land`.
+- **Rebased on 2026-12-26** (V2, Mimi, run `awna-work/2026-12-26T044919-0500-r2`) onto `05df5c74`, which had gained VF48, VF37,
+  VF87 and VF88 in the same file. The one conflict was this record.
+- **Fix-up 2, a test, not the walk:** VF48's `test_real_path_stored_spelling_matches_a_link_parent_fence` went red. Its map
+  fenced a folder behind a link that no follow folder allows, which every load refuses, so no assistant could run with it.
+  The test now follows the link, passes the load's own check, and also asserts that the runtime walk refuses what the load
+  refuses. No script here or in `ai-personas` uses a map that skipped the load's check (read by both reviewers).
+- **Fix-up 3, two looks both reviewers found:** the walk to the home folder was guarded by the fences as written only, so a
+  home swapped for a link into a fence's real folder was looked at inside, and nothing failed closed; `main` had no home walk,
+  so this look was new. And a fence's walk did not count its own real folder as a guard. Both walks now take every form the load
+  kept, and a look on the way to home counts too. Codex wrote both fix-ups; two of three new tests were red first. Six
+  mutants, all killed, two of them only after a plain-dict case was added to the first two tests.
+- **On the real map of the assistant that runs here:** old and new gave the same forms, and no root form (counts and a hash only).
+- **Second security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `366feb00`, 4 files): nothing above low. The new low
+  and the own-fence low are fix-up 3. Accepted, all older than this slice: two folders swapped at once can still get one look
+  inside before the walk fails closed, since the fence's new place is not yet known; a fence folder itself replaced by a
+  link after the load is not noticed until the next load; and an error on the way to a fence can name its parent folder.
+- **Verifier, second pass** (Opus, at `366feb00`): PASS-WITH-SHOULD-FIX, all three taken in fix-up 3. On 16,000 invented maps the
+  load refused the same ones, with the same looks, as `main`; the 4,373 that loaded gave the same forms as `main`.
 
 ## Ejatf1sT: the gate also runs ai-personas' tests (2026-12-25, lane: V2)
 
