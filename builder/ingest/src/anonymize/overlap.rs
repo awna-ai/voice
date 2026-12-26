@@ -58,7 +58,7 @@ impl Pattern {
         self.first.is_match(text)
     }
 
-    /// Only held hits can hide another match; every other hit is already a finding.
+    /// Only held hits are looked into again: every other hit is returned as it is.
     /// Revisit their character starts and ends: find_iter also skips an empty match
     /// touching the previous match. The longest match reaches outside if any does.
     pub fn reaching(&self, text: &str, allowed: &Allowed) -> Vec<Range<usize>> {

@@ -966,7 +966,7 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
   phones and keys) and the panel guard's own checks (email, path) never read the allowed list, and a copy can change the
   phrase, so a text that was fine may be refused.
 - **An allowed phrase never hides a match that only overlaps it (VF92).** A match stays quiet only when one allowed phrase
-  holds all of it. Voice looks at every way a pattern can match from inside an allowed phrase, the longest first, so
+  holds all of it. Voice looks for the longest match from each place inside such a match, and from its end, so
   a lazy pattern counts too: `maple.*?orchard` with `maple orchard` allowed is reported when another `orchard` follows on
   the line. Reporting too much is the safe side here: allow the longer phrase, or write a narrower pattern.
 - **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A

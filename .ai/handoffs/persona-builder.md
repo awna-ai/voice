@@ -22,6 +22,9 @@ One record per slice, newest first. Paraphrase only; no real person.
   (https://trello.com/c/wPWPXBAJ). A `.*` pattern on one very long line is quadratic, below; accepted.
 - **Verifier** (Fable, on `5e70b131`): FAIL, rightly. `maple|\b|-orchard-` with `maple-orchard` allowed read `maple-orchard-` as
   clean, because `find_iter` drops an empty match that touches the match before it. Fix-up 1 looks at a held match's end too.
+- **Verifier, repeat** (Opus, on `db6006bb`): PASS, two notes on wording, both taken after it. Her oracle uses no regex engine: 72.9 million
+  checks, 0 wrong, and it goes red without fix-up 1. End to end, 502,902 cases, 0 missed and 0 over-reported.
+- **Security review, repeat** (Sonnet, on `db6006bb`, 14 files, +677 -77): no findings.
 - **Compared with the build before:** 180,000 random cases, three seeds, against a slow search in Python: nothing found before was lost, and
   nothing missed or added. Some texts that are refused either way now name one kind fewer, or one more.
 - **Time** (release build, measured): 957 KiB with 500 patterns takes 2.1 seconds, as before; many emails or allowed phrases on
