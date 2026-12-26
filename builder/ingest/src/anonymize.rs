@@ -36,13 +36,20 @@ const INVISIBLE: &[(u32, u32)] = &[
 ];
 /// Remove invisible characters that can hide a private detail.
 pub fn scrub(text: &str) -> String {
+    text.chars().filter(|&c| !invisible(c)).collect()
+}
+
+/// Replace invisible characters with spaces to keep words separated.
+pub fn space_invisibles(text: &str) -> String {
     text.chars()
-        .filter(|c| {
-            !INVISIBLE
-                .iter()
-                .any(|&(lo, hi)| (lo..=hi).contains(&(*c as u32)))
-        })
+        .map(|c| if invisible(c) { ' ' } else { c })
         .collect()
+}
+
+fn invisible(c: char) -> bool {
+    INVISIBLE
+        .iter()
+        .any(|&(lo, hi)| (lo..=hi).contains(&(c as u32)))
 }
 
 const BAD_MAPPING: &str =

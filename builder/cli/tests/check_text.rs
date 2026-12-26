@@ -177,6 +177,50 @@ fn member_personal_and_secret_filters_are_checked() {
     }
 }
 #[test]
+fn ordinary_spacing_cannot_hide_a_personal_filter() {
+    let f = Fixture::new();
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for separator in [
+            "\n", "\r\n", "\t", "  ", "\u{a0}", "\u{3164}", "\u{ad}", r"\n", r"\u000a", r"\u00a0",
+        ] {
+            let input = format!("{} hidden{separator}family detail", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 20]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "private\n",
+            &["hidden family detail", "family detail"],
+        );
+    }
+}
+
+#[test]
+fn secret_spacing_lf() {
+    let f = Fixture::new();
+    let input = "hidden access\nphrase";
+    checked(
+        &f.run(input.as_bytes(), false),
+        input.as_bytes(),
+        3,
+        "secret\n",
+        &["hidden access phrase", "hidden access", "phrase"],
+    );
+}
+
+#[test]
 fn home_folders_and_private_markers_are_found() {
     let f = Fixture::new();
     let input = "/Users/robin/notes\n<!-- private -->\nA note.\n<!-- /private -->";

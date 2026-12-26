@@ -94,6 +94,12 @@ fn filter_kind(text: &str, filter: &Filters) -> Option<&'static str> {
     }
 }
 
+// Filters use single spaces, so line wraps or no-break spaces must not hide a phrase.
+// Only filters read this copy: joining lines would join unrelated numbers.
+fn ordinary_spacing(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Sorted kinds of private details in a text shared without changing it.
 /// Check full-length forms because the panel guard cuts its cleaned copy at 8,000 characters.
 pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec<&'static str> {
@@ -101,13 +107,15 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
         .into_iter()
         .collect();
     let unescaped = unescaped(text);
+    let short_controls = self::unescaped(&text.replace(r"\b", r"\u0008").replace(r"\f", r"\u000c"));
     let mut forms = BTreeSet::new();
-    for form in [text, unescaped.as_str()] {
+    for form in [text, unescaped.as_str(), short_controls.as_str()] {
         let control_stripped: String = form
             .chars()
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
             .collect();
-        for value in [form, control_stripped.as_str()] {
+        let invisible_spaced = voice_ingest::anonymize::space_invisibles(form);
+        for value in [form, control_stripped.as_str(), invisible_spaced.as_str()] {
             forms.insert(value.to_owned());
             forms.insert(scrub(value));
             forms.insert(radio_panels::clean(value, usize::MAX));
@@ -118,6 +126,7 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
     for value in forms {
         found.extend(text_findings(&value));
         found.extend(filter_kind(&value, filters));
+        found.extend(filter_kind(&ordinary_spacing(&value), filters));
         found.extend(voice_ingest::anonymize::text_kinds(&value, rules));
     }
     found.into_iter().collect()
@@ -138,8 +147,6 @@ fn unescaped(text: &str) -> String {
             .and_then(|hex| u16::from_str_radix(hex, 16).ok());
         let (unit, length) = match (code, rest.as_bytes().first()) {
             (Some(code), _) => (code, 5),
-            (None, Some(b'b')) => (0x0008, 1),
-            (None, Some(b'f')) => (0x000c, 1),
             (None, Some(b'n' | b'r' | b't')) => (u16::from(b' '), 1),
             (None, Some(&c @ (b'\\' | b'/' | b'"'))) => (u16::from(c), 1),
             _ => (u16::from(b'\\'), 0),
@@ -236,6 +243,22 @@ mod tests {
     #[test]
     fn shared_text_checks_full_length_unescaped_control_stripped_term() {
         full_length_finding(r"Peb\u0007ble Freight", "your term");
+    }
+
+    #[test]
+    fn post_findings_keeps_backslash_b_in_ordinary_code() {
+        let member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        let filters = Filters::compile(&member.filters).unwrap();
+        assert!(post_findings(r"sed 's/\bfoo\b/bar/g'", None, &[filters]).is_empty());
+    }
+
+    #[test]
+    fn post_findings_keeps_backslash_b_after_an_escaped_drive_colon() {
+        let member: voice_core::member::Member =
+            serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+        let filters = Filters::compile(&member.filters).unwrap();
+        assert!(post_findings(r"C\u003a\build", None, &[filters]).contains(&"path"));
     }
 
     #[test]
