@@ -26,25 +26,33 @@ One record per slice, newest first. Paraphrase only; no real person.
 
 ## VF77: `voice check-text` prints only the kinds of private detail in a text (2026-12-26, lane: V1)
 
-- **Status: built, not landed.** Fix-up 2 is briefed (`plans/briefs/VF77-fixup-2.md`) and not built.
 - **What:** a text on stdin, at most 64 KiB, checked with the panel guard's checks and the anonymizer's rules, shared
   and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
   `.ai/DECISIONS.md`, under this date.
-- **Commits:** `e1e7f1bf` (the command), `e8161c33` (fix-up 1), and this record with fix-up 2's brief.
-- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md`.
+- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass) and 3 (the repeat pass).
+  The review and the first pass read `e1e7f1bf` and `e8161c33`, the same commits before the rebase onto VF90.
+- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-3.md`.
 - **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
   Fixed in fix-up 1: control characters, forms cut at 8,000 characters, a missing private list read as clean, a long text
   a model server could cut short, private markers inside a line. Put in the command's help: an allowed phrase passes, `--help`
   exits 0, text given as an argument is echoed. Accepted: a repeated key in the model's answer takes the last value, which
   is no worse than a model that answers `false`, and never clears a rules finding.
-- **Verifier** (Fable, on `e8161c33`): PASS-WITH-SHOULD-FIX. One hole, for fix-up 2: a JSON-escaped control character
+- **Verifier** (Fable, on `e8161c33`): PASS-WITH-SHOULD-FIX. One hole, closed in fix-up 2: a JSON-escaped control character
   beside a second hidden character gets a phrase past the member's own filters. Her nit that a text with nothing visible
   reads as clean is taken too. Her other nit, that 8 KiB counts bytes and not the model's tokens, is accepted: a server
   with a very small window could still cut the text, and nothing here can see that.
-- **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole, and the command's 28 tests, all green, the fake
-  model server's cases included. Eight of nine mutants killed; the ninth is item 3 of fix-up 2.
+- **Verifier, repeat** (Opus, on `1626d456`): PASS-WITH-SHOULD-FIX, about 140 probes and 441 pairs of hidden characters, no
+  text, match or term in any output. Two holes, closed in fix-up 3: a hidden separator between words beside a hidden
+  character inside one, and JSON's `\b` and `\f`, which the panel guard's shared reader left as they were.
+- **Accepted, so exit 0 does not cover it:** a hidden character outside the shared list (U+2800, U+FFF9 to U+FFFB, U+1BCA0,
+  U+E0080); a line or paragraph separator inside a word, which is read as a line break; one hidden character used both
+  between words and inside one; and full-width letters against the member's own filters (listed terms do handle them).
+- **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole at fix-up 1; at fix-up 3 the command's 30 tests,
+  the fake model server's cases included, and the full `ci-local.sh` as this landed. Each fix-up case failed first. Eight
+  of nine mutants killed at fix-up 1. Some checked forms cover for each other, so taking one out may fail no test.
 - **Not verified:** a real model server; the panic hook (no text was found that causes a crash); a side-by-side run
-  against `voice anonymize`; the full `ci-local.sh`.
+  against `voice anonymize`.
+- **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, plain-language, project-config.
 
 ## VF34: the runtime fence walk takes the load's guards and follow rule (2026-12-16, lane: V9; finished 2026-12-26, lane: V2)
 
