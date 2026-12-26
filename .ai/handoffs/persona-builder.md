@@ -29,9 +29,9 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **What:** a text on stdin, at most 64 KiB, checked with the panel guard's checks and the anonymizer's rules, shared
   and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
   `.ai/DECISIONS.md`, under this date.
-- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 5 (the repeat passes).
+- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 6 (the repeat passes).
   The review and the first pass read `e1e7f1bf` and `e8161c33`, the same commits before the rebase onto VF90.
-- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-5.md`.
+- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-6.md`.
 - **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
   Fixed in fix-up 1: control characters, forms cut at 8,000 characters, a missing private list read as clean, a long text
   a model server could cut short, private markers inside a line. Put in the command's help: an allowed phrase passes, `--help`
@@ -50,12 +50,18 @@ One record per slice, newest first. Paraphrase only; no real person.
   with a curly apostrophe, read as clean. Fix-up 5 gives the filters one reading for all ordinary writing, undoes line
   wraps for every check (V1's own probe: a phone number wrapped after its hyphen was missed), brings back a form fix-up 4
   had dropped, and says in the help and in `.ai/DECISIONS.md` what exit 0 promises.
+- **Verifier, fifth pass** (Opus, on `61b77967`): FAIL, rightly. Fix-up 5's reading had taken the place of fix-up 4's, so a
+  filter with its own mark in it (the shipped `patient #4`) was lost across a line wrap. Fix-up 6 adds readings and
+  replaces none, reads typographic hyphens as plain ones, and reads a hyphen at a wrap both dropped and kept.
 - **Accepted, so exit 0 does not cover it.** Against the member's own filters: two hidden characters that Voice treats
-  alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); full-width letters. For every
-  check: a word broken without a hyphen; a different spelling; HTML between the words; and, inside a word, a hidden
+  alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); full-width letters; and marks
+  outside the list in `filter_reading`, such as a bracket, a quotation mark or `==` between the words. For every
+  check: a word broken without a hyphen; a different spelling; HTML between the words; markup inside a number or an
+  email address; and, inside a word, a hidden
   character outside the shared list (U+2800, U+FFF9 to U+FFFB, U+1BCA0, U+E0080).
 - **Accepted the other way:** code with `\b` or `\f` in it can be reported as holding a path, and words that only meet over
-  a paragraph break or a list item can be reported as a phrase.
+  a paragraph break or a list item can be reported as a phrase. Numbers set apart by extra spaces, or a quoted column of them, can be
+  reported as a phone number, because they can't be told from one.
 - **Left for VF91** (https://trello.com/c/8FbefzT9): every other reader of a member's filters, the privacy check and the panel
   guard included, still misses a phrase that a line wrap breaks.
 - **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's own tests, the fake model server's
