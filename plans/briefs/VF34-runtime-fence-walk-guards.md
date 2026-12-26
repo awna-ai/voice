@@ -125,3 +125,24 @@ python3 -m unittest tests.crew_decisions_test -q
 (If `tests` is not importable as a package, run `python3 tests/crew_decisions_test.py FenceLinks` and
 `python3 tests/crew_decisions_test.py` instead.) Also report the red run of the three new tests before the fix
 (which failed, and how). Leave the changes uncommitted. Do not edit any other file.
+
+## Fix-up 2 (2026-12-26): one test on `main` uses a map that can never load
+
+`Compartments.test_real_path_stored_spelling_matches_a_link_parent_fence` in `tests/crew_decisions_test.py` came to
+`main` after this change was built. It fences `~/work/other`, where `~/work` is a link, with no `follow`, and asks for
+the record's compartment from `check_compartments(...)` alone. `load_member` always calls `refuse_fence_links` next, and
+that refuses this map (the link is in no `follow` folder), so no assistant can ever run with it. The runtime walk now
+answers as the load would: it fails closed, and the `~/work/other` case reads `fenced`. The walk is right and the test
+is wrong. Do not change `scripts/crew_decisions.py`.
+
+Change only that test:
+
+1. Set `follow` to `["~"]` beside the fence, as the test right after it does.
+2. Pass the map through `self.c.refuse_fence_links(...)`, as a load does, before `record_compartment`, so the test can
+   never again use a map that cannot load. Keep both expected answers (`work`, `fenced`) as they are.
+3. After the loop's two cases, add one more assertion block: the same map with no `follow` (`self.config.pop("follow")`,
+   fence `~/work/other`) makes `refuse_fence_links` raise `self.c.CompartmentConfigError`, and `record_compartment` on
+   that same map answers `fenced`: the runtime walk refuses what the load refuses.
+
+Run `python3 tests/crew_decisions_test.py Compartments FenceLinks` and report its last lines and exit code. Leave the
+change uncommitted. Touch no other file.

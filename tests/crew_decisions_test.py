@@ -2581,14 +2581,22 @@ class Compartments(unittest.TestCase):
         target = home / "projects/acme"
         target.mkdir(parents=True)
         (home / "work").symlink_to(target, target_is_directory=True)
+        self.config["follow"] = ["~"]
         record = {"project": "acme", "compartment": "work",
                   "fence_folder": self.c.fold(self.c.encode(target / "secret/x.md"))}
         with patch.dict(os.environ, {"HOME": str(home)}):
             for fence, compartment in (("~/work/other", "work"), ("~/work/secret", "fenced")):
                 with self.subTest(fence=fence):
                     self.config["fenced"] = [fence]
-                    self.assertEqual(self.c.record_compartment(self.c.check_compartments(self.config), record),
-                                     compartment)
+                    compartments = self.c.check_compartments(self.config)
+                    self.c.refuse_fence_links(compartments)
+                    self.assertEqual(self.c.record_compartment(compartments, record), compartment)
+            self.config.pop("follow")
+            self.config["fenced"] = ["~/work/other"]
+            compartments = self.c.check_compartments(self.config)
+            with self.assertRaises(self.c.CompartmentConfigError):
+                self.c.refuse_fence_links(compartments)
+            self.assertEqual(self.c.record_compartment(compartments, record), "fenced")
 
     def test_record_keeps_both_spellings_and_a_link_fence_hides_it(self):
         home = self.h.root / "home"
