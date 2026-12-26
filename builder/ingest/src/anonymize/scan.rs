@@ -1,5 +1,5 @@
 //! Shared masks and scans, with one line index per scanned text.
-use super::{Rules, detect, terms};
+use super::{Rules, detect, overlap::Allowed, terms};
 use regex::Regex;
 use std::{collections::BTreeSet, ops::Range, sync::LazyLock};
 
@@ -13,9 +13,15 @@ static BUILTIN_MASKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 
 pub(super) fn mask(text: &str, rules: &Rules, inserted: &[Range<usize>]) -> String {
-    mask_with(text, rules, inserted, || {
-        let mut hits: Vec<_> = detect::find(text).map(|(range, _)| range).collect();
-        hits.extend(term_hits(text, rules));
+    mask_with(text, rules, inserted, |allowed| {
+        let mut hits: Vec<_> = detect::reaching(text, allowed)
+            .map(|(range, _)| range)
+            .collect();
+        hits.extend(
+            term_hits(text, rules)
+                .into_iter()
+                .filter(|hit| !allowed.holds(hit)),
+        );
         hits
     })
 }
@@ -24,7 +30,7 @@ fn mask_with(
     text: &str,
     rules: &Rules,
     inserted: &[Range<usize>],
-    other_hits: impl FnOnce() -> Vec<Range<usize>>,
+    other_hits: impl FnOnce(&Allowed) -> Vec<Range<usize>>,
 ) -> String {
     let mut masked = text.as_bytes().to_vec();
     for range in inserted {
@@ -39,17 +45,22 @@ fn mask_with(
         }
     }
     if !allowed.is_empty() {
-        let mut hits = other_hits();
+        let allowed = Allowed::new(allowed);
+        let mut hits = other_hits(&allowed);
         for pattern in &rules.patterns {
-            hits.extend(pattern.find_iter(text).map(|m| m.range()));
+            hits.extend(pattern.reaching(text, &allowed));
         }
         for hit in hits {
-            if !allowed
-                .iter()
-                .any(|allow| allow.start <= hit.start && hit.end <= allow.end)
-            {
-                masked[hit.clone()].copy_from_slice(&before[hit]);
-            }
+            // Regex assertions look at most one character past either end of a match.
+            let start = text[..hit.start]
+                .char_indices()
+                .next_back()
+                .map_or(hit.start, |(offset, _)| offset);
+            let end = text[hit.end..]
+                .chars()
+                .next()
+                .map_or(hit.end, |c| hit.end + c.len_utf8());
+            masked[start..end].copy_from_slice(&before[start..end]);
         }
     }
     String::from_utf8(masked).expect("space masking preserves utf8")
@@ -84,7 +95,7 @@ pub(super) fn scan(
     }
     for pattern in &rules.patterns {
         for m in pattern.find_iter(text) {
-            add(m.start(), PATTERN_KIND);
+            add(m.start, PATTERN_KIND);
         }
     }
     if rules
@@ -146,14 +157,8 @@ fn term_hits(text: &str, rules: &Rules) -> Vec<Range<usize>> {
                         start..end
                     });
                 };
-                if *bounded {
-                    for (start, end) in terms::matches(copy, pattern) {
-                        add(start, end);
-                    }
-                } else {
-                    for m in pattern.find_iter(copy) {
-                        add(m.start(), m.end());
-                    }
+                for (start, end) in terms::search(copy, pattern, *bounded) {
+                    add(start, end);
                 }
             }
         }
@@ -184,7 +189,7 @@ pub(super) fn pattern_kind(text: &str, rules: &Rules) -> Option<&'static str> {
         return None;
     }
     let text = super::scrub(text);
-    let masked = mask_with(&text, rules, &[], Vec::new);
+    let masked = mask_with(&text, rules, &[], |_| Vec::new());
     rules
         .patterns
         .iter()

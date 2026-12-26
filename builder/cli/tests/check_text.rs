@@ -1232,3 +1232,21 @@ fn long_help_explains_safe_use_and_all_incomplete_exits() {
         assert!(help.contains(phrase), "missing {phrase}");
     }
 }
+
+#[test]
+fn allowed_phrase_does_not_hide_a_longer_overlapping_pattern() {
+    let f = Fixture::new();
+    f.private(json!({"patterns": ["maple orchard|orchard budget"], "allow": ["maple orchard"]}));
+    for (input, code, kinds) in [
+        ("maple orchard budget", 3, "your pattern\n"),
+        ("maple orchard", 0, ""),
+    ] {
+        checked(
+            &f.run(input.as_bytes(), false),
+            input.as_bytes(),
+            code,
+            kinds,
+            &[],
+        );
+    }
+}

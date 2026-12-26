@@ -88,11 +88,19 @@ pub(super) fn matches<'a>(
     text: &'a str,
     re: &'a Regex,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
+    search(text, re, true)
+}
+
+pub(super) fn search<'a>(
+    text: &'a str,
+    re: &'a Regex,
+    bounded: bool,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
     let mut offset = 0;
     std::iter::from_fn(move || {
         while offset < text.len() {
             let m = re.find_at(text, offset)?;
-            let bounded = !text[..m.start()]
+            let at_boundary = !text[..m.start()]
                 .chars()
                 .next_back()
                 .is_some_and(char::is_alphanumeric)
@@ -102,7 +110,7 @@ pub(super) fn matches<'a>(
                     .is_some_and(char::is_alphanumeric);
             // Advance even after an empty match; literals and terms are nonempty by validation.
             offset = m.start() + text[m.start()..].chars().next()?.len_utf8();
-            if bounded {
+            if !bounded || at_boundary {
                 return Some((m.start(), m.end()));
             }
         }

@@ -1,5 +1,6 @@
 //! Deterministic removal and refusal of private skill details.
 mod detect;
+mod overlap;
 mod rules;
 mod scan;
 mod terms;

@@ -4701,6 +4701,7 @@ dependencies = [
  "flate2",
  "libc",
  "regex",
+ "regex-automata",
  "serde",
  "serde_json",
  "sha1_smol",

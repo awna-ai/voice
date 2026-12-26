@@ -9,6 +9,7 @@ publish.workspace = true
 awna-run = { git = "https://github.com/awna-ai/kit", tag = "awna-run-v0.4.0" }
 voice-core = { path = "../core" }
 regex = "=1.13.1"
+regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 libc = "=0.2.191"
 serde = "1"

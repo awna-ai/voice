@@ -1,4 +1,7 @@
-use super::terms::{self, Term};
+use super::{
+    overlap::Pattern,
+    terms::{self, Term},
+};
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 use std::{
@@ -12,7 +15,7 @@ use voice_core::{
 
 pub struct Rules {
     pub(super) terms: Vec<Term>,
-    pub(super) patterns: Vec<Regex>,
+    pub(super) patterns: Vec<Pattern>,
     pub(super) allow: Vec<Regex>,
     never_copy: Vec<String>,
     pub(super) drop_files: Vec<String>,
@@ -124,13 +127,9 @@ impl Rules {
                         if s.len() > 1000 {
                             return Err(bad(format!("{at} must be at most 1000 bytes")));
                         }
-                        rules.patterns.push(
-                            RegexBuilder::new(s)
-                                .case_insensitive(true)
-                                .size_limit(1 << 20)
-                                .build()
-                                .map_err(|_| error())?,
-                        );
+                        rules
+                            .patterns
+                            .push(Pattern::new(s, true, 1 << 20).map_err(|_| error())?);
                     }
                     "allow" => {
                         if !valid_literal(s, 3) {
