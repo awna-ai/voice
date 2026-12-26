@@ -71,7 +71,7 @@ pub fn post_findings_refs(
         decoded.push(&block.objections);
     }
     let decoded = decoded.join("\n");
-    let unescaped = unescaped(text);
+    let unescaped = unescaped(text, false);
     let mut found = BTreeSet::new();
     for value in [text, decoded.as_str(), unescaped.as_str()] {
         found.extend(text_findings(value));
@@ -94,10 +94,48 @@ fn filter_kind(text: &str, filter: &Filters) -> Option<&'static str> {
     }
 }
 
-// Filters use single spaces, so line wraps or no-break spaces must not hide a phrase.
-// Only filters read this copy: joining lines would join unrelated numbers.
-fn ordinary_spacing(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+// Only filters read this copy, beside the original form. Keep number separators unchanged.
+fn filter_reading(text: &str) -> String {
+    static SEPARATORS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\s>#*_~`|/\\-]+").expect("fixed filter separators"));
+    let text = text.replace(['\u{2019}', '\u{2018}', '\u{02bc}'], "'");
+    SEPARATORS
+        .replace_all(&text, |captures: &regex::Captures<'_>| {
+            let matched = captures.get(0).expect("separator match");
+            let before = text[..matched.start()].chars().next_back();
+            let after = text[matched.end()..].chars().next();
+            if before.is_some_and(char::is_numeric) && after.is_some_and(char::is_numeric) {
+                matched.as_str().to_owned()
+            } else {
+                " ".to_owned()
+            }
+        })
+        .into_owned()
+}
+
+// Read wrapped words and phone numbers without joining separate lines of numbers or paragraphs.
+fn unwrapped(text: &str) -> String {
+    static BREAKS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[ \t]*\r?\n[ \t>]*").expect("fixed line breaks"));
+    static HYPHEN_BREAKS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"([\p{L}\p{N}])-\n").expect("fixed hyphen breaks"));
+    let text = BREAKS.replace_all(text, "\n");
+    HYPHEN_BREAKS
+        .replace_all(&text, |captures: &regex::Captures<'_>| {
+            let matched = captures.get(0).expect("hyphen break match");
+            let before = captures[1].chars().next().expect("letter or digit");
+            match text[matched.end()..].chars().next() {
+                Some(after) if after.is_alphanumeric() => {
+                    if before.is_alphabetic() && after.is_alphabetic() {
+                        before.to_string()
+                    } else {
+                        format!("{before}-")
+                    }
+                }
+                _ => matched.as_str().to_owned(),
+            }
+        })
+        .into_owned()
 }
 
 /// Sorted kinds of private details in a text shared without changing it.
@@ -106,8 +144,8 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
     let mut found: BTreeSet<_> = post_findings_refs(text, None, &[filters])
         .into_iter()
         .collect();
-    let unescaped = unescaped(text);
-    let short_controls = self::unescaped(&text.replace(r"\b", r"\u0008").replace(r"\f", r"\u000c"));
+    let unescaped = unescaped(text, false);
+    let short_controls = self::unescaped(text, true);
     let mut forms = BTreeSet::new();
     for form in [text, unescaped.as_str(), short_controls.as_str()] {
         let control_stripped: String = form
@@ -115,7 +153,13 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
             .collect();
         let invisible_spaced = voice_ingest::anonymize::space_invisibles(form);
-        for value in [form, control_stripped.as_str(), invisible_spaced.as_str()] {
+        let unwrapped = unwrapped(form);
+        for value in [
+            form,
+            control_stripped.as_str(),
+            invisible_spaced.as_str(),
+            unwrapped.as_str(),
+        ] {
             forms.insert(value.to_owned());
             forms.insert(scrub(value));
             forms.insert(radio_panels::clean(value, usize::MAX));
@@ -126,7 +170,7 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
     for value in forms {
         found.extend(text_findings(&value));
         found.extend(filter_kind(&value, filters));
-        found.extend(filter_kind(&ordinary_spacing(&value), filters));
+        found.extend(filter_kind(&filter_reading(&value), filters));
         found.extend(voice_ingest::anonymize::text_kinds(&value, rules));
     }
     found.into_iter().collect()
@@ -134,7 +178,7 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
 
 // The text with its JSON escapes read as characters: a model reads them so in any block or prose, and
 // only the last block is decoded.
-fn unescaped(text: &str) -> String {
+fn unescaped(text: &str, short_controls: bool) -> String {
     let mut units = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find('\\') {
@@ -147,6 +191,8 @@ fn unescaped(text: &str) -> String {
             .and_then(|hex| u16::from_str_radix(hex, 16).ok());
         let (unit, length) = match (code, rest.as_bytes().first()) {
             (Some(code), _) => (code, 5),
+            (None, Some(b'b')) if short_controls => (8, 1),
+            (None, Some(b'f')) if short_controls => (12, 1),
             (None, Some(b'n' | b'r' | b't')) => (u16::from(b' '), 1),
             (None, Some(&c @ (b'\\' | b'/' | b'"'))) => (u16::from(c), 1),
             _ => (u16::from(b'\\'), 0),

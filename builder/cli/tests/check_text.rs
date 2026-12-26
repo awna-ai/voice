@@ -208,6 +208,161 @@ fn ordinary_spacing_cannot_hide_a_personal_filter() {
 }
 
 #[test]
+fn quoted_and_marked_up_personal_phrases_are_found() {
+    let f = Fixture::new();
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for separator in [
+            "\n> ", "\r\n> ", "\n>> ", "\n// ", "\n# ", "\n * ", "\n- ", r"\n> ", " **", "-", " | ",
+        ] {
+            let input = format!("{} hidden{separator}family detail", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 22]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "private\n",
+            &["hidden family detail", "family detail"],
+        );
+    }
+}
+
+#[test]
+fn wrapped_lines_cannot_hide_phone_numbers_terms_or_personal_filters() {
+    let f = Fixture::new();
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for (tail, kinds) in [
+            ("202-555-\n0147", "phone\n"),
+            ("202-555-\r\n0147", "phone\n"),
+            ("> call 202-555\n> 0147", "phone\n"),
+            ("> call 202-555-\n> 0147", "phone\n"),
+            ("Peb-\nble Freight", "your term\n"),
+            ("hidden fam-\nily detail", "private\n"),
+            ("202-555- \t\r\n\t>> 0147", "phone\n"),
+            ("hidden fam- \t\n\t>> ily detail", "private\n"),
+        ] {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output, kinds));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output, _)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 16]
+    );
+    for (input, output, kinds) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            kinds,
+            &[
+                "202-555-0147",
+                "hidden family detail",
+                "family detail",
+                "ble Freight",
+            ],
+        );
+    }
+}
+
+#[test]
+fn separate_numbers_and_paragraphs_stay_clean() {
+    let f = Fixture::new();
+    for filler in [0, 8001] {
+        for tail in [
+            "Order 1234\n5678 trees",
+            "- 12\n- 34",
+            "hidden fam-\n\nily detail",
+            "hidden fam- \t\r\n> \t\r\n> ily detail",
+        ] {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            checked(
+                &f.run(input.as_bytes(), false),
+                input.as_bytes(),
+                0,
+                "",
+                &[],
+            );
+        }
+    }
+}
+
+#[test]
+fn apostrophe_variants_cannot_hide_a_personal_filter() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("robin's hidden trip"));
+    let mut cases = Vec::new();
+    for apostrophe in ['\u{2019}', '\u{2018}', '\u{02bc}'] {
+        let input = format!("robin{apostrophe}s hidden trip");
+        let output = f.run(input.as_bytes(), false);
+        cases.push((input, output));
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 3]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "private\n",
+            &["robin's hidden trip", "hidden trip"],
+        );
+    }
+}
+
+#[test]
+fn short_control_and_escaped_backslash_keep_the_term_reading() {
+    let f = Fixture::new();
+    let input = r"Peb\bble \\freight";
+    checked(
+        &f.run(input.as_bytes(), false),
+        input.as_bytes(),
+        3,
+        "your term\n",
+        &[],
+    );
+}
+
+#[test]
+fn number_tables_spacing_and_sentence_boundaries_stay_clean() {
+    let f = Fixture::new();
+    for input in [
+        "| 100 | 200 | 300 |\n| --- | --- | --- |\n| 400 | 500 | 600 |",
+        "100  200  3000",
+        "It was hidden. Family detail follows.",
+    ] {
+        checked(
+            &f.run(input.as_bytes(), false),
+            input.as_bytes(),
+            0,
+            "",
+            &[],
+        );
+    }
+}
+
+#[test]
 fn secret_spacing_lf() {
     let f = Fixture::new();
     let input = "hidden access\nphrase";
@@ -666,6 +821,9 @@ fn long_help_explains_safe_use_and_all_incomplete_exits() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for phrase in [
+        "none of the patterns Voice and the person listed was found in the text as it is written",
+        "not a promise that nothing private is in it",
+        "A word broken without a hyphen, a different spelling or HTML between the words is not found",
         "Exit 5",
         "only ever read from stdin",
         "must not be given as an argument",
