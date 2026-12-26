@@ -53,27 +53,32 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier:** not run; a 12-line test change on no trigger path.
 - **Skills:** ✅ tdd-skill, security-and-hardening, project-config, code-quality.
 
-## VF91a: a filter finds its phrase when formatting or a line wrap breaks it (2026-12-26, lane: V1; built, not landed yet)
+## VF91a: a filter finds its phrase when formatting or a line wrap breaks it (2026-12-26, lane: V1)
 
 - **What:** `Filters::kind` and `Filters::lines` run each `personal` and `secret` filter as written, and again as a looser pattern
   (`builder/ingest/src/filters/loose.rs`) on a plain copy of the text. The change is in the pattern, not the text, as VF77 asked. A table of
   examples (`tests/fixtures/loose_patterns.json`) says what each kind of pattern becomes; VF91b holds Python to the same table.
-- **Who built it:** Codex, from `VF91a-filters-allow-formatting.md` (`624145be`) and `VF91a-fixup-1.md`; V1 briefed and reviewed.
-- **Verifier** (Fable, on `624145be`): FAIL, rightly. The gap crossed blank lines, headings, list items and table cells; number shapes read the plain
-  copy, where a tab is a space; and names such as `credit_card` were found. Fix-up 1 closes these and takes her should-fixes.
-- **Verifier, repeat** (Opus, on `b9227d89`): PASS-WITH-SHOULD-FIX. The first pass's must-fixes are closed; no line lost over 20 filters and 1,200 texts each; the
-  splitter kept its meaning over 40 filters. Four should-fixes are briefed in `VF91a-fixup-2.md` and not built yet.
-- **Security review** (sub-task, on `624145be`, 6 files, 1,168 lines added): nothing critical or high; three medium, six low. Fixed in fix-up 1: one
-  filter alternative that can't be read turned the looser reading off for all of them; a long filter was slow; a filter's own curly marks; a space that comes first
-  in a group. **Left for VF91c:** saying so when an alternative has no looser form (`check-text`'s help and the privacy check). Accepted: the memory a very long filter takes to compile
-  (about 510 MB for 60 KB), and no hidden character inside a word that a bracket class starts (`[Mm]aple`).
+- **Who built it:** Codex, from `VF91a-filters-allow-formatting.md` and `VF91a-fixup-1.md` to `-4.md`; V1 briefed and reviewed.
+- **Verifier, five passes:**
+  1. Fable, on the first build: FAIL, rightly. The gap crossed blank lines, headings, list items and table cells; number shapes read the plain copy, where a tab is a space;
+     and names such as `credit_card` were found.
+  2. Opus, on fix-up 1: PASS-WITH-SHOULD-FIX, four should-fixes, closed in fix-up 2.
+  3. Opus, on fix-up 2: PASS-WITH-SHOULD-FIX. Nothing lost over 636,000 runs. Three should-fixes, closed in fix-up 3: one `#` branch took the line break from every branch
+     of a group (the fix-up 2 brief asked for that, and was too wide), phone filters still read a table row, and `24/7 clinic` was lost over a line break.
+  4. Opus, on fix-up 3: PASS-WITH-SHOULD-FIX. Two should-fixes, closed in fix-up 4: a phone filter with an optional `x` or `tel` part read a table row, and `\B#` after a gap was never found.
+  5. Opus, on fix-up 4: see the commit that lands this record.
+- **Security review** (sub-tasks, on the first build, then on `624145be..` fix-up 2: 7 files, 752 lines added): nothing critical or high in either. Fix-up 1 took the first one's three mediums. The
+  second has two lows, accepted: text with accents, CJK or emoji is read more slowly, in step with its length (2 MiB with the template took 2.4 s, against 1.0 s for the filters as written); and a second wrapped
+  phrase that starts at the end of a line with a hit is not listed on its own line, though the text is still refused.
+- **Left for VF91c:** saying so when an alternative has no looser form (`check-text`'s help and the privacy check).
+- **Accepted limits:** a very long filter takes much memory to compile (measured: 445 MB for 52 KB, 882 MB for 104 KB; past about 150 KB the filter as written is refused first). No hidden character inside a word that a
+  bracket class starts (`[Mm]aple`). A heading can still join when something optional comes before the `#`, or the `#` is in a class.
 - **Chosen on purpose:** a slash between two words (`x-ray/results`) and an underscore (`credit_card`) are not a gap, because neither can be told from a path or a name in
-  code, and the privacy check stops a save on one finding. A hyphen is (`credit-card`). A gap crosses one line break, never a blank line. Digit shapes, keys and email addresses are
+  code, and the privacy check stops a save on one finding. A hyphen is (`credit-card`). A gap crosses one line break, never a blank line. Digit shapes, keys, email addresses and a filter of digits alone are
   read only as they are written, so a hidden character inside one still hides it, as before.
-- **Counted on `624145be`, before the fix-up made it stricter** (`voice privacy-check`, old build against new): 1,279 public files, 589 findings became 602, none lost, and the new ones looked at were real
-  wrapped or marked phrases. Two real member folders: 869 became 872, and 3 stayed 3 (counts only).
-- **Verified:** `voice-ingest` (358), `voice-panel-runner` and `voice-grow` (537), fmt and clippy.
-- **Not verified yet:** the counts and times on fix-up 1 in a release build, and the full `ci-local.sh`, which runs as this lands.
+- **Counted** (`voice privacy-check`, `main`'s build against this one): 1,279 public files, 589 findings became 600, none lost. Two real member folders: 869 became 872, and 3 stayed 3 (counts only).
+- **Timed** (release build, the template's filters, 64 KiB): prose 1.3 ms, a run of hyphens or stars 0.6 ms, `maple` with a tail of hidden characters 60 ms.
+- **Verified:** `voice-ingest` (387), `voice-panel-runner` and `voice-grow` (537), fmt and clippy, then the full `ci-local.sh` as it landed.
 - **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, plain-language, project-config.
 
 ## VF77: `voice check-text` prints only the kinds of private detail in a text (2026-12-26, lane: V1)
