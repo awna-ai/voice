@@ -964,8 +964,11 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
 - **An allowed phrase quiets the person's list and the anonymizer's built-in checks that run with it** (among them keys,
   phone numbers, ticket ids, private hosts and network addresses), as in `voice anonymize`. The member's filters (some
   phones and keys) and the panel guard's own checks (email, path) never read the allowed list, and a copy can change the
-  phrase, so a text that was fine may be refused. The reverse has one known case, on `main` before this: an allowed phrase
-  can hide a longer one that overlaps it when one pattern matches both (VF92).
+  phrase, so a text that was fine may be refused.
+- **An allowed phrase never hides a match that only overlaps it (VF92).** A match stays quiet only when one allowed phrase
+  holds all of it. Voice looks at every way a pattern can match from inside an allowed phrase, the longest first, so
+  a lazy pattern counts too: `maple.*?orchard` with `maple orchard` allowed is reported when another `orchard` follows on
+  the line. Reporting too much is the safe side here: allow the longer phrase, or write a narrower pattern.
 - **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A
   caller that is fine with Voice's own checks alone accepts 5 on purpose; `"anonymizer": {}` says there is nothing to list.
 - **The text is reported, never changed.** What the anonymizer would replace in a copied skill (a term, a home folder, a
