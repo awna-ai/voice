@@ -2,6 +2,39 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## Ejatf1sT: the gate also runs ai-personas' tests (2026-12-25, lane: V2)
+
+- **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-25T211558-0500-r2`. Codex wrote the tests and the change in four
+  dispatches from `plans/briefs/Ejatf1sT-personas-tests-in-the-gate.md`; Claude briefed, reviewed and measured.
+- **Why:** `ai-personas` imports `scripts/crew_decisions.py`. A change here (`bcb01ff`) left three of its tests red for two days,
+  because this gate never ran them.
+- **The change** (`scripts/ci-local.sh`): the full tier runs that repo's `scripts/ci.sh` with `VOICE_DIR` set to the
+  checkout under test, after the Rust checks, and fails with its exit code. The touched tier does so when a `scripts/crew_*.py`
+  file changed. The checkout is `AI_PERSONAS_DIR`, or the folder beside the main checkout, so linked worktrees find it
+  too. A missing one, or one another account owns, prints one line and the gate goes on. The gate prints the commit it judged.
+- **Where it really runs:** only on a machine that has the checkout. The five Voice lands before this one were all gated on
+  such a Mac, but a gate that another host takes prints the skip line and passes. The nightly `verify-main.sh`, on the Mac
+  that has the checkout, is the backstop, within a day.
+- **Red, then green:** case 1 failed on its own assertion first. Nine mutants killed on the first commit.
+- **Replayed:** the touched gate, with `crew_decisions.py` changed by a comment and `ai-personas` as it was just before its own fix,
+  ran every step before it green, then exited 1 on two of the tests that had been red. The three tests there that need a
+  built `voice` pass with this branch's.
+- **Security review** (sub-task, Sonnet, `git diff origin/main...HEAD` at `92a75e98`, 5 files, +208 -3): no critical or high.
+  Taken: the ownership check, the judged-commit line and the row in `.ai/SECURITY.md`. Accepted: `verify-main.sh` judges the
+  sibling as it stands (the printed commit and "uncommitted changes" show when that is the cause); its output goes to
+  the local log only; a relative `AI_PERSONAS_DIR` resolves against the repo root; a remote slot's neighbouring folder is
+  the same account's.
+- **Verifier** (Fable, at `92a75e98`): PASS-WITH-SHOULD-FIX, 15 of 17 mutants killed. Taken: the vacuous half of case 7 and the
+  judged-commit line. Accepted: a checkout backed by a bare repo looks beside the bare repo (`AI_PERSONAS_DIR` covers it),
+  `--list` now needs a git checkout, and the step's place in the touched tier is not pinned by a test.
+- **Verifier, second pass** (Opus, at `75f4b198`): PASS-WITH-SHOULD-FIX, 18 of 20 mutants caught. Taken: a failed
+  `git status` read as clean (now "changes unknown"), the status call wrote the other checkout's index, and the security
+  row said more than the code does. The folder-owner half of the ownership check has no test, because it needs root; it
+  was checked by reading, and the row says so.
+- **No third pass:** the last fix-up adds about 14 lines in files she read, with a red test first.
+- **Not verified:** `verify-main.sh` end to end with the new step, and a git older than 2.31.
+- **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, project-config, plain-language.
+
 ## VF87: `pending` does less for each folder and each transcript (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T201432-0500-r1`. Codex wrote the tests and the change in four
