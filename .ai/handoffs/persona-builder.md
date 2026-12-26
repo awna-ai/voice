@@ -983,8 +983,13 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Landed with PG3a.s1 from `lane-v2/train-1226`** (2026-12-26, lane: V2), rebased from main `892c961` to
   `cace67ad`. One conflict, in `scripts/ci-local.sh`'s path map: main's `personas=true` line for `scripts/crew_*.py`
   and PG3a.s1's two logger-check lines are both kept. Every other commit's patch-id is unchanged. Main had since
-  rewritten `pending` (VF84, VF87), which calls `overlaps_fenced` for each folder, so the pair was tested and
-  reviewed again together: 423 `crew_decisions` tests, `ci_local_test`, `logger_check_test` and the logger check pass.
+  rewritten `pending` (VF84, VF87); it never calls `overlaps_fenced`, so its time and its answers are the same.
+  The per-folder caller is `claude_touched`, for `sources review`, where a call takes about 0.1 ms longer with 6
+  fences (measured, 400 invented folders). 423 `crew_decisions` tests, `ci_local_test`, `logger_check_test` and the
+  logger check pass on the rebased code. A repeat Verifier (Opus) on both slices: PASS-WITH-SHOULD-FIX, her
+  one should-fix (this entry said `pending` calls the check) and her nits on the records taken; 7 of 7 mutants killed.
+  Security review (Opus, `origin/main...354291cb`, 8 files) of both slices: no critical, high or medium in the
+  diff; one low, the same wrong sentence, fixed. One medium that was already on main is its own card, VF89.
 
 - **Why:** found by VF35's Verifier. `overlaps_fenced` asked "is a fence inside this look?" with path parts only,
   so a look that holds a fence escaped when written `/System/Volumes/Data<path>` (the Mac's data volume, a mount
@@ -1022,7 +1027,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   needs a new direct dependency through the intake, and covers release builds only, leaving debug builds and tests
   writing trace lines to any logger.
 - **What:** `scripts/logger-check.sh [<repo dir>]` fails when `Cargo.lock` holds a crate that installs a `log`
-  logger or a `tracing` subscriber, or bridges one (36 names, exact match), or when any tracked or untracked `.rs`
+  logger or a `tracing` subscriber, or bridges one (35 names, exact match), or when any tracked or untracked `.rs`
   file calls `set_logger`, `set_logger_racy`, `set_boxed_logger`, `set_global_default`, or
   `subscriber::`/`dispatcher::` `set_default`/`with_default` (whole words). It names each hit by crate or
   `path:line` (the path `%q`-escaped), never echoing a source line, and a grep that can't read a file fails it.
@@ -1032,10 +1037,11 @@ One record per slice, newest first. Paraphrase only; no real person.
   mappings).
 - **Brief:** `plans/briefs/PG3a.s1-no-logger-gate.md`. Claude-direct: Codex's tool host timed out at start four
   times (`gRPC code-mode host timed out`), as in earlier Teo runs.
-- **Commits:** `fc4ecd5` (brief, red tests), `3223435` (the check and the gate wiring), `414e378` (fix-up 1, the
-  security review's findings), and this record.
+- **Commits:** `bbf8120a` (brief, red tests), `8a4277d8` (the check and the gate wiring), `5a9ca267` (fix-up 1, the
+  security review's findings), and this record; before the 2026-12-26 rebase they were `fc4ecd5`, `3223435`
+  and `414e378`.
 - **Tests:** red first: `logger_check_test` 14 failures (no script) and `ci_local_test` "full gate order
-  changed"; then green: `bash tests/logger_check_test.sh` (16 cases after fix-up 1), `bash tests/ci_local_test.sh`
+  changed"; then green: `bash tests/logger_check_test.sh`, `bash tests/ci_local_test.sh`
   (all passed, 16 min on Teo at load ~25; its cross-read check found both new mappings), shellcheck on every new
   and changed shell file, `bash scripts/logger-check.sh` on this repo (no logger installed). Mutants, all killed
   (`mutate-check.sh`): a crate dropped from the list, the source scan reading nothing, untracked files dropped, the
@@ -1051,7 +1057,7 @@ One record per slice, newest first. Paraphrase only; no real person.
   reviewer notes the crate list is a denylist by nature; her stronger control is `log`'s `max_level_debug` +
   `release_max_level_debug` features on one workspace crate, which compiles ureq-proto's `trace!` out whatever
   logger exists (the card's option 1, through the dependency intake).
-- **Verifier:** not run; the card says no (the change does not touch the network path).
+- **Verifier:** the card asked for none; the repeat pass on 2026-12-26 covered this slice with VF37 (its record).
 - **Not verified:** the full `ci-local.sh` on this branch (it lands with it).
 
 ## PG3a: the hosted API provider (2026-12-16, lane: V2)
