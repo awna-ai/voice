@@ -349,8 +349,9 @@ fn number_tables_spacing_and_sentence_boundaries_stay_clean() {
     let f = Fixture::new();
     for input in [
         "| 100 | 200 | 300 |\n| --- | --- | --- |\n| 400 | 500 | 600 |",
-        "100  200  3000",
         "It was hidden. Family detail follows.",
+        "2024\n2025\n2026",
+        "- 100\n- 200\n- 300",
     ] {
         checked(
             &f.run(input.as_bytes(), false),
@@ -358,6 +359,163 @@ fn number_tables_spacing_and_sentence_boundaries_stay_clean() {
             0,
             "",
             &[],
+        );
+    }
+}
+
+#[test]
+fn spacing_cannot_hide_the_templates_patient_filter() {
+    let f = Fixture::new();
+    let template: Value =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    f.member(|member| member["filters"]["secret"] = template["filters"]["secret"].clone());
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for separator in ["\n", "\r\n", "  ", "\u{a0}", "\n> "] {
+            let input = format!("{} patient{separator}#4", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 10]
+    );
+    for (input, output) in cases {
+        checked(&output, input.as_bytes(), 3, "secret\n", &["patient", "#4"]);
+    }
+}
+
+#[test]
+fn spacing_cannot_hide_personal_filters_with_their_own_marks() {
+    let f = Fixture::new();
+    f.member(|member| {
+        member["filters"]["personal"] = json!("x-ray results|blue/green house|garden_club dues");
+    });
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for (start, end) in [
+            ("x-ray", "results"),
+            ("blue/green", "house"),
+            ("garden_club", "dues"),
+        ] {
+            for separator in ["\n", "  ", "\u{a0}", "\n> "] {
+                let input = format!("{} {start}{separator}{end}", "z".repeat(filler));
+                let output = f.run(input.as_bytes(), false);
+                cases.push((input, output));
+            }
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 24]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "private\n",
+            &["x-ray", "blue/green", "garden_club"],
+        );
+    }
+}
+
+#[test]
+fn a_hyphenated_personal_filter_keeps_its_hyphen_at_a_wrap() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("x-ray results"));
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        let input = format!("{} x-\nray results", "z".repeat(filler));
+        let output = f.run(input.as_bytes(), false);
+        cases.push((input, output));
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 2]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "private\n",
+            &["x-ray results"],
+        );
+    }
+}
+
+#[test]
+fn typographic_hyphens_cannot_hide_personal_filters_or_phone_numbers() {
+    let f = Fixture::new();
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for (tail, kinds) in [
+            ("hidden\u{2011}family detail", "private\n"),
+            ("202\u{2011}555\u{2011}0147", "phone\n"),
+            ("202\u{2013}555\u{2013}0147", "phone\n"),
+        ] {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output, kinds));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output, _)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 6]
+    );
+    for (input, output, kinds) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            kinds,
+            &["hidden family detail", "family detail", "202-555-0147"],
+        );
+    }
+}
+
+#[test]
+fn extra_spaces_cannot_hide_phone_numbers() {
+    let f = Fixture::new();
+    let template: Value =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    f.member(|member| member["filters"]["secret"] = template["filters"]["secret"].clone());
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for tail in ["202  555  0147", "202-555  0147", "100  200  3000"] {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((input, output));
+        }
+    }
+    assert_eq!(
+        cases
+            .iter()
+            .map(|(_, output)| output.status.code())
+            .collect::<Vec<_>>(),
+        vec![Some(3); 6]
+    );
+    for (input, output) in cases {
+        checked(
+            &output,
+            input.as_bytes(),
+            3,
+            "secret\n",
+            &["202  555  0147", "202-555  0147", "100  200  3000"],
         );
     }
 }

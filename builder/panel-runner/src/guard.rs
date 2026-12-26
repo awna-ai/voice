@@ -94,13 +94,17 @@ fn filter_kind(text: &str, filter: &Filters) -> Option<&'static str> {
     }
 }
 
+// Only filters read this copy, because joining lines would join unrelated numbers.
+fn single_spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 // Only filters read this copy, beside the original form. Keep number separators unchanged.
 fn filter_reading(text: &str) -> String {
     static SEPARATORS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\s>#*_~`|/\\-]+").expect("fixed filter separators"));
-    let text = text.replace(['\u{2019}', '\u{2018}', '\u{02bc}'], "'");
     SEPARATORS
-        .replace_all(&text, |captures: &regex::Captures<'_>| {
+        .replace_all(text, |captures: &regex::Captures<'_>| {
             let matched = captures.get(0).expect("separator match");
             let before = text[..matched.start()].chars().next_back();
             let after = text[matched.end()..].chars().next();
@@ -113,20 +117,31 @@ fn filter_reading(text: &str) -> String {
         .into_owned()
 }
 
+fn plain_marks(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{2019}' | '\u{2018}' | '\u{02bc}' => '\'',
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' => '-',
+            _ => c,
+        })
+        .collect()
+}
+
 // Read wrapped words and phone numbers without joining separate lines of numbers or paragraphs.
-fn unwrapped(text: &str) -> String {
+fn unwrapped(text: &str, keep_hyphen: bool) -> String {
     static BREAKS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[ \t]*\r?\n[ \t>]*").expect("fixed line breaks"));
     static HYPHEN_BREAKS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"([\p{L}\p{N}])-\n").expect("fixed hyphen breaks"));
-    let text = BREAKS.replace_all(text, "\n");
+    let text = plain_marks(text);
+    let text = BREAKS.replace_all(&text, "\n");
     HYPHEN_BREAKS
         .replace_all(&text, |captures: &regex::Captures<'_>| {
             let matched = captures.get(0).expect("hyphen break match");
             let before = captures[1].chars().next().expect("letter or digit");
             match text[matched.end()..].chars().next() {
                 Some(after) if after.is_alphanumeric() => {
-                    if before.is_alphabetic() && after.is_alphabetic() {
+                    if !keep_hyphen && before.is_alphabetic() && after.is_alphabetic() {
                         before.to_string()
                     } else {
                         format!("{before}-")
@@ -140,6 +155,8 @@ fn unwrapped(text: &str) -> String {
 
 /// Sorted kinds of private details in a text shared without changing it.
 /// Check full-length forms because the panel guard cuts its cleaned copy at 8,000 characters.
+/// Check every reading beside the others; none replaces another, because a filter may hold
+/// the very mark another reading takes out.
 pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec<&'static str> {
     let mut found: BTreeSet<_> = post_findings_refs(text, None, &[filters])
         .into_iter()
@@ -153,12 +170,14 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
             .collect();
         let invisible_spaced = voice_ingest::anonymize::space_invisibles(form);
-        let unwrapped = unwrapped(form);
+        let joined = unwrapped(form, false);
+        let hyphen_kept = unwrapped(form, true);
         for value in [
             form,
             control_stripped.as_str(),
             invisible_spaced.as_str(),
-            unwrapped.as_str(),
+            joined.as_str(),
+            hyphen_kept.as_str(),
         ] {
             forms.insert(value.to_owned());
             forms.insert(scrub(value));
@@ -169,9 +188,10 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
     }
     for value in forms {
         found.extend(text_findings(&value));
-        found.extend(filter_kind(&value, filters));
-        found.extend(filter_kind(&filter_reading(&value), filters));
         found.extend(voice_ingest::anonymize::text_kinds(&value, rules));
+        found.extend(filter_kind(&value, filters));
+        found.extend(filter_kind(&single_spaced(&value), filters));
+        found.extend(filter_kind(&filter_reading(&value), filters));
     }
     found.into_iter().collect()
 }
