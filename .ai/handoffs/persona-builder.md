@@ -29,9 +29,9 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **What:** a text on stdin, at most 64 KiB, checked with the panel guard's checks and the anonymizer's rules, shared
   and not copied; `--model-check` also asks the assistant's own model server. The exits and the reasons are in
   `.ai/DECISIONS.md`, under this date.
-- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 and 4 (the repeat passes).
+- **Commits:** the command, then fix-ups 1 (the security review), 2 (the first Verifier pass), 3 to 5 (the repeat passes).
   The review and the first pass read `e1e7f1bf` and `e8161c33`, the same commits before the rebase onto VF90.
-- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-4.md`.
+- **Who built it:** Codex, from `VF77-check-text.md` and `VF77-fixup-1.md` to `VF77-fixup-5.md`.
 - **Security review** (sub-task, on `e1e7f1bf`, 11 files, 1,003 lines added): nothing critical or high, four medium, five low.
   Fixed in fix-up 1: control characters, forms cut at 8,000 characters, a missing private list read as clean, a long text
   a model server could cut short, private markers inside a line. Put in the command's help: an allowed phrase passes, `--help`
@@ -46,15 +46,22 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Verifier, third pass** (Opus, on `4f9fbe22`): FAIL, rightly. A plain line wrap inside a phrase from the member's own
   filters read as clean, and always had. Fix-up 4 has the filters read each form with single spaces too, reads a hidden
   character alone between words as a space, and gives the panel guard back its own reader, which fix-up 3 had changed.
-- **Accepted, so exit 0 does not cover it,** all against the member's own filters: two hidden characters that Voice treats
-  alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); a line break or a line
-  separator inside a word; full-width letters. Listed terms are found in the first and the last. For every check: a
-  hidden character outside the shared list (U+2800, U+FFF9 to U+FFFB, U+1BCA0, U+E0080).
-- **Accepted the other way:** code with `\b` or `\f` in it can be reported as holding a path.
-- **Left for its own card:** the panel guard reads a post's line wraps the way this command did before fix-up 4.
-- **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's 32 tests,
-  the fake model server's cases included, and the full `ci-local.sh` as this landed. Eight of nine mutants killed at
-  fix-up 1; every case added since failed before its fix, except the literal `\n`, which was already found. Some checked forms cover for each other, so taking one out may fail no test.
+- **Verifier, fourth pass** (Opus, on `7db0d0e2`): FAIL, rightly. A phrase wrapped inside a quoted reply, and one written
+  with a curly apostrophe, read as clean. Fix-up 5 gives the filters one reading for all ordinary writing, undoes line
+  wraps for every check (V1's own probe: a phone number wrapped after its hyphen was missed), brings back a form fix-up 4
+  had dropped, and says in the help and in `.ai/DECISIONS.md` what exit 0 promises.
+- **Accepted, so exit 0 does not cover it.** Against the member's own filters: two hidden characters that Voice treats
+  alike, one between words and one inside a word (U+200B and U+200C, or `\b` and `\u0007`); full-width letters. For every
+  check: a word broken without a hyphen; a different spelling; HTML between the words; and, inside a word, a hidden
+  character outside the shared list (U+2800, U+FFF9 to U+FFFB, U+1BCA0, U+E0080).
+- **Accepted the other way:** code with `\b` or `\f` in it can be reported as holding a path, and words that only meet over
+  a paragraph break or a list item can be reported as a phrase.
+- **Left for VF91** (https://trello.com/c/8FbefzT9): every other reader of a member's filters, the privacy check and the panel
+  guard included, still misses a phrase that a line wrap breaks.
+- **Verified:** `voice-ingest`, `voice-panel-runner` and `voice-api` whole; the command's own tests, the fake model server's
+  cases included; and the full `ci-local.sh` as this landed. Eight of nine mutants killed at fix-up 1. Every missed case
+  the later passes found failed as a test before its fix. Some checked forms cover for each other, so taking one out may
+  fail no test.
 - **Not verified:** a real model server; the panic hook (no text was found that causes a crash); a side-by-side run
   against `voice anonymize`.
 - **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, plain-language, project-config.
