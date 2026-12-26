@@ -117,6 +117,26 @@ fn filter_reading(text: &str) -> String {
         .into_owned()
 }
 
+// Take off markup while keeping a filter's own #, hyphen, slash and inner underscore.
+fn undecorated(text: &str) -> String {
+    static MARKUP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[*`~|>_]").expect("fixed markup marks"));
+    let undecorated = MARKUP.replace_all(text, |captures: &regex::Captures<'_>| {
+        let matched = captures.get(0).expect("markup match");
+        let before = text[..matched.start()].chars().next_back();
+        let after = text[matched.end()..].chars().next();
+        if matched.as_str() == "_"
+            && before.is_some_and(char::is_alphanumeric)
+            && after.is_some_and(char::is_alphanumeric)
+        {
+            "_"
+        } else {
+            " "
+        }
+    });
+    single_spaced(&undecorated)
+}
+
 fn plain_marks(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -133,8 +153,7 @@ fn unwrapped(text: &str, keep_hyphen: bool) -> String {
         LazyLock::new(|| Regex::new(r"[ \t]*\r?\n[ \t>]*").expect("fixed line breaks"));
     static HYPHEN_BREAKS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"([\p{L}\p{N}])-\n").expect("fixed hyphen breaks"));
-    let text = plain_marks(text);
-    let text = BREAKS.replace_all(&text, "\n");
+    let text = BREAKS.replace_all(text, "\n");
     HYPHEN_BREAKS
         .replace_all(&text, |captures: &regex::Captures<'_>| {
             let matched = captures.get(0).expect("hyphen break match");
@@ -162,9 +181,14 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
         .into_iter()
         .collect();
     let unescaped = unescaped(text, false);
-    let short_controls = self::unescaped(text, true);
+    let json_unescaped = self::unescaped(text, true);
+    let mut inputs = BTreeSet::new();
+    for input in [text, unescaped.as_str(), json_unescaped.as_str()] {
+        inputs.insert(input.to_owned());
+        inputs.insert(plain_marks(input));
+    }
     let mut forms = BTreeSet::new();
-    for form in [text, unescaped.as_str(), short_controls.as_str()] {
+    for form in &inputs {
         let control_stripped: String = form
             .chars()
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
@@ -192,13 +216,14 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
         found.extend(filter_kind(&value, filters));
         found.extend(filter_kind(&single_spaced(&value), filters));
         found.extend(filter_kind(&filter_reading(&value), filters));
+        found.extend(filter_kind(&undecorated(&value), filters));
     }
     found.into_iter().collect()
 }
 
 // The text with its JSON escapes read as characters: a model reads them so in any block or prose, and
 // only the last block is decoded.
-fn unescaped(text: &str, short_controls: bool) -> String {
+fn unescaped(text: &str, decode_controls: bool) -> String {
     let mut units = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find('\\') {
@@ -211,8 +236,11 @@ fn unescaped(text: &str, short_controls: bool) -> String {
             .and_then(|hex| u16::from_str_radix(hex, 16).ok());
         let (unit, length) = match (code, rest.as_bytes().first()) {
             (Some(code), _) => (code, 5),
-            (None, Some(b'b')) if short_controls => (8, 1),
-            (None, Some(b'f')) if short_controls => (12, 1),
+            (None, Some(b'b')) if decode_controls => (8, 1),
+            (None, Some(b'f')) if decode_controls => (12, 1),
+            (None, Some(b'n')) if decode_controls => (10, 1),
+            (None, Some(b'r')) if decode_controls => (13, 1),
+            (None, Some(b't')) if decode_controls => (9, 1),
             (None, Some(b'n' | b'r' | b't')) => (u16::from(b' '), 1),
             (None, Some(&c @ (b'\\' | b'/' | b'"'))) => (u16::from(c), 1),
             _ => (u16::from(b'\\'), 0),

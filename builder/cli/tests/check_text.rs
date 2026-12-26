@@ -533,6 +533,123 @@ fn secret_spacing_lf() {
     );
 }
 
+fn checked_spellings(f: &Fixture, spellings: &[(&str, &str)], matches: &[&str]) {
+    let mut cases = Vec::new();
+    for filler in [0, 8001] {
+        for &(tail, kinds) in spellings {
+            let input = format!("{} {tail}", "z".repeat(filler));
+            let output = f.run(input.as_bytes(), false);
+            cases.push((filler, tail, kinds, input, output));
+        }
+    }
+    // Check every spelling before asserting, so a red shows all the missed cases.
+    let missed: Vec<_> = cases
+        .iter()
+        .filter(|(_, _, kinds, _, output)| {
+            output.status.code() != Some(3) || output.stdout != kinds.as_bytes()
+        })
+        .map(|(filler, tail, _, _, output)| (filler, tail, output.status.code(), &output.stdout))
+        .collect();
+    assert!(missed.is_empty(), "missed spellings: {missed:?}");
+    for (_, _, kinds, input, output) in cases {
+        checked(&output, input.as_bytes(), 3, kinds, matches);
+    }
+}
+
+#[test]
+fn markup_beside_the_templates_patient_mark_is_found() {
+    let f = Fixture::new();
+    let template: Value =
+        serde_json::from_str(include_str!("../../../crew/_template/member.json")).unwrap();
+    f.member(|member| member["filters"]["secret"] = template["filters"]["secret"].clone());
+    checked_spellings(
+        &f,
+        &[
+            ("**Patient** #4", "secret\n"),
+            ("Patient **#4**", "secret\n"),
+            ("_patient #4_", "secret\n"),
+            ("`patient` #4", "secret\n"),
+            ("> **Patient** #4", "secret\n"),
+            ("| patient | #4 |", "secret\n"),
+        ],
+        &["Patient", "patient", "#4"],
+    );
+}
+
+#[test]
+fn markup_beside_personal_filters_own_marks_is_found() {
+    let f = Fixture::new();
+    f.member(|member| {
+        member["filters"]["personal"] =
+            json!("x-ray results|c# lessons|blue/green house|garden_club dues");
+    });
+    checked_spellings(
+        &f,
+        &[
+            ("**x-ray** results", "private\n"),
+            ("x-ray **results**", "private\n"),
+            ("**c#** lessons", "private\n"),
+            ("**blue/green** house", "private\n"),
+            ("`garden_club` dues", "private\n"),
+        ],
+        &["x-ray", "c#", "blue/green", "garden_club"],
+    );
+}
+
+#[test]
+fn plain_marks_combine_with_hidden_characters_and_escaped_controls() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("i'm pregnant"));
+    checked_spellings(
+        &f,
+        &[
+            ("I’m\u{3164}pregnant", "private\n"),
+            (r"I’m preg\u0007nant", "private\n"),
+        ],
+        &["I'm pregnant", "pregnant"],
+    );
+}
+
+#[test]
+fn json_line_breaks_unwrap_phone_numbers_and_personal_words() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("my doctor"));
+    checked_spellings(
+        &f,
+        &[
+            (r"202-555-\n0147", "phone\n"),
+            (r"my doc-\ntor", "private\n"),
+        ],
+        &["202-555-0147", "my doctor"],
+    );
+}
+
+#[test]
+fn long_help_names_the_closed_list_of_readings_and_phone_limits() {
+    let output = Command::new(env!("CARGO_BIN_EXE_voice"))
+        .args(["check-text", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    let missing: Vec<_> = [
+        "spaces, tabs and line breaks",
+        "a hyphen at the end of a line",
+        r"> # * _ ~ | / \ -",
+        "a backtick between words",
+        "curly apostrophes and hyphens",
+        "hidden characters",
+        "Anything else is not read",
+        "A phone number is found only as the patterns write it",
+        "(202)555-0147",
+        "202/555/0147",
+    ]
+    .into_iter()
+    .filter(|phrase| !help.contains(phrase))
+    .collect();
+    assert!(missing.is_empty(), "missing help phrases: {missing:?}");
+}
+
 #[test]
 fn home_folders_and_private_markers_are_found() {
     let f = Fixture::new();
