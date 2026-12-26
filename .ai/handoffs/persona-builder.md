@@ -2,6 +2,37 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF87: `pending` does less for each folder and each transcript (2026-12-25, lane: V1)
+
+- **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-25T201432-0500-r1`. Codex wrote the tests and the change in four
+  dispatches from `plans/briefs/VF87-pending-does-less-per-folder.md`; Claude measured, briefed and reviewed.
+- **The change** (`scripts/crew_decisions.py`; red tests `620ac42d`, change `0234b82d`, fix-up 2 `9f3c92c7`):
+  - A folder name that lacks text every match must hold is ruled out before the two fence matchers run. Only a letter that no
+    single dash can stand for counts as such text, so the shortcut can't say "not fenced" where the matcher would not.
+  - The transcripts folder is resolved once per call, and each folder in it is then checked by its own name.
+  - An attended session is read only up to its entrypoint. A headless one is parsed in full only when a line calls an ask tool.
+  - The table of characters that fold or decompose skips blocks of 256 that nothing changes.
+- **The card's profile named the fence only.** Without the profiler, parsing 390 MB of recent transcripts was the largest part
+  (1.6 of 3.4 s), and none of the 130 held an ask.
+- **Measured** (processor time, 5,590 folders, 10,270 files, load 13 to 17, old and new in turn): at background priority
+  17.6 to 19.8 s before and 7.2 to 8.6 s after; at normal priority 3.4 s and 1.5 s. A 240-hour window went from 47 s to 5 s.
+- **Same answers:** on this Mac's real history old and new printed the same 23 lines for a 240-hour window and wrote the same
+  seen file, byte for byte, and `folders --json` is the same.
+- **Dependency intake:** none.
+- **Verified:** 20 new tests, seven of the first 17 red first on their own assertion. The whole file passes on Python 3.12 and
+  3.9. 29 mutants: 27 killed, five of them only after fix-up 2; of the two left, one builds the same table and the other only
+  parses more. Old and new matchers agreed on millions of random names, by three separate scripts.
+- **Security review** (sub-task, Opus, `git diff origin/main...HEAD` at `0234b82d`, 3 files, +574 -42): nothing critical, high or
+  medium. One low, fixed: a transcripts link pointed into a fence during the call got a folder there listed; the
+  folder that was checked is now the one listed. One low, accepted: a tool name written by hand with a JSON escape is no
+  longer seen. Claude Code writes none, and whoever can edit a transcript can leave the ask out.
+- **Verifier** (Fable, at `0234b82d`): PASS-WITH-SHOULD-FIX. Both should-fixes were missing tests, added in fix-up 2: a fence
+  written through a followed link, and an attended session read whole. A malformed line that used to end the call is
+  now skipped when its session holds no ask.
+- **Not verified:** a day of the scheduled job without a 120 s stop, which needs the computer that runs it to have this
+  version. Nothing ran on Linux or a case-sensitive disk.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality through the brief and the review.
+
 ## VF88: an answer to a job run's question is reported, and a day log keeps its compartment (2026-12-25, lane: V1)
 
 - **Who:** V1 (Mimi, runner 2), run `awna-work/2026-12-25T172710-0500-r2`. Codex wrote the tests and the change in three
