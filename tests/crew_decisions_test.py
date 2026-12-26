@@ -5308,6 +5308,11 @@ class Compartments(unittest.TestCase):
                 self.assertEqual(proc.stderr, "crew_decisions: refusing: fenced\n")
                 self.assertNotIn("hidden-lantern", proc.stdout)
                 self.assertNotIn("hidden-lantern", proc.stderr)
+                # Clone cases only: before Python 3.11, plain-folder rglob inspects link targets.
+                if case in ("a-tracked-folder", "d-untracked-member") and sandbox_usable():
+                    proc = tripwire_crew(self.h, self.member, [private], "privacy-check", "--dir",
+                                         str(folder), allow_root_metadata=True)
+                    self.assertEqual(proc.returncode, 4, proc.stderr)
 
     @unittest.skipUnless(sandbox_usable(), "sandbox-exec cannot apply a profile here")
     def test_export_listing_does_not_follow_links(self):

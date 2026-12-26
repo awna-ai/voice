@@ -60,6 +60,51 @@ One record per slice, newest first. Paraphrase only; no real person.
   becomes a file after the load (callers fail closed), and a plain dict, which only tests pass, has fewer guards.
 - **Verified:** the whole `crew_decisions_test.py` (431 run, 1 skipped, none failed).
 
+## VF89: a file opened by a fixed name inside a checked folder is checked too (2026-12-26, lane: V1)
+
+- **Who:** V1 (Mimi, runner 1), run `awna-work/2026-12-26T044328-0500-r1`. Codex wrote the tests and the change in seven
+  dispatches from `plans/briefs/VF89-fixed-names-inside-a-checked-folder.md`; Claude reproduced, briefed and reviewed.
+- **Why:** found by VF37's security review. `claudeai --export <folder>` checked the folder against the fences, then opened
+  `conversations.json` inside it by name. When that name was a link into a fenced folder, the fenced file was read.
+- **It was wider than the card.** Reproduced on `05df5c74` with invented files: `claudeai titles` and `mine` wrote the fenced text to
+  `--out`; `record` and `sources mark` copied the fenced file's lines into the state folder; `similar`, `pending`,
+  `sources review`, `documents --sources`, a live source's look at earlier corpora, and `privacy-check` read it.
+  `privacy-check` also walked a fence inside its folder and printed a fenced file's name.
+- **The change** (`scripts/crew_decisions.py`; red tests `c00075e2`, change `dacf6a57`, fix-up 1 `85f64327` and `bdc12d32`): each of
+  those opens now goes through `refuse_fenced_path` first (exit 4, `refusing: fenced`), and `privacy-check` refuses a folder that
+  holds a fence. A link to an unfenced file still works, and nothing changes for a member with no compartments,
+  except that the export's `files:` count leaves links out.
+- **Every other fixed-name open, checked** (the card asked for the list):
+  - Already checked: `live.jsonl` in `sources mine`, `core-check` and `core-import` files, each `queue.md`, each transcript.
+  - Refuse links themselves: `facets.json`, `decisions.md`, the taste files.
+  - Read before any fence is known, so not checked: `member.json`, `private.json` and the compartments file.
+  - Writes: each replaces the name in its checked folder, and never follows a link on the file.
+  - Outside this script: `slack_mine.py` and `crew_personas.py` take no member and know no fences. The Rust `voice` refuses
+    a member with compartments.
+- **Dependency intake:** none.
+- **Verified:** 6 new tests: five red first, on their own assertion or killed by the sandbox tripwire, and one control. The whole file (429 tests) passes on
+  Python 3.12 and 3.9. ai-personas' tests pass against this branch. One mutant per added check, and five that move a
+  check after the read: all killed. Two more that only reorder lines are equivalent.
+- **Real set-up:** a yes/no script on this Mac's own member found none of the default files fenced and no fence in the member
+  folder, so no daily command is newly refused.
+- **Security review** (sub-task, Opus, `git diff origin/main...HEAD` at `dacf6a57`, 3 files, +193 -3): nothing the diff adds. One medium
+  and two lows that were already on main, all three fixed in fix-up 1: `privacy-check` read through a tracked folder
+  replaced by a link into a fence; a `.git` linked into a fence; the export listing looked at what other links point to.
+- **Verifier** (Fable, at `dacf6a57`): PASS-WITH-SHOULD-FIX. Taken: the same `privacy-check` gaps, its check running after a look at the
+  linked `member.json`, and a tripwire test that pins the order. Accepted: a fence whose own name is the state folder's
+  plus `-live`, `-autonomous` or `-decisions` now refuses those default files too, since the matcher compares dashed names and
+  fails closed, as it did for an explicit `--log`. Also accepted: `sources mine` can finish one source and then
+  refuse at the next, and a link swapped between the check and the read is still followed, as elsewhere in the file.
+- **Verifier, repeat pass** (Opus, at `bdc12d32`): PASS-WITH-SHOULD-FIX. Nothing fenced was printed in about 35 invented folders. Taken: the
+  two clone cases also run under the tripwire, which kills two order mutants she found alive. Accepted, and listed in the
+  brief: git can still find a fenced repo through a parent folder's `.git`, a `.git` file, or a linked `index`; it prints
+  nothing from it. A mutant that lets git open the linked `.git` before the refusal is not caught by a test. `privacy-check`
+  on 400 files takes about 0.1 s longer (her measurement). No third pass: the last change adds five test lines.
+- **Found on the way:** `test_unrelated_folder_takes_zero_matcher_steps` fails when the random temp folder's name happens to start
+  like its `straße` fence. It is on main too, and is its own card, VF90 `dfF4qHJ9`.
+- **Not verified:** Linux, a case-sensitive disk, and a real claude.ai export.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config, flightdeck; ⚠️ code-quality through the briefs and reviews.
+
 ## Ejatf1sT: the gate also runs ai-personas' tests (2026-12-25, lane: V2)
 
 - **Who:** V2 (Mimi, runner 2), run `awna-work/2026-12-25T211558-0500-r2`. Codex wrote the tests and the change in four

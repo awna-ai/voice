@@ -78,7 +78,13 @@ In `scripts/crew_decisions.py`:
 
 Accepted, not changed: a fence whose own name is the state folder's plus `-live`, `-autonomous` or `-decisions` (or
 an export folder's plus `-conversations`) now refuses those default files too, because the matcher compares dashed
-names and fails closed, as it already did for an explicit `--log`; a `.git` *file* naming a repo inside a fence.
+names and fails closed, as it already did for an explicit `--log`; the same for a `privacy-check` folder and a fence
+beside it named `<folder>-<a name inside it>`; a folder with a link that loops, which `privacy-check` now refuses. In
+`privacy-check`, git still finds a fenced repo by a route other than the folder's own `.git`: a `.git` file, a parent
+folder's `.git`, or an `index` inside a real `.git` that links into the fence. Nothing fenced is printed. On Python 3.9 and 3.10
+`rglob` itself looks at what a link points to, before the refusal.
+
+The export's `files:` count no longer includes links, for any member.
 
 ### Tests, beside the first three
 
