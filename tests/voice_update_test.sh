@@ -547,16 +547,35 @@ git rev-parse --git-dir >/dev/null'
   not_replaced "$good"
   contains "$state/rehearsal.log" 'ONLY_IN_A_SHELL'
 
-  # It never ends, and neither does what it started. The update does not wait for it.
+  # It never ends, neither does what it started, and its trap would have bash 3.2 sit an alarm out.
   # shellcheck disable=SC2016
   green_updater '/^here=/i\
-if [ -n "${VOICE_UPDATE_REHEARSE:-}" ]; then sleep 120; fi'
+if [ -n "${VOICE_UPDATE_REHEARSE:-}" ]; then trap : EXIT; hung=$(sleep 120); fi'
   local began=$SECONDS
   VOICE_UPDATE_REHEARSE_WAIT=1 start
   status 0
   installed
   not_replaced "$good"
   [ "$((SECONDS - began))" -lt 100 ] || fail 'the update waited for a rehearsal that never ends'
+  ! pgrep -f "^/bin/bash $starter\." >/dev/null || fail 'the rehearsal is still running'
+
+  # Its fetch works and brings no green, or puts main where it does not look. The old starter's copies of both
+  # hide that from a run, but no later green would ever reach this one. They are there again after the refusal.
+  # shellcheck disable=SC2016
+  green_updater "s|'+refs/green/main\*:|'+refs/green/mian*:|"
+  start
+  status 0
+  installed
+  not_replaced "$good"
+  [ "$(git -C "$tmp/clone" show-ref --hash refs/voice-updater/green/main)" = "$green" ] || fail 'green was not put back'
+  # shellcheck disable=SC2016
+  green_updater 's|"+refs/heads/main:$main_ref"|"+refs/heads/main:$main_ref-gone"|'
+  start
+  status 0
+  installed
+  not_replaced "$good"
+  [ "$(git -C "$tmp/clone" show-ref --hash refs/voice-updater/main)" = "$green" ] || fail 'main was not put back'
+  git_q -C "$tmp/clone" update-ref -d refs/voice-updater/main-gone
 
   # The old starter still reaches the fix, and clears what a run killed halfway left.
   : >"$starter.kiLLed"

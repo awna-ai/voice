@@ -254,9 +254,18 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+# Run a command for at most $1 seconds, then end it with all it started. An alarm in the command itself
+# would not do: bash 3.2 sits one out while a trap is set. A session of its own has no terminal, as under
+# launchd, so nothing can wait at a prompt.
+at_most() {
+  /usr/bin/perl -MPOSIX=setsid -e 'my $wait = shift; my $pid = fork; defined $pid or exit 1;
+    if (!$pid) { setsid; exec @ARGV or exit 1 }
+    $SIG{ALRM} = sub { kill KILL => -$pid }; alarm $wait;
+    waitpid $pid, 0; kill KILL => -$pid' "$@"
+}
 # Only green's own copy gets past this function's checks, and by now it has fetched green and taken the lock.
 renew_starter() {
-  local blob tmp='' rehearsal="$state/rehearsal.log" wait=${VOICE_UPDATE_REHEARSE_WAIT:-300}
+  local blob ref tmp='' rehearsal="$state/rehearsal.log" wait=${VOICE_UPDATE_REHEARSE_WAIT:-300}
   [ "$fetched" = 1 ] && [ -f "$starter" ] || return 0
   blob=$(git -C "$repo" rev-parse --verify --quiet "$commit:scripts/voice-update.sh") || return 0
   [ "$blob" = "$self" ] && [ "$blob" != "$(git hash-object "$starter")" ] || return 0
@@ -269,14 +278,15 @@ renew_starter() {
     -exec rm -f {} + 2>/dev/null || true
   # The copy that rehearses has a line more than green's, since a start hands over only to a copy that differs.
   # It starts as launchd starts it, in / and with nothing of this run's environment, which may hold what only
-  # this run has. The alarm outlives each exec, and the output goes to a file, so that nothing it leaves
-  # running can hold this run up.
+  # this run has. Our copies of green and main go first, so that only its own fetch can give it any: an older
+  # starter's would hide a fetch that brings nothing. (Green's reflog starts again there.)
   if tmp=$(mktemp "$starter.XXXXXX") && git -C "$repo" cat-file blob "$blob" >"$tmp" &&
     /bin/bash -n "$tmp" 2>"$rehearsal" && printf '\n# rehearsal\n' >>"$tmp" &&
-    (cd / && exec /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 1' "$wait" \
+    git -C "$repo" update-ref -d "$green_ref" && git -C "$repo" update-ref -d "$main_ref" &&
+    (cd / && at_most "$wait" \
       /usr/bin/env -i HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/bin/bash \
       PATH=/usr/bin:/bin:/usr/sbin:/sbin ${TMPDIR:+"TMPDIR=$TMPDIR"} ${SSH_AUTH_SOCK:+"SSH_AUTH_SOCK=$SSH_AUTH_SOCK"} \
-      VOICE_UPDATE_REPO="$repo" VOICE_UPDATE_REHEARSE=1 /bin/bash "$tmp") >"$rehearsal" 2>&1 &&
+      VOICE_UPDATE_REPO="$repo" VOICE_UPDATE_REHEARSE=1 /bin/bash "$tmp") >"$rehearsal" 2>&1 </dev/null &&
     [ "$(tail -n 1 "$rehearsal")" = 'handed over' ] &&
     git -C "$repo" cat-file blob "$blob" >"$tmp" && mv -f "$tmp" "$starter"; then
     log "the agent now starts the updater from $short" || true
@@ -284,6 +294,10 @@ renew_starter() {
     [ -z "$tmp" ] || rm -f "$tmp" || true
     log "the updater from $short did not replace the copy the agent starts (its rehearsal: $rehearsal)" || true
   fi
+  for ref in "$green_ref $commit" "$main_ref $main"; do
+    git -C "$repo" show-ref --verify --quiet "${ref% *}" ||
+      git -C "$repo" -c core.logAllRefUpdates=always update-ref "${ref% *}" "${ref#* }" || true
+  done
 }
 renew_starter
 if [ "$dry_run" = 0 ]; then
