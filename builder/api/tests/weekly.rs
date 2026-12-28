@@ -2187,3 +2187,111 @@ fn apply_retry_write_failure_stops_process() {
     assert!(!stderr.contains("try again in an hour"));
     assert!(!stderr.contains("after three tries"));
 }
+
+/// A child that holds a copy of every descriptor this process has open, as one another thread is starting does
+/// until it execs. It is stopped and reaped on drop.
+struct HoldingChild(libc::pid_t);
+impl HoldingChild {
+    fn start() -> Self {
+        // SAFETY: the child calls only async-signal-safe functions and never returns to this program.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: as above. The alarm ends a child left behind by a killed test.
+            unsafe {
+                libc::alarm(60);
+                loop {
+                    libc::pause();
+                }
+            }
+        }
+        assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
+        Self(pid)
+    }
+    fn is_running(&self) -> bool {
+        // SAFETY: a null status is allowed, and WNOHANG never waits.
+        unsafe { libc::waitpid(self.0, std::ptr::null_mut(), libc::WNOHANG) == 0 }
+    }
+}
+impl Drop for HoldingChild {
+    fn drop(&mut self) {
+        // SAFETY: the process is this test's own child, not yet reaped.
+        unsafe {
+            libc::kill(self.0, libc::SIGKILL);
+            libc::waitpid(self.0, std::ptr::null_mut(), 0);
+        }
+    }
+}
+/// Runs the named test in a process of its own, so a `HoldingChild` copies no other test's descriptors.
+fn alone(name: &str) -> bool {
+    if std::env::var_os("VOICE_TEST_HOLDING_CHILD").is_some() {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=2"])
+        .env("VOICE_TEST_HOLDING_CHILD", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    false
+}
+#[test]
+fn applying_releases_the_run_lock_while_a_starting_child_holds_a_copy() {
+    if !alone("applying_releases_the_run_lock_while_a_starting_child_holds_a_copy") {
+        return;
+    }
+    let h = Home::new(1);
+    h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let mut child = None;
+    let ran = apply_approved_in(
+        &h.path,
+        slot(),
+        Some("Studio"),
+        &mut |_, _| {
+            child = Some(HoldingChild::start());
+            Ok(applied(false))
+        },
+        &mut |_| panic!("A reverted apply must not save."),
+    );
+    assert_eq!(ran.len(), 1);
+    let drafted = h.draft().0.len();
+    assert!(child.is_some_and(|child| child.is_running()));
+    assert_eq!(drafted, 1, "the finished run still holds the run lock");
+}
+#[test]
+fn drafting_releases_the_run_lock_while_a_starting_child_holds_a_copy() {
+    if !alone("drafting_releases_the_run_lock_while_a_starting_child_holds_a_copy") {
+        return;
+    }
+    let h = Home::new(20);
+    let mut child = None;
+    let ran = run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |_| {
+            child = Some(HoldingChild::start());
+            Ok(None)
+        },
+        &mut |_| panic!("unexpected backtest"),
+        &mut |_| Ok(None),
+    );
+    assert_eq!(ran.len(), 1);
+    let (next_week, _) = h.check(
+        slot() + Duration::from_secs(7 * 86400),
+        wall(1, 9, 30),
+        Some("Studio"),
+        Ok(None),
+    );
+    assert!(child.is_some_and(|child| child.is_running()));
+    assert_eq!(
+        next_week.len(),
+        1,
+        "the finished run still holds the run lock"
+    );
+}
