@@ -93,6 +93,25 @@ fn voice_folder(home: &Path, create: bool) -> std::io::Result<File> {
     Ok(folder)
 }
 
+/// The weekly run's lock on Voice's folder: one run at a time on this computer. Dropping it unlocks the folder
+/// itself, because closing the descriptor alone leaves the lock with any child another thread is starting, until that
+/// child execs, and the next check would find it held and do nothing.
+struct RunLock(File);
+impl RunLock {
+    /// `None` when another run holds the folder.
+    fn take(folder: File) -> Option<Self> {
+        // SAFETY: the folder descriptor is live and flock does not transfer its ownership.
+        let locked = unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        locked.then(|| Self(folder))
+    }
+}
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor stays live until this returns. A failed unlock still ends at the close.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 pub fn pause_in(home: &Path) -> Result<(), Failure> {
     let folder = voice_folder(home, true).map_err(|_| failure(PAUSE))?;
     // SAFETY: folder is live and the name is terminated. O_NONBLOCK avoids waiting on a stray pipe.
@@ -204,17 +223,16 @@ pub fn apply_approved_in(
     {
         return vec![];
     }
-    let run_lock = match voice_folder(home, true) {
+    let folder = match voice_folder(home, true) {
         Ok(folder) => folder,
         Err(_) => {
             eprintln!("{LOG}");
             return vec![];
         }
     };
-    // SAFETY: the folder descriptor is live and flock does not transfer its ownership.
-    if unsafe { libc::flock(run_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
+    let Some(_run_lock) = RunLock::take(folder) else {
         return vec![];
-    }
+    };
     let mut ran = vec![];
     for listed in listed {
         if paused_in(home) {
@@ -394,7 +412,7 @@ pub fn run_due_in(
     {
         return vec![];
     }
-    let run_lock = match voice_folder(home, true) {
+    let folder = match voice_folder(home, true) {
         Ok(folder) => folder,
         Err(_) => {
             eprintln!("{LOG}");
@@ -402,10 +420,9 @@ pub fn run_due_in(
         }
     };
     // A separate directory lock spans drafting without holding the drafter's state lock.
-    // SAFETY: the folder descriptor is live and flock does not transfer its ownership.
-    if unsafe { libc::flock(run_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
+    let Some(_run_lock) = RunLock::take(folder) else {
         return vec![];
-    }
+    };
     let slot = schedule::week_start(now, wall);
     let mut ran = vec![];
     for listed in listed {
