@@ -2193,15 +2193,17 @@ fn apply_retry_write_failure_stops_process() {
 struct HoldingChild(libc::pid_t);
 impl HoldingChild {
     fn start() -> Self {
+        // SAFETY: getpid has no preconditions.
+        let test = unsafe { libc::getpid() };
         // SAFETY: the child calls only async-signal-safe functions and never returns to this program.
         let pid = unsafe { libc::fork() };
         if pid == 0 {
-            // SAFETY: as above. The alarm ends a child left behind by a killed test.
+            // SAFETY: as above. The child ends itself once the test's process is gone, however it ended.
             unsafe {
-                libc::alarm(60);
-                loop {
-                    libc::pause();
+                while libc::getppid() == test {
+                    libc::sleep(1);
                 }
+                libc::_exit(0);
             }
         }
         assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
