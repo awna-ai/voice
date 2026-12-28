@@ -2207,9 +2207,16 @@ impl HoldingChild {
         assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
         Self(pid)
     }
-    fn is_running(&self) -> bool {
-        // SAFETY: a null status is allowed, and WNOHANG never waits.
-        unsafe { libc::waitpid(self.0, std::ptr::null_mut(), libc::WNOHANG) == 0 }
+    /// Stops the child, and says whether it was still running until then.
+    fn stop(self) -> bool {
+        let mut status = 0;
+        // SAFETY: the process is this test's own child, reaped only here: forget skips the drop.
+        unsafe {
+            libc::kill(self.0, libc::SIGKILL);
+            libc::waitpid(self.0, &mut status, 0);
+        }
+        std::mem::forget(self);
+        libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGKILL
     }
 }
 impl Drop for HoldingChild {
@@ -2259,7 +2266,7 @@ fn applying_releases_the_run_lock_while_a_starting_child_holds_a_copy() {
     );
     assert_eq!(ran.len(), 1);
     let drafted = h.draft().0.len();
-    assert!(child.is_some_and(|child| child.is_running()));
+    assert!(child.is_some_and(HoldingChild::stop));
     assert_eq!(drafted, 1, "the finished run still holds the run lock");
 }
 #[test]
@@ -2288,7 +2295,7 @@ fn drafting_releases_the_run_lock_while_a_starting_child_holds_a_copy() {
         Some("Studio"),
         Ok(None),
     );
-    assert!(child.is_some_and(|child| child.is_running()));
+    assert!(child.is_some_and(HoldingChild::stop));
     assert_eq!(
         next_week.len(),
         1,
