@@ -30,13 +30,13 @@ The starter must always be able to reach the next fix. So green's copy becomes t
    rehearsed copy has one line more than green's, since a start hands over only to a copy that differs. A rehearsal whose
    fetch fails is a failed one: outside a rehearsal the updater goes on with the last green. The updater's copies of
    green and `main` are removed first, and put back after if need be, so a fetch that brings nothing shows too; green's
-   reflog starts again there, once per change to the updater. A rehearsal that takes over 300 seconds is killed, with all
-   it started. What it printed is in `rehearsal.log`.
+   reflog starts again at each rehearsal. After 300 seconds a rehearsal is killed, with what it started; one that had
+   already handed over still counts. What it printed is in `rehearsal.log`.
 
-Otherwise the run logs that the starter was not replaced, keeps the old one, and goes on with the update. The old starter
-hands over to each later green, so the fix gets in. A fetch that needs a variable set for every job (`launchctl setenv`)
-or added to the plist by hand is refused too, since the rehearsal has only launchd's usual ones; updates still go on. If a starter ever does strand a Mac, running the installer again puts
-a good one back.
+Otherwise the run logs that the starter was not replaced, keeps the old one, and goes on with the update; the next run
+tries again. The old starter hands over to each later green, so the fix gets in. A fetch that needs a variable set for
+every job (`launchctl setenv`) or added to the plist by hand is refused too, since the rehearsal has only launchd's usual
+ones; updates still go on. If a starter ever does strand a Mac, running the installer again puts a good one back.
 
 ## A Mac that already has the agent
 

@@ -2,6 +2,43 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF97: the updater's agent starts a copy that green keeps current (2026-12-28, lane: V9)
+
+- **What:** the LaunchAgent starts `~/.local/state/voice/update/starter.sh`, not the main checkout's script, which nothing updates.
+  `install-voice-updater.sh` puts its own neighbour there and names the checkout in `VOICE_UPDATE_REPO`. Green's updater
+  replaces it, so a fix to how green is picked reaches the next run with the checkout left where it is.
+- **A broken green copy can't cut off later fixes:** it becomes the starter only once it has fetched green, taken the lock and
+  passed `bash -n` and a rehearsed start: in `/`, no arguments, launchd's environment, its own fetch, 300 seconds at most.
+  Otherwise the old starter stays, the reason is in `rehearsal.log`, and the update goes on.
+- **Who:** Teo's runner 3, run `awna-work/2026-12-28T023604-0500-r3`. Claude wrote it: Codex does not start on Teo.
+- **Commits:** the change, fix-up 1, fix-up 2, this record. Brief: `plans/briefs/VF97-updater-starts-from-its-own-copy.md`.
+- **Red, then green:** four new cases in `voice_update_test.sh` and the changed ones in `install_voice_updater_test.sh` failed on
+  their assertions first. The done-when is `starter_agent`. Every guard has a mutant that a test kills, but two: reading the running
+  copy's hash early (a race no test can time), and the restored green's reflog flag.
+- **Run on the final code:** `voice_update`, `install_voice_updater`, `ci_local`, `crew_install`, `build_mac_app` and `logger_check`,
+  shellcheck and the logger check, all green. The full `ci-local.sh` has not run: a change to it makes the touched tier the
+  whole gate, which the land runs.
+- **Live,** in a throwaway home: the real installer, then the plist's own command with launchd's PATH in `/`, against the real origin
+  (a dry run). Then, against a private mirror whose green was the first commit: one run made green's copy the starter, the next
+  started from it and did nothing, and the checkout stayed on the old commit. Fix-up 2's wrapper reached the real origin over ssh.
+- **Security review** (Sonnet, on the change, 7 files, +429 -39): nothing critical or high. One medium (the rehearsal passed an
+  argument, which launchd does not) and two lows (inherited folder and environment, no time limit) are fixed in fix-up 1. Two
+  lows accepted: the installer does not check that its neighbour is green (the brief's hand step now installs green), and
+  overlapping runs can put an older starter back for one run.
+- **Verifier** (Fable, on the change): PASS-WITH-SHOULD-FIX; a log that can't be written ended the run, fixed in fix-up 1.
+- **Verifier, repeat** (Opus, on fix-up 1): PASS-WITH-SHOULD-FIX. A copy whose fetch brought no green passed on the old starter's,
+  and a set trap outlived the alarm; both reproduced, both fixed in fix-up 2.
+- **Verifier, third** (Opus, on fix-up 2): PASS, eight nits. Three were wording in the brief, corrected with this record. Accepted: putting a
+  ref back can overwrite one a second run fetched in the same milliseconds, only after a refused rehearsal (git's empty old value on
+  `update-ref` would close it); the time limit kills git without letting it remove a lock file; a second run by hand in the
+  middle of a rehearsal can lend it green; a rehearsal outlives a killed run; a limit of 0 is no limit.
+- **Accepted:** a refused copy is tried, fetched for and logged again on each run; green's reflog starts again at each rehearsal; the installer takes a subfolder of a checkout.
+- **Not verified:** a real launchd start of the starter, a real build and install through it.
+- **By hand, once per Mac that has the agent,** after green carries this: the brief's four commands. Until then nothing changes there.
+- **Flightdeck:** FU.1249 (https://trello.com/c/JX82bNeO) finds the checkout by the new key, and should ship before that hand step.
+  FU.1250 (https://trello.com/c/07NagdfP) has the same rehearsal gaps in Flightdeck's own updaters.
+- **Skills:** ✅ tdd-skill, security-and-hardening; ⚠️ code-quality, source-driven-development and plain-language not loaded.
+
 ## VF96: no branch on origin can stand in for green in the updater (2026-12-27, lane: V9)
 
 - **What:** `scripts/voice-update.sh` keeps its copies of green and `main` at `refs/voice-updater/green/main` and
