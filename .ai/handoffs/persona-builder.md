@@ -2,6 +2,31 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF96: no branch on origin can stand in for green in the updater (2026-12-27, lane: V9)
+
+- **What:** `scripts/voice-update.sh` keeps its copies of green and `main` at `refs/voice-updater/green/main` and
+  `refs/voice-updater/main`, and reads each once a run by its exact name. They sat in `refs/remotes/origin/`, where any
+  ordinary fetch writes origin's branches. Green keeps a reflog, for Flightdeck's trailing-updater row.
+- **Reproduced first,** in throwaway repositories with Apple's git 2.54.0: `green-main` when another fetch lands during the
+  run; `Green-main` once the clone's refs are packed (the updater's own fetch exits 0 and leaves it); and, found at
+  pickup, `Main` in place of the copy of `main` that the "green is on main" check reads, which stops updates.
+- **Who:** Teo's runner 2, run `awna-work/2026-12-27T181749-0500-r2`. Claude wrote it: Codex does not start on Teo.
+- **Commits:** the change, fix-up 1, fix-up 2, this record. Brief: `plans/briefs/VF96-green-out-of-branch-reach.md`.
+- **Red, then green:** each of the three names on its own, the reflog and the full-name case fail against the old script. Every flag and
+  ref name in the fetch, and `show-ref`, has a mutant that a test kills. `voice_update_test.sh` and the touched tier pass on the final code.
+- **Verifier** (Fable, on the change): PASS-WITH-SHOULD-FIX. 32 combinations of 25 look-alike names, 0 broken; the old script
+  broke in 19. Her should-fixes (a branch named `refs/green/main` while origin has no green; a comment) are fix-up 1.
+- **Verifier, repeat** (Opus, on fix-up 1): PASS-WITH-SHOULD-FIX. Fix-up 1's wider pattern let `refs/green/Main` in, and `fetch.prune`
+  drop the last green. Fix-up 2 is the edit she tested on both gits, with a test for each. No pass has run on fix-up 2 itself.
+- **Security review** (Sonnet): on the change, nothing new, one older high (next line) and three older lows: two closed by fix-up 1; one
+  accepted (two runs overlapping inside one fetch could mark a good green as failed until green moves). On both commits
+  up to fix-up 1 (3 files, +164 -13): no findings. Fix-up 2 had no review of its own.
+- **A Mac is covered only once its main checkout holds this change:** the LaunchAgent starts the checkout's copy, which nothing
+  updates. VF97 (https://trello.com/c/RbG53PJh) has the step by hand and the lasting fix.
+- **Live:** `--dry-run` against the real origin, in a throwaway clone, named green's commit. Origin has no branch of these names today.
+- **Not verified:** a real build and install through the changed script; a disk that respects case.
+- **Next:** Flightdeck's row reads the old name until FU.1240 (https://trello.com/c/A8mKPjg0); until then it stays silent for Voice.
+
 ## VF92: an allowed phrase no longer hides a private match that overlaps it (2026-12-26, lane: V2)
 
 - **What:** `maple orchard|orchard budget` with `maple orchard` allowed read `maple orchard budget` as clean. A match that one
