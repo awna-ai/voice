@@ -164,11 +164,12 @@ if [ -z "${VOICE_UPDATE_NET_GIT:-}" ] && [ ! -x /usr/bin/git ]; then net_git=git
 # named green-main (or Green-main or Main, on a disk that ignores case) would stand in for them there.
 # git keeps a reflog out here only when told to; green's shows when it moved.
 # The pattern matches full names only: with no green on origin, a plain refs/green/main would take a
-# branch or tag of that name. No tags and an empty refmap: a clash in any other ref can't fail this fetch.
+# branch or tag of that name. It is no wider, so that refs/green/Main can't stand in either. No tags,
+# no pruning and an empty refmap: only green and main move, and a clash elsewhere can't fail this fetch.
 green_ref=refs/voice-updater/green/main
 main_ref=refs/voice-updater/main
-if ! "$net_git" -C "$repo" -c core.logAllRefUpdates=always fetch --quiet --no-tags --refmap= origin \
-  '+refs/green/*:refs/voice-updater/green/*' "+refs/heads/main:$main_ref"; then
+if ! "$net_git" -C "$repo" -c core.logAllRefUpdates=always fetch --quiet --no-tags --no-prune \
+  --refmap= origin '+refs/green/main*:refs/voice-updater/green/main*' "+refs/heads/main:$main_ref"; then
   log 'fetch failed; using the last fetched green'
 fi
 # Read each once, so that no ref moving mid-run changes this run. show-ref reads the exact name, where
