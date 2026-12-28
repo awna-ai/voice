@@ -41,9 +41,14 @@ pub struct Room {
     pub path: PathBuf,
     directory: File,
 }
-/// An exclusive hold on a running panel.
-pub struct RoomLock {
-    _file: File,
+/// An exclusive hold on a running panel. Dropping it unlocks the panel itself, because closing the file alone leaves
+/// the lock with any child another thread is starting, until that child execs.
+pub struct RoomLock(File);
+impl Drop for RoomLock {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor stays live until this returns. A failed unlock still ends at the close.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
 }
 
 fn cstring(name: &str) -> Result<CString, String> {
@@ -225,7 +230,7 @@ impl Room {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } < 0 {
             return Err(text::BUSY.into());
         }
-        Ok(RoomLock { _file: file })
+        Ok(RoomLock(file))
     }
 
     /// Atomically write a private file.

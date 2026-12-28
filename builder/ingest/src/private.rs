@@ -18,7 +18,8 @@ use voice_core::error::{Error, Result};
 
 pub const BUSY: &str = "Voice is already working on this assistant in another window. Wait for it to finish, then try again";
 
-/// How long a refused lock is tried again: a child another thread is starting shares the lock until it execs.
+/// How long a refused lock is tried again, for a holder about to finish. A dropped `StateLock` unlocks at once, but
+/// when its process ends instead, a child it was starting keeps the lock until that child execs.
 const INHERITED_LOCK_GRACE: Duration = Duration::from_millis(300);
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -559,13 +560,21 @@ fn read_private_bytes(
     Ok(bytes)
 }
 
-/// An exclusive `flock` on the member's state folder, held until dropped: one build per assistant.
+/// An exclusive `flock` on the member's state folder, held until dropped: one build per assistant. Dropping it
+/// unlocks the folder itself, because closing the descriptor alone leaves the lock with any child another thread is
+/// starting, until that child execs.
 #[derive(Debug)]
-pub struct StateLock(#[allow(dead_code)] OwnedFd);
+pub struct StateLock(OwnedFd);
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor stays live until this returns. A failed unlock still ends at the close.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
 
 /// Lock the member's state folder (created 0700 when missing), or refuse when another build holds it.
 /// `flock` locks belong to the open file description, so a second lock in the same process conflicts too.
-/// A refused lock is tried again for a moment, so a child another thread is starting doesn't make it look held.
+/// A refused lock is tried again for a moment (`INHERITED_LOCK_GRACE`) before it reads busy.
 pub fn lock_state(home: &Path, slug: &str) -> Result<StateLock> {
     lock_state_folder(home, slug, true)
 }
@@ -585,6 +594,18 @@ fn lock_state_folder_after(
     create: bool,
     between: &mut dyn FnMut(),
 ) -> Result<StateLock> {
+    lock_state_folder_waiting(home, slug, create, between, &mut || {
+        std::thread::sleep(Duration::from_millis(2));
+    })
+}
+
+fn lock_state_folder_waiting(
+    home: &Path,
+    slug: &str,
+    create: bool,
+    between: &mut dyn FnMut(),
+    wait: &mut dyn FnMut(),
+) -> Result<StateLock> {
     let (directory, path) = state_directory(home, slug, create)?;
     between();
     let started = Instant::now();
@@ -600,12 +621,13 @@ fn lock_state_folder_after(
         if started.elapsed() >= INHERITED_LOCK_GRACE {
             return Err(Error::Invalid(BUSY.into()));
         }
-        std::thread::sleep(Duration::from_millis(2));
+        wait();
     }
+    let lock = StateLock(directory);
     // The lock must hold the folder at the path, not one a forget removed between the open and the lock.
     let same_folder = match state_directory(home, slug, false) {
         Ok((current, _)) => {
-            let locked = File::from(directory.try_clone().map_err(|e| io(&path, e))?)
+            let locked = File::from(lock.0.try_clone().map_err(|e| io(&path, e))?)
                 .metadata()
                 .map_err(|e| io(&path, e))?;
             let at_path = File::from(current.try_clone().map_err(|e| io(&path, e))?)
@@ -624,7 +646,7 @@ fn lock_state_folder_after(
             io(&path, std::io::Error::from(std::io::ErrorKind::NotFound))
         });
     }
-    Ok(StateLock(directory))
+    Ok(lock)
 }
 
 /// A plain-named folder inside the member's state folder, created 0700, never through a link, and
@@ -1251,8 +1273,23 @@ mod tests {
         }
         stop.store(true, Ordering::Relaxed);
         children.join().unwrap();
-        // Failure means child fork-to-exec outlasted INHERITED_LOCK_GRACE; raise the bound, keep the test.
+        // Failure means a dropped lock stayed with a starting child: look at StateLock's drop, not the grace.
         assert_eq!(failures, 0, "{failures} of the 2,000 locks read busy");
+    }
+
+    #[test]
+    fn a_refused_lock_is_tried_again_until_its_holder_ends() {
+        let home = Home::new();
+        // Closed, never unlocked, as the system does for a holder whose process ends.
+        let mut holder = Some(File::open(home.state()).unwrap());
+        let fd = holder.as_ref().unwrap().as_raw_fd();
+        // SAFETY: holder owns this live descriptor until the wait below closes it.
+        assert_eq!(unsafe { libc::flock(fd, libc::LOCK_EX) }, 0);
+        let lock = lock_state_folder_waiting(&home.0, "wren", false, &mut || {}, &mut || {
+            holder = None;
+        });
+        assert!(lock.is_ok(), "{lock:?}");
+        assert!(holder.is_none(), "the held lock was never refused");
     }
 
     #[test]

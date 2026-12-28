@@ -9,8 +9,8 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
 };
 use voice_ingest::private::{
-    lock_existing_state, lock_state, private_folder, read_private_optional, read_private_optional_at, write_private,
-    write_private_at,
+    lock_existing_state, lock_state, private_folder, read_private_optional,
+    read_private_optional_at, write_private, write_private_at,
 };
 
 fn mode(path: &std::path::Path) -> u32 {
