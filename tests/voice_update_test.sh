@@ -251,6 +251,7 @@ branch_twins() {
     run
     status 0
     installed
+    git_q -C "$tmp/clone" fetch origin
     # With the clone's refs packed, a disk that ignores case reads Green-main as green-main.
     git_q -C "$tmp/clone" pack-refs --all
     git_q -C "$tmp/origin.git" pack-refs --all
@@ -269,6 +270,7 @@ branch_twins() {
     [ "$(tail -n 1 "$CASE/build-sha")" = "$green" ] || fail "a branch named $name stood in for green"
     lines build-cwd 2
     lines notify 0
+    ! grep -Fq 'fetch failed' "$state/update.log" || fail "a branch named $name failed the fetch"
     rm -rf "$tmp/clone" "$tmp/origin.git"
     mv "$tmp/clone.saved" "$tmp/clone"
     mv "$tmp/origin.saved" "$tmp/origin.git"
@@ -276,10 +278,11 @@ branch_twins() {
     land
   done
 }
-# Flightdeck's trailing-updater row dates itself from this reflog; git keeps none here by default.
+# The reflog shows when green moved; git keeps none out here by default.
 green_reflog() {
   new_case green-reflog
-  local first
+  local first tracked
+  tracked=$(git -C "$tmp/clone" rev-parse refs/remotes/origin/main)
   land
   first=$green
   run
@@ -287,8 +290,11 @@ green_reflog() {
   land
   run
   status 0
-  [ "$(git -C "$tmp/clone" log -g --format=%H refs/voice-updater/green | head -n 2)" = "$green
+  [ "$(git -C "$tmp/clone" log -g --format=%H refs/voice-updater/green/main | head -n 2)" = "$green
 $first" ] || fail 'green has no reflog of its moves'
+  # A clash there would report a good fetch as failed.
+  [ "$(git -C "$tmp/clone" rev-parse refs/remotes/origin/main)" = "$tracked" ] ||
+    fail "the updater's fetch wrote a remote-tracking ref"
 }
 # With the ref missing, git would read a tag or branch of its full name in its place.
 green_tag() {
@@ -296,14 +302,37 @@ green_tag() {
   # A first run fetches both refs, so that only green is missing below.
   run --dry-run
   status 0
-  git_q -C "$tmp/clone" update-ref -d refs/voice-updater/green
-  git_q -C "$tmp/clone" update-ref refs/tags/refs/voice-updater/green "$clone_head"
+  git_q -C "$tmp/clone" update-ref -d refs/voice-updater/green/main
+  git_q -C "$tmp/clone" update-ref refs/tags/refs/voice-updater/green/main "$clone_head"
   : >"$CASE/net-fail"
   run
-  git_q -C "$tmp/clone" update-ref -d refs/tags/refs/voice-updater/green
+  git_q -C "$tmp/clone" update-ref -d refs/tags/refs/voice-updater/green/main
   status 0
   lines build-cwd 0
   contains "$state/update.log" 'no green commit fetched yet; nothing to update'
+}
+# With no green on origin, git would fetch a branch or tag of its full name in its place. Origin's tags
+# stay out of the clone, and one that clashes with a tag there does not fail the fetch.
+green_lookalike() {
+  new_case green-lookalike
+  local kind
+  git_q -C "$tmp/clone" update-ref -d refs/voice-updater/green/main
+  git_q -C "$tmp/origin.git" update-ref -d refs/green/main
+  git_q -C "$tmp/clone" update-ref refs/tags/clash "$clone_head"
+  git_q -C "$tmp/origin.git" update-ref refs/tags/clash/tag "$clone_head"
+  for kind in heads tags; do
+    git_q -C "$tmp/origin.git" update-ref "refs/$kind/refs/green/main" "$clone_head"
+    run
+    status 0
+    lines build-cwd 0
+    contains "$state/update.log" 'no green commit fetched yet; nothing to update'
+    ! grep -Fq 'fetch failed' "$state/update.log" || fail 'a tag clash failed the fetch'
+    git_q -C "$tmp/origin.git" update-ref -d "refs/$kind/refs/green/main"
+  done
+  [ "$(git -C "$tmp/clone" tag)" = clash ] || fail "origin's tags reached the clone"
+  git_q -C "$tmp/clone" update-ref -d refs/tags/clash
+  git_q -C "$tmp/origin.git" update-ref -d refs/tags/clash/tag
+  land
 }
 read_only() {
   new_case read-only
@@ -673,7 +702,7 @@ relaunch_no_marker() {
   run
   no_relaunch
 }
-fixups='atomic_copy off_main branch_twins green_reflog green_tag read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
+fixups='atomic_copy off_main branch_twins green_reflog green_tag green_lookalike read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
 if [ "$#" = 0 ]; then
   # The default list contains only the fixed function names above.
   # shellcheck disable=SC2086
@@ -698,8 +727,8 @@ lines install 1
 [ ! -e "$(cat "$CASE/install")" ] || fail 'unzip scratch remains'
 [ "$(git -C "$tmp/clone" rev-parse HEAD)" = "$clone_head" ] || fail 'clone HEAD changed'
 [ "$(git -C "$tmp/clone" status --porcelain)" = "$clone_status" ] || fail 'clone status changed'
-printf '%s\n' -C "$tmp/clone" -c core.logAllRefUpdates=always fetch --quiet origin \
-  +refs/green/main:refs/voice-updater/green +refs/heads/main:refs/voice-updater/main >"$CASE/expected-net"
+printf '%s\n' -C "$tmp/clone" -c core.logAllRefUpdates=always fetch --quiet --no-tags \
+  --refmap= origin '+refs/green/*:refs/voice-updater/green/*' +refs/heads/main:refs/voice-updater/main >"$CASE/expected-net"
 cmp "$CASE/net" "$CASE/expected-net" || fail 'net git ran something other than fetch'
 for text in 'build stdout' 'build stderr' 'install stdout' 'install stderr'; do contains "$state/last-build.log" "$text"; done
 lines notify 0
@@ -850,7 +879,7 @@ lines build-cwd 1
 lines notify 0
 contains "$state/update.log" 'fetch failed; using the last fetched green'
 new_case no-green
-git -C "$tmp/clone" update-ref -d refs/voice-updater/green
+git -C "$tmp/clone" update-ref -d refs/voice-updater/green/main
 : >"$CASE/net-fail"
 run
 status 0
@@ -876,4 +905,4 @@ lines install 0
 lines notify 0
 [ ! -e "$state/installed-commit" ] || fail 'original updater continued after re-exec'
 echo 'voice_update_test: case 12 passed'
-echo 'voice_update_test: all 12 original cases, 17 fix-up cases and 17 relaunch/reopen cases passed'
+echo 'voice_update_test: all 12 original cases, 18 fix-up cases and 17 relaunch/reopen cases passed'

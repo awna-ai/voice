@@ -16,9 +16,11 @@ public repo: invented fixtures only. Work test-first, by the tdd, code-quality a
 
 ## The change
 
-- Fetch green to `refs/voice-updater/green` and main to `refs/voice-updater/main`, in the one fetch, with
+- Fetch green to `refs/voice-updater/green/main` and main to `refs/voice-updater/main`, in the one fetch, with
   `-c core.logAllRefUpdates=always`: git keeps no reflog for a ref out there unless told to, and Flightdeck's
-  trailing-updater row dates itself from green's.
+  trailing-updater row is to date itself from green's.
+- Green's source is the pattern `refs/green/*`, which matches full names only. A plain `refs/green/main` would take a branch or
+  tag of that name while origin has no green. `--no-tags --refmap=`, so a clash in any other ref can't fail the fetch.
 - Read each ref once, right after the fetch, with `git show-ref --verify --hash`, and use those two commits for the rest of
   the run. `rev-parse` would read a tag of the ref's full name when the ref is missing.
 - A failed fetch still uses the last fetched green. With no green, or no main, the run logs `no green commit fetched yet;
@@ -30,7 +32,12 @@ public repo: invented fixtures only. Work test-first, by the tdd, code-quality a
   right after the updater's own, a branch at an older commit of `main` never changes what is built. Origin's branch is
   written into its `packed-refs`, since a Mac's disk refuses `Main` beside `main` and GitHub does not.
 - `green_reflog`: two moves of green leave two reflog entries. `green_tag`: a tag of the ref's full name is not green.
+- `green_lookalike`: with no green on origin, a branch or tag named `refs/green/main` there is not green, and a clashing
+  tag does not fail the fetch.
 
 ## Not in this card
 
 Flightdeck's `desktop/core/src/updater_skew.rs` reads Voice's green at the old name. Its own card moves it, after this ships.
+
+The LaunchAgent starts the main checkout's copy of the script, which nothing updates, so a Mac is covered only once its
+checkout holds this change. VF97 makes that automatic.
