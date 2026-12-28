@@ -1,4 +1,8 @@
 //! Weekly checks use isolated assistants, a fixed clock and an injected drafter.
+#[path = "../../ingest/tests/common/holding_child.rs"]
+mod holding_child;
+
+use holding_child::{HoldingChild, alone};
 use serde_json::json;
 use std::{
     fs,
@@ -2188,66 +2192,6 @@ fn apply_retry_write_failure_stops_process() {
     assert!(!stderr.contains("after three tries"));
 }
 
-/// A child that holds a copy of every descriptor this process has open, as one another thread is starting does
-/// until it execs. It is stopped and reaped on drop.
-struct HoldingChild(libc::pid_t);
-impl HoldingChild {
-    fn start() -> Self {
-        // SAFETY: getpid has no preconditions.
-        let test = unsafe { libc::getpid() };
-        // SAFETY: the child calls only async-signal-safe functions and never returns to this program.
-        let pid = unsafe { libc::fork() };
-        if pid == 0 {
-            // SAFETY: as above. The child ends itself once the test's process is gone, however it ended.
-            unsafe {
-                while libc::getppid() == test {
-                    libc::sleep(1);
-                }
-                libc::_exit(0);
-            }
-        }
-        assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
-        Self(pid)
-    }
-    /// Stops the child, and says whether it was still running until then.
-    fn stop(self) -> bool {
-        let mut status = 0;
-        // SAFETY: the process is this test's own child, reaped only here: forget skips the drop.
-        unsafe {
-            libc::kill(self.0, libc::SIGKILL);
-            libc::waitpid(self.0, &mut status, 0);
-        }
-        std::mem::forget(self);
-        libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGKILL
-    }
-}
-impl Drop for HoldingChild {
-    fn drop(&mut self) {
-        // SAFETY: the process is this test's own child, not yet reaped.
-        unsafe {
-            libc::kill(self.0, libc::SIGKILL);
-            libc::waitpid(self.0, std::ptr::null_mut(), 0);
-        }
-    }
-}
-/// Runs the named test in a process of its own, so a `HoldingChild` copies no other test's descriptors.
-fn alone(name: &str) -> bool {
-    if std::env::var_os("VOICE_TEST_HOLDING_CHILD").is_some() {
-        return true;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture", "--test-threads=2"])
-        .env("VOICE_TEST_HOLDING_CHILD", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-    false
-}
 #[test]
 fn applying_releases_the_run_lock_while_a_starting_child_holds_a_copy() {
     if !alone("applying_releases_the_run_lock_while_a_starting_child_holds_a_copy") {

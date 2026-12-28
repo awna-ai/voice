@@ -1,7 +1,10 @@
 //! Final public-API specifications for running panels on an invented person's Mac.
 #![cfg(unix)]
 
+#[path = "../../ingest/tests/common/holding_child.rs"]
+mod holding_child;
 mod support;
+use holding_child::{HoldingChild, alone};
 use radio_panels::{Block, DeliberationState, Kind, Position, fence, step_round};
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +22,7 @@ use voice_agent::ledger::{Cap, Session};
 use voice_core::crew::{Decisions, NewMember, new_member_embedded};
 use voice_panel_runner::{
     Clock, Convene, Convened, Detail, Progress, Ran, Resume, Run, Status, Summary, TimedRound,
-    Turn, TurnUsage, Turns, convene, resume, text,
+    Turn, TurnUsage, Turns, convene, resume, room::Room, text,
 };
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -808,6 +811,23 @@ fn held_panel_lock_refuses_resume_but_read_commands_still_work() {
     assert_eq!(ok(home.status(&id)).status, "stopped");
     assert_eq!(ok(home.list()).len(), 1);
     assert_eq!(ok(home.detail(&id)).summary.id, id);
+}
+
+#[test]
+fn a_dropped_panel_lock_is_free_while_a_starting_child_holds_a_copy() {
+    if !alone("a_dropped_panel_lock_is_free_while_a_starting_child_holds_a_copy") {
+        return;
+    }
+    let home = Home::new();
+    let room = Room::open(&home.0, ID, true).unwrap();
+    let lock = room.lock().unwrap();
+    let held = room.lock().err();
+    let child = HoldingChild::start();
+    drop(lock);
+    let again = room.lock().err();
+    assert!(child.stop());
+    assert_eq!(held.as_deref(), Some(text::BUSY));
+    assert_eq!(again, None, "the dropped lock is still held");
 }
 
 #[test]

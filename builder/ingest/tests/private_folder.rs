@@ -1,12 +1,15 @@
 mod common;
+#[path = "common/holding_child.rs"]
+mod holding_child;
 
 use common::Scratch;
+use holding_child::{HoldingChild, alone};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
 };
 use voice_ingest::private::{
-    lock_state, private_folder, read_private_optional, read_private_optional_at, write_private,
+    lock_existing_state, lock_state, private_folder, read_private_optional, read_private_optional_at, write_private,
     write_private_at,
 };
 
@@ -103,6 +106,20 @@ fn the_state_lock_is_exclusive_until_dropped() {
     drop(first);
     let again = lock_state(&home.0, "wren").unwrap();
     drop((again, other));
+}
+
+#[test]
+fn a_dropped_state_lock_is_free_while_a_starting_child_holds_a_copy() {
+    if !alone("a_dropped_state_lock_is_free_while_a_starting_child_holds_a_copy") {
+        return;
+    }
+    let home = Scratch::new("private-lock-child");
+    let lock = lock_state(&home.0, "wren").unwrap();
+    let child = HoldingChild::start();
+    drop(lock);
+    let again = lock_existing_state(&home.0, "wren");
+    assert!(child.stop());
+    assert!(again.is_ok(), "the dropped lock is still held: {again:?}");
 }
 
 #[test]
