@@ -2295,3 +2295,36 @@ fn drafting_releases_the_run_lock_while_a_starting_child_holds_a_copy() {
         "the finished run still holds the run lock"
     );
 }
+#[test]
+fn a_run_holds_the_run_lock_until_it_ends() {
+    let h = Home::new(20);
+    h.approved_change(Some(voice_grow::waiting::Choice::Approve));
+    let mut during = None;
+    apply_approved_in(
+        &h.path,
+        slot(),
+        Some("Studio"),
+        &mut |_, _| {
+            during = Some(h.draft().0.len());
+            Ok(applied(false))
+        },
+        &mut |_| panic!("A reverted apply must not save."),
+    );
+    assert_eq!(during, Some(0), "a check ran while a change was applied");
+    let h = Home::new(20);
+    let mut during = None;
+    let ran = run_due_in(
+        &h.path,
+        slot(),
+        wall(1, 9, 30),
+        Some("Studio"),
+        &mut |_| {
+            during = Some(h.draft().0.len());
+            Ok(None)
+        },
+        &mut |_| panic!("unexpected backtest"),
+        &mut |_| Ok(None),
+    );
+    assert_eq!(during, Some(0), "a check ran while a change was drafted");
+    assert_eq!(ran.len(), 1);
+}
