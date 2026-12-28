@@ -2,6 +2,30 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF98: the state lock and the panel room lock unlock when they are dropped (2026-12-28, lane: V9)
+
+- **What:** `StateLock` (`builder/ingest/src/private.rs`) and `RoomLock` (`builder/panel-runner/src/room.rs`) unlock when dropped, as VF74's
+  `RunLock` does. Both were freed only by closing the descriptor, so a child another thread was starting kept them until it ran its
+  own program. For an assistant that could read as busy past the 300 ms second try; resuming a panel had no second try at all.
+- **Who:** Teo's runner 3, run `awna-work/2026-12-28T095331-0500-r3`. Claude wrote it: Codex printed nothing in 60 seconds on Teo. No brief.
+- **Commits:** the red tests, the fix, a fix-up to one test's comment, this record. They stack on VF74.
+- **The 300 ms second try stays, and stays 300 ms.** A dropped lock no longer needs it: with it set to 0, the test that takes 2,000 locks
+  beside starting children still passes. It still lets a caller wait for a holder about to finish, and for one whose process ended while it was
+  starting a child, where nothing ran the unlock. So VF70's raise to 2 seconds is not needed.
+- **The panel lock beside real children,** measured with a probe that is not in the repo: taken again straight after a drop, without the unlock it
+  was refused 577 times in 10,000 beside `std` children and 803 beside ones from `builder/agent/src/spawn.rs`, so
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` does not close that window. With the unlock, 0 and 0.
+- **Red, then green:** `a_dropped_state_lock_…` and `a_dropped_panel_lock_is_free_while_a_starting_child_holds_a_copy` failed on their
+  assertions, each still busy. `a_refused_lock_is_tried_again_until_its_holder_ends` pins the second try. VF74's test child moved, unchanged but
+  for `pub`, to `builder/ingest/tests/common/holding_child.rs`, which the three suites share.
+- **Run on the final code:** `ci-local.sh --tier touched --base` VF74's tip, all passed (16 steps). The full gate has not run.
+- **Mutants,** five of five killed: either unlock removed, the second try set to 0, either refusal ignored.
+- **Security review** (Sonnet, on the first two commits, 6 files, +160 -75): nothing above low. The low, accepted: "a failed unlock still ends at
+  the close" leaves out that a starting child could keep it a moment longer. An unlock of a live descriptor has no expected way to fail.
+- **Verifier** (Fable, on the same two): PASS, three nits. One taken in the fix-up, which changes a comment only. Accepted: the second-try test could
+  fail if its thread stopped for 300 ms inside one system call; a SAFETY comment there is easy to misread.
+- **Not verified:** Linux, and a real process that ends while it is starting a child, which rests on reasoning.
+
 ## VF74: a weekly run unlocks its folder when it ends (2026-12-28, lane: V9)
 
 - **What:** the weekly run's lock on Voice's folder is now a guard, `RunLock` in `builder/api/src/weekly.rs`, that unlocks when dropped.
