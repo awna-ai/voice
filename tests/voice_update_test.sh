@@ -39,7 +39,10 @@ cat >"$tmp/bin/net-git" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$@" >>"$CASE/net"
 [ ! -f "$CASE/net-fail" ] || exit 128
-exec git "$@"
+[ -f "$CASE/plain-fetch" ] || exec git "$@"
+git "$@" || exit
+# Another session's ordinary fetch, landing right after the updater's own.
+exec git -C "$(cat "$CASE/plain-fetch")" fetch --quiet origin
 STUB
 cat >"$tmp/bin/build" <<'STUB'
 #!/bin/bash
@@ -233,6 +236,74 @@ STUB
   [ ! -e "$CASE/reexec" ] || fail 'off-main updater ran on retry'
   cp "$script" "$tmp/upstream/scripts/voice-update.sh"
   land
+}
+# A branch on origin must never stand in for green or main in the updater's own copies of them (VF96).
+branch_twins() {
+  local name older number=0
+  for name in green-main Green-main Main; do
+    # Numbered: two of the names are one folder on a disk that ignores case.
+    number=$((number + 1))
+    new_case "branch-twin-$number"
+    cp -Rp "$tmp/clone" "$tmp/clone.saved"
+    cp -Rp "$tmp/origin.git" "$tmp/origin.saved"
+    older=$(git -C "$tmp/upstream" rev-parse HEAD)
+    land
+    run
+    status 0
+    installed
+    # With the clone's refs packed, a disk that ignores case reads Green-main as green-main.
+    git_q -C "$tmp/clone" pack-refs --all
+    git_q -C "$tmp/origin.git" pack-refs --all
+    # Written straight into packed-refs: this disk may refuse Main beside main, and GitHub does not.
+    { grep '^#' "$tmp/origin.git/packed-refs"
+      { grep -v '^#' "$tmp/origin.git/packed-refs"; echo "$older refs/heads/$name"; } | LC_ALL=C sort -k 2
+    } >"$tmp/packed-refs"
+    mv "$tmp/packed-refs" "$tmp/origin.git/packed-refs"
+    [ "$(git -C "$tmp/origin.git" for-each-ref --format='%(objectname)' "refs/heads/$name")" = "$older" ] ||
+      fail "origin has no branch $name"
+    git_q -C "$tmp/clone" fetch origin
+    printf '%s\n' "$tmp/clone" >"$CASE/plain-fetch"
+    run --force
+    status 0
+    installed
+    [ "$(tail -n 1 "$CASE/build-sha")" = "$green" ] || fail "a branch named $name stood in for green"
+    lines build-cwd 2
+    lines notify 0
+    rm -rf "$tmp/clone" "$tmp/origin.git"
+    mv "$tmp/clone.saved" "$tmp/clone"
+    mv "$tmp/origin.saved" "$tmp/origin.git"
+    # Bring origin back up to the upstream clone, whose newest commit it has just lost.
+    land
+  done
+}
+# Flightdeck's trailing-updater row dates itself from this reflog; git keeps none here by default.
+green_reflog() {
+  new_case green-reflog
+  local first
+  land
+  first=$green
+  run
+  status 0
+  land
+  run
+  status 0
+  [ "$(git -C "$tmp/clone" log -g --format=%H refs/voice-updater/green | head -n 2)" = "$green
+$first" ] || fail 'green has no reflog of its moves'
+}
+# With the ref missing, git would read a tag or branch of its full name in its place.
+green_tag() {
+  new_case green-tag
+  # A first run fetches both refs, so that only green is missing below.
+  run --dry-run
+  status 0
+  git_q -C "$tmp/clone" update-ref -d refs/voice-updater/green
+  git_q -C "$tmp/clone" update-ref refs/tags/refs/voice-updater/green "$clone_head"
+  : >"$CASE/net-fail"
+  run
+  git_q -C "$tmp/clone" update-ref -d refs/tags/refs/voice-updater/green
+  status 0
+  lines build-cwd 0
+  contains "$state/update.log" 'no green commit fetched yet; nothing to update'
 }
 read_only() {
   new_case read-only
@@ -602,7 +673,7 @@ relaunch_no_marker() {
   run
   no_relaunch
 }
-fixups='atomic_copy off_main read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
+fixups='atomic_copy off_main branch_twins green_reflog green_tag read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
 if [ "$#" = 0 ]; then
   # The default list contains only the fixed function names above.
   # shellcheck disable=SC2086
@@ -627,8 +698,8 @@ lines install 1
 [ ! -e "$(cat "$CASE/install")" ] || fail 'unzip scratch remains'
 [ "$(git -C "$tmp/clone" rev-parse HEAD)" = "$clone_head" ] || fail 'clone HEAD changed'
 [ "$(git -C "$tmp/clone" status --porcelain)" = "$clone_status" ] || fail 'clone status changed'
-printf '%s\n' -C "$tmp/clone" fetch --quiet origin +refs/green/main:refs/remotes/origin/green-main \
-  +refs/heads/main:refs/remotes/origin/main >"$CASE/expected-net"
+printf '%s\n' -C "$tmp/clone" -c core.logAllRefUpdates=always fetch --quiet origin \
+  +refs/green/main:refs/voice-updater/green +refs/heads/main:refs/voice-updater/main >"$CASE/expected-net"
 cmp "$CASE/net" "$CASE/expected-net" || fail 'net git ran something other than fetch'
 for text in 'build stdout' 'build stderr' 'install stdout' 'install stderr'; do contains "$state/last-build.log" "$text"; done
 lines notify 0
@@ -779,7 +850,7 @@ lines build-cwd 1
 lines notify 0
 contains "$state/update.log" 'fetch failed; using the last fetched green'
 new_case no-green
-git -C "$tmp/clone" update-ref -d refs/remotes/origin/green-main
+git -C "$tmp/clone" update-ref -d refs/voice-updater/green
 : >"$CASE/net-fail"
 run
 status 0
@@ -805,4 +876,4 @@ lines install 0
 lines notify 0
 [ ! -e "$state/installed-commit" ] || fail 'original updater continued after re-exec'
 echo 'voice_update_test: case 12 passed'
-echo 'voice_update_test: all 12 original cases, 14 fix-up cases and 17 relaunch/reopen cases passed'
+echo 'voice_update_test: all 12 original cases, 17 fix-up cases and 17 relaunch/reopen cases passed'

@@ -160,19 +160,26 @@ relaunch_if_due() {
 # is Apple's own git; the green ref may live on a machine on that network.
 net_git=${VOICE_UPDATE_NET_GIT:-/usr/bin/git}
 if [ -z "${VOICE_UPDATE_NET_GIT:-}" ] && [ ! -x /usr/bin/git ]; then net_git=git; fi
-ref=refs/remotes/origin/green-main
-if ! "$net_git" -C "$repo" fetch --quiet origin +refs/green/main:refs/remotes/origin/green-main \
-  +refs/heads/main:refs/remotes/origin/main; then
+# Our own copies, outside refs/remotes/origin/, where every fetch puts origin's branches: a branch
+# named green-main (or Green-main or Main, on a disk that ignores case) would stand in for them there.
+# Flightdeck's trailing-updater row reads the green one and its reflog, which git keeps out here only
+# when told to.
+green_ref=refs/voice-updater/green
+main_ref=refs/voice-updater/main
+if ! "$net_git" -C "$repo" -c core.logAllRefUpdates=always fetch --quiet origin \
+  "+refs/green/main:$green_ref" "+refs/heads/main:$main_ref"; then
   log 'fetch failed; using the last fetched green'
 fi
-if ! git -C "$repo" rev-parse --verify --quiet "$ref" >/dev/null; then
+# Read each once, so that no ref moving mid-run changes this run. show-ref reads the exact name, where
+# rev-parse would take a tag of that name when the ref is missing.
+if ! commit=$(git -C "$repo" show-ref --verify --hash "$green_ref" 2>/dev/null) ||
+  ! main=$(git -C "$repo" show-ref --verify --hash "$main_ref" 2>/dev/null); then
   log 'no green commit fetched yet; nothing to update'
   exit 0
 fi
-commit=$(git -C "$repo" rev-parse "$ref")
 short=${commit:0:12}
 # A commit that green points at but main does not hold has had no review: never build or run it.
-if ! git -C "$repo" merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+if ! git -C "$repo" merge-base --is-ancestor "$commit" "$main"; then
   if [ "$(cat "$state/failed-commit" 2>/dev/null || true)" != "$commit" ]; then
     printf '%s\n' "$commit" >"$state/failed-commit"
     log "FAILED $short: green is not on main"
@@ -182,7 +189,7 @@ if ! git -C "$repo" merge-base --is-ancestor "$commit" refs/remotes/origin/main;
 fi
 # Whoever moves green already decides what is built, so running its updater adds no trust.
 if [ -z "${VOICE_UPDATE_REEXEC:-}" ] &&
-  upstream=$(git -C "$repo" rev-parse --verify --quiet "$ref:scripts/voice-update.sh") &&
+  upstream=$(git -C "$repo" rev-parse --verify --quiet "$commit:scripts/voice-update.sh") &&
   [ "$upstream" != "$(git hash-object "${BASH_SOURCE[0]}")" ]; then
   # Rename a new file into place so a shell still reading the old copy keeps its bytes.
   updater=$(mktemp "$state/updater.XXXXXX")
