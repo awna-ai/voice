@@ -2,6 +2,37 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF74: a weekly run unlocks its folder when it ends (2026-12-28, lane: V9)
+
+- **What:** the weekly run's lock on Voice's folder is now a guard, `RunLock` in `builder/api/src/weekly.rs`, that unlocks when dropped.
+  It was freed only by closing its descriptor, so a child another thread was starting kept the lock until that child ran its own
+  program. The next check then found it held and did nothing, without a word. The app could skip a check the same way, not only the test.
+- **Who:** Teo's runner 1, run `awna-work/2026-12-28T072053-0500-r1`. Claude wrote it: Codex does not start on Teo. No brief.
+- **Commits:** the red tests, the fix, a test that the lock is held while a run works, two fix-ups to the test's child, this record.
+- **The cause, measured on the old code** with real children starting: the lock outlived the finished call in 665 of 5,000 calls on an idle
+  machine, and for up to 286 ms on an overloaded one. With applies and drafts run in turn, 4 of 10,000 calls were refused idle and 5,672
+  overloaded (a tight loop, so one long hold is counted many times). The same probe on the fix: 0 and 0, on a much slower, busier
+  machine, so not like for like; the two fork tests are the stronger proof. The probe is not in the repo.
+- **What ties it to the red gates:** they failed in `approved_tick_settles_external_answer_and_reports_apply_then_save`, where the draft
+  straight after the apply did nothing. The one captured failure printed nothing from Voice. The only other silent ways are failed file
+  reads, just after the same files were read. That test was never seen to fail here: 48 runs of the whole suite on the old code,
+  under load, were red only on the two new tests.
+- **Red, then green:** `applying_…` and `drafting_releases_the_run_lock_while_a_starting_child_holds_a_copy` failed on their assertions,
+  left 0, right 1. They run in a process of their own, so the child they fork copies no other test's descriptors.
+- **Run on the final code:** `ci-local.sh --tier touched`, all passed (the weekly suite is 60 tests). The full gate has not run.
+- **Mutants,** five of five killed: no unlock on drop, either guard dropped at once, a refused lock taken anyway, a test child that ends early.
+  They ran before the second fix-up; the first was killed again after it.
+- **Security review** (Sonnet, on the first three commits, 2 files, +166 -8): nothing above low. The low, a test helper that could signal a
+  child it had already reaped, is fixed in the first fix-up.
+- **Verifier** (Fable, on the same three): PASS-WITH-SHOULD-FIX, no must-fix. The evidence on the fixed code has since run (above), and the
+  state lock and the panel's room lock, which have the same shape, are VF98 (https://trello.com/c/q9IF5m2X). Until VF98, a state lock held
+  past its 300 ms grace can still turn that test red, but then with Voice's log line.
+- **Verifier, repeat** (Opus, on the fix-ups and this record): PASS-WITH-SHOULD-FIX. A wrong count in this record, corrected. She ran a copy
+  of the child's loop on a Mac: it ends when its parent is killed, and an early end is told from a stop.
+- **Accepted:** nothing bounds the test child but its parent's life, so a later blocking lock left with it would hang the test;
+  `VOICE_TEST_HOLDING_CHILD` set by hand makes the two tests fork inside the whole suite.
+- **Not verified:** Linux, where the same unlock is documented but was not run.
+
 ## VF97: the updater's agent starts a copy that green keeps current (2026-12-28, lane: V9)
 
 - **What:** the LaunchAgent starts `~/.local/state/voice/update/starter.sh`, not the main checkout's script, which nothing updates.
