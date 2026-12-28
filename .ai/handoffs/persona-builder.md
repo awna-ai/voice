@@ -33,6 +33,8 @@ One record per slice, newest first. Paraphrase only; no real person.
   `update-ref` would close it); the time limit kills git without letting it remove a lock file; a second run by hand in the
   middle of a rehearsal can lend it green; a rehearsal outlives a killed run; a limit of 0 is no limit.
 - **Accepted:** a refused copy is tried, fetched for and logged again on each run; green's reflog starts again at each rehearsal; the installer takes a subfolder of a checkout.
+- **The limit of that promise** (Verifier at the land, Opus): green's own copy runs the rehearsal, so a green whose `renew_starter` is
+  itself faulty could install a bad starter unrehearsed. Only the tests that run before green moves guard against that.
 - **Not verified:** a real launchd start of the starter, a real build and install through it.
 - **By hand, once per Mac that has the agent,** after green carries this: the brief's four commands. Until then nothing changes there.
 - **Flightdeck:** FU.1249 (https://trello.com/c/JX82bNeO) finds the checkout by the new key, and should ship before that hand step.
