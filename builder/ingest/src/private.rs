@@ -1273,7 +1273,7 @@ mod tests {
         }
         stop.store(true, Ordering::Relaxed);
         children.join().unwrap();
-        // Failure means a dropped lock stayed with a starting child: look at StateLock's drop, not the grace.
+        // The grace can hide a missing unlock here; tests/private_folder.rs has the test that pins StateLock's drop.
         assert_eq!(failures, 0, "{failures} of the 2,000 locks read busy");
     }
 
