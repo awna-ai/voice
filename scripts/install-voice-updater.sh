@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Install a LaunchAgent that checks Voice's green build every 15 minutes and at login.
+# The agent starts starter.sh in the update state folder: the updater beside this script, put there by the
+# install and then kept current by green's own updater. The checkout is only read, and may fall behind.
 # --gate names an executable gate; --hold-on-battery changes its power answer;
-# --uninstall removes the agent, keeping the app and update state.
+# --uninstall removes the agent and its starter, keeping the app and the rest of the update state.
 # VOICE_UPDATE_REPO overrides the main checkout found from this script's clone.
 # VOICE_UPDATE_LAUNCHCTL names one launchctl executable path for tests.
 set -euo pipefail
@@ -49,24 +51,30 @@ label=ai.awna.voice.updater
 dest="$HOME/Library/LaunchAgents/$label.plist"
 domain="gui/$(id -u)"
 state="$HOME/.local/state/voice/update"
+starter="$state/starter.sh"
 launchctl=${VOICE_UPDATE_LAUNCHCTL:-/bin/launchctl}
 if [ "$uninstall" = 1 ]; then
   "$launchctl" bootout "$domain/$label" >/dev/null 2>&1 || true
-  rm -f "$dest"
+  rm -f "$dest" "$starter" "$starter".??????
   echo "Removed ai.awna.voice.updater. Kept ~/Applications/Voice.app and $state."
   exit 0
 fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=${VOICE_UPDATE_REPO:-$(cd "$here" && cd "$(git rev-parse --git-common-dir)/.." && pwd)}
-updater="$repo/scripts/voice-update.sh"
+updater="$here/voice-update.sh"
 if [ ! -f "$updater" ]; then
-  echo "install-voice-updater: $updater is missing; update the main checkout first" >&2
+  echo "install-voice-updater: $updater is missing" >&2
+  exit 1
+fi
+if [[ "$repo" != /* ]] || ! git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+  echo "install-voice-updater: $repo is not a checkout with an origin; set VOICE_UPDATE_REPO to the main checkout's absolute path" >&2
   exit 1
 fi
 mkdir -p "$HOME/Library/LaunchAgents" "$state"
 chmod 700 "$state"
 stage=$(mktemp "$HOME/Library/LaunchAgents/.$label.XXXXXX")
-trap 'rm -f "$stage"' EXIT
+next=
+trap 'rm -f "$stage" ${next:+"$next"}' EXIT
 cat >"$stage" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -82,11 +90,12 @@ cat >"$stage" <<'PLIST'
 </dict>
 </plist>
 PLIST
-/usr/bin/plutil -insert ProgramArguments.1 -string "$updater" "$stage"
+/usr/bin/plutil -insert ProgramArguments.1 -string "$starter" "$stage"
 /usr/bin/plutil -insert StandardOutPath -string "$state/agent.log" "$stage"
 /usr/bin/plutil -insert StandardErrorPath -string "$state/agent.log" "$stage"
+/usr/bin/plutil -insert EnvironmentVariables -dictionary "$stage"
+/usr/bin/plutil -insert EnvironmentVariables.VOICE_UPDATE_REPO -string "$repo" "$stage"
 if [ -n "$gate" ]; then
-  /usr/bin/plutil -insert EnvironmentVariables -dictionary "$stage"
   /usr/bin/plutil -insert EnvironmentVariables.VOICE_UPDATE_GATE -string "$gate" "$stage"
   if [ "$hold" = 1 ]; then
     /usr/bin/plutil -insert EnvironmentVariables.RESOURCE_GATE_HOLD_ON_BATTERY -string 1 "$stage"
@@ -94,6 +103,10 @@ if [ -n "$gate" ]; then
 fi
 /usr/bin/plutil -lint "$stage" >/dev/null
 chmod 644 "$stage"
+# Renamed into place, since a run may be reading the old one.
+next=$(mktemp "$starter.XXXXXX")
+cp "$updater" "$next"
+mv -f "$next" "$starter"
 mv -f "$stage" "$dest"
 "$launchctl" bootout "$domain/$label" >/dev/null 2>&1 || true
 if ! "$launchctl" bootstrap "$domain" "$dest"; then

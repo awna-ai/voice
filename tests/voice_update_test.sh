@@ -132,7 +132,7 @@ new_case() {
   echo 0 >"$CASE/gate-code"
 }
 run() {
-  local source="$script"
+  local source="${start_from:-$script}"
   local repo_env=("VOICE_UPDATE_REPO=$tmp/clone")
   if [ "${infer_repo:-0}" = 1 ]; then
     source="$tmp/clone/scripts/voice-update.sh"
@@ -356,6 +356,236 @@ green_kept() {
   installed
   lines build-cwd 2
   land
+}
+# What launchd starts is the installed copy, never the checkout's, which nothing moves (VF97).
+starter_fixture() {
+  new_case "$1"
+  starter="$state/starter.sh"
+  mkdir -p "$state"
+  cp "$script" "$starter"
+}
+start() { start_from="$starter" run "$@"; }
+green_updater() { # <sed script for the updater under test>: land it, and make it green
+  sed "$1" "$script" >"$tmp/upstream/scripts/voice-update.sh"
+  ! cmp -s "$script" "$tmp/upstream/scripts/voice-update.sh" || fail 'the fixture changed nothing in the updater'
+  land
+}
+# shellcheck disable=SC2016 # expanded by the updater it is added to, not here
+says() { # <word>: a sed script; the updater notes the word and the copy it runs from, first thing
+  printf '/^set -euo pipefail$/a\\\necho "%s ${BASH_SOURCE[0]##*/} ${1:-}" >>"$CASE/started"\n' "$1"
+}
+starter_is() { # <commit>
+  [ "$(git hash-object "$starter")" = "$(git -C "$tmp/upstream" rev-parse "$1:scripts/voice-update.sh")" ] ||
+    fail "the copy the agent starts is not the one from ${1:0:12}"
+  [ -z "$(find "$state" -maxdepth 1 -name 'starter.sh.*')" ] || fail 'a partial starter remains'
+}
+not_replaced() { # <commit the starter must still be from>
+  starter_is "$1"
+  contains "$state/update.log" "the updater from $short did not replace the copy the agent starts ($starter)"
+}
+upstream_restored() {
+  cp "$script" "$tmp/upstream/scripts/voice-update.sh"
+  land
+}
+starter_agent() {
+  new_case starter-agent
+  local plist="$home/Library/LaunchAgents/ai.awna.voice.updater.plist"
+  env HOME="$home" VOICE_UPDATE_REPO="$tmp/clone" VOICE_UPDATE_LAUNCHCTL=/usr/bin/true \
+    /bin/bash "$repo/scripts/install-voice-updater.sh" >"$CASE/installed" || fail 'the installer failed'
+  # From here on, only what the agent's plist names.
+  starter=$(/usr/bin/plutil -extract ProgramArguments.1 raw -o - "$plist")
+  [ "$(/usr/bin/plutil -extract EnvironmentVariables.VOICE_UPDATE_REPO raw -o - "$plist")" = "$tmp/clone" ] ||
+    fail 'the agent does not name the checkout'
+  green_updater "$(says first)"
+  start
+  status 0
+  installed
+  [ "$(head -n 1 "$CASE/started")" = 'first updater.sh ' ] || fail "the old copy did not hand over: $(cat "$CASE/started")"
+  starter_is "$green"
+  contains "$state/update.log" "the agent now starts the updater from $short"
+  rm "$CASE/started"
+  start
+  status 0
+  [ "$(cat "$CASE/started")" = 'first starter.sh ' ] || fail "the next run did not start from green's copy: $(cat "$CASE/started")"
+  [ ! -s "$CASE/out" ] || fail 'the next run logged work'
+  [ "$(git -C "$tmp/clone" rev-parse HEAD)" = "$clone_head" ] || fail 'the checkout moved'
+  [ "$(git -C "$tmp/clone" status --porcelain)" = "$clone_status" ] || fail 'the checkout changed'
+  upstream_restored
+}
+# A build that waits or fails does not hold the new starter back.
+starter_no_build() {
+  starter_fixture starter-no-build
+  green_updater "$(says waiting)"
+  echo 2 >"$CASE/gate-code"
+  start
+  status 0
+  lines build-cwd 0
+  starter_is "$green"
+  echo 0 >"$CASE/gate-code"
+  green_updater "$(says failing)"
+  echo fail >"$CASE/build-mode"
+  start
+  status 1
+  starter_is "$green"
+  upstream_restored
+}
+# Each of these copies could reach no later fix, so none may become the starter. Those that get as far as
+# trying say so, and the update goes on.
+starter_broken() {
+  local good
+  starter_fixture starter-broken
+  green_updater "$(says good)"
+  start
+  status 0
+  good=$green
+  starter_is "$good"
+
+  # It fails before it has read green.
+  green_updater '/^set -euo pipefail$/a\
+exit 9'
+  start
+  status 9
+  starter_is "$good"
+
+  # It cannot take the lock.
+  # shellcheck disable=SC2016 # the updater's own variables, here and below
+  green_updater 's|^lock="$state/lock"|lock="$state/missing/lock"|'
+  start
+  status 0
+  starter_is "$good"
+
+  # It does not parse to its end, which only a run that gets there would show.
+  # shellcheck disable=SC2016 # sed's last line
+  green_updater '$a\
+if then'
+  start
+  not_replaced "$good"
+
+  # It cannot hand over.
+  # shellcheck disable=SC2016
+  green_updater 's|exec bash "$state/updater.sh"|exec bash "$state/gone.sh"|'
+  start
+  status 0
+  installed
+  not_replaced "$good"
+
+  # It never tries to.
+  # shellcheck disable=SC2016
+  green_updater 's|^if \[ -z "${VOICE_UPDATE_REEXEC:-}" \] &&|if false \&\&|'
+  start
+  status 0
+  not_replaced "$good"
+
+  # It hands over only to its own copy.
+  # shellcheck disable=SC2016
+  green_updater 's|\[ "$upstream" != "$self" \]|[ "$upstream" = "$self" ]|'
+  start
+  status 0
+  not_replaced "$good"
+
+  # It does not mark its hand-over, so a rehearsal must not go round. The twelfth start would stop it.
+  # shellcheck disable=SC2016
+  green_updater 's|VOICE_UPDATE_REEXEC=1 VOICE_UPDATE_REPO|VOICE_UPDATE_UNMARKED=1 VOICE_UPDATE_REPO|
+/^set -euo pipefail$/a\
+echo >>"$CASE/rounds"; [ "$(wc -l <"$CASE/rounds")" -lt 12 ] || exit 3'
+  start
+  status 0
+  installed
+  [ "$(wc -l <"$CASE/rounds")" -le 3 ] || fail "the rehearsal went round $(wc -l <"$CASE/rounds") times"
+  not_replaced "$good"
+
+  # It needs a tool that launchd's PATH does not find.
+  mkdir -p "$tmp/extra"
+  printf '#!/bin/bash\nexec git "$@"\n' >"$tmp/extra/only-here"
+  chmod +x "$tmp/extra/only-here"
+  green_updater '/^export PATH=/i\
+only-here --version >/dev/null'
+  PATH="$tmp/extra:$PATH" start
+  status 0
+  not_replaced "$good"
+
+  # The same for its fetch alone. A run goes on with the last green then; a starter would never see a new one.
+  # shellcheck disable=SC2016
+  green_updater 's|"$net_git" -C "$repo"|only-here -C "$repo"|'
+  PATH="$tmp/extra:$PATH" start
+  status 0
+  not_replaced "$good"
+
+  # The old starter still reaches the fix, and clears what a run killed halfway left.
+  : >"$starter.kiLLed"
+  : >"$state/updater.kiLLed"
+  touch -t 202001010000 "$starter.kiLLed" "$state/updater.kiLLed"
+  : >"$state/updater.newOne"
+  green_updater "$(says fixed)"
+  start
+  status 0
+  installed
+  starter_is "$green"
+  [ ! -e "$state/updater.kiLLed" ] || fail 'an old partial updater remains'
+  [ -e "$state/updater.newOne" ] || fail "removed another run's partial updater"
+  upstream_restored
+}
+starter_kept() {
+  local good
+  starter_fixture starter-kept
+  green_updater "$(says good)"
+  start
+  status 0
+  good=$green
+
+  # A dry run names the new starter and leaves it.
+  green_updater "$(says next)"
+  start --dry-run
+  status 0
+  contains "$CASE/out" "would start the updater from $short next time"
+  starter_is "$good"
+
+  # Offline, nothing shows that green's copy can fetch. That is not a fault of the copy, so it is not logged.
+  : >"$CASE/net-fail"
+  start
+  rm "$CASE/net-fail"
+  status 0
+  starter_is "$good"
+  ! grep -Fq 'did not replace' "$state/update.log" || fail 'an offline run blamed the updater'
+
+  # A copy that is not green's own, though it was handed over to.
+  VOICE_UPDATE_REEXEC=1 start
+  status 0
+  starter_is "$good"
+
+  # A starter that can't be replaced never stops the update.
+  mkdir -p "$home/.cargo/bin"
+  cat >"$home/.cargo/bin/mv" <<'STUB'
+#!/bin/bash
+for last in "$@"; do :; done
+[ "$last" != "$HOME/.local/state/voice/update/starter.sh" ] || exit 1
+exec /bin/mv "$@"
+STUB
+  chmod +x "$home/.cargo/bin/mv"
+  start --force
+  status 0
+  installed
+  not_replaced "$good"
+  rm "$home/.cargo/bin/mv"
+
+  # A rehearsal with nothing to hand over to ends there: it never updates.
+  upstream_restored
+  rm "$CASE/build-cwd"
+  run --rehearse
+  status 1
+  lines build-cwd 0
+  starter_is "$good"
+
+  # The checkout's own copy, run by hand where it is green's, replaces an older starter too.
+  infer_repo=1 run
+  status 0
+  starter_is "$green"
+
+  # An agent that still starts the checkout's copy gets no starter it would not run.
+  rm "$starter"
+  infer_repo=1 run
+  status 0
+  [ ! -e "$starter" ] || fail 'a starter was made that no agent starts'
 }
 read_only() {
   new_case read-only
@@ -725,7 +955,7 @@ relaunch_no_marker() {
   run
   no_relaunch
 }
-fixups='atomic_copy off_main branch_twins green_reflog green_tag green_lookalike green_kept read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
+fixups='atomic_copy off_main branch_twins green_reflog green_tag green_lookalike green_kept starter_agent starter_no_build starter_broken starter_kept read_only cleanup_error lock_owner lock_age leftover missing_registered private_state worktree_failure unpack_temp_failure unpack_failure build_contract build_output relaunch_current relaunch_hours relaunch_new relaunch_absent relaunch_lookalikes relaunch_args relaunch_ages relaunch_stubborn relaunch_open_failure relaunch_install relaunch_dry relaunch_locked relaunch_no_marker reopen_running reopen_dry relaunch_ps_failure relaunch_executable_missing'
 if [ "$#" = 0 ]; then
   # The default list contains only the fixed function names above.
   # shellcheck disable=SC2086
@@ -928,4 +1158,4 @@ lines install 0
 lines notify 0
 [ ! -e "$state/installed-commit" ] || fail 'original updater continued after re-exec'
 echo 'voice_update_test: case 12 passed'
-echo 'voice_update_test: all 12 original cases, 19 fix-up cases and 17 relaunch/reopen cases passed'
+echo 'voice_update_test: all 12 original cases, 23 fix-up cases and 17 relaunch/reopen cases passed'

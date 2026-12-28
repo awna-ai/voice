@@ -422,17 +422,13 @@ for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_te
     tests/verify_main_test.sh)
       expect_step 'bash tests/verify_main_test.sh'
       no_tests ;;
-    scripts/voice-update.sh)
+    scripts/voice-update.sh|scripts/install-voice-updater.sh)
       expect_step 'bash tests/voice_update_test.sh'
+      expect_step 'bash tests/install_voice_updater_test.sh'
       expect_step 'bash tests/crew_install_test.sh'
       no_tests ;;
     tests/voice_update_test.sh)
       expect_step 'bash tests/voice_update_test.sh'
-      no_tests ;;
-    scripts/install-voice-updater.sh)
-      expect_step 'bash tests/install_voice_updater_test.sh'
-      expect_step 'bash tests/crew_install_test.sh'
-      reject_step 'bash tests/voice_update_test.sh'
       no_tests ;;
     tests/install_voice_updater_test.sh)
       expect_step 'bash tests/install_voice_updater_test.sh'

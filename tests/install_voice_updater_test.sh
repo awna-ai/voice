@@ -14,7 +14,14 @@ trap 'rm -rf "$tmp"' EXIT
 tmp=$(cd "$tmp" && pwd -P)
 mkdir -p "$tmp/bin" "$tmp/repo & clone/scripts"
 fixture_repo="$tmp/repo & clone"
+# The checkout's own updater, older than the installer's neighbour: never what the agent starts (VF97).
 printf '#!/bin/bash\nexit 0\n' >"$fixture_repo/scripts/voice-update.sh"
+git_q() {
+  git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=t -c user.email=t@example.invalid \
+    "$@" >"$tmp/git.out" 2>"$tmp/git.err"
+}
+git_q init -q -b main "$fixture_repo"
+git_q -C "$fixture_repo" remote add origin "$tmp/origin.git"
 cat >"$tmp/bin/launchctl" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >>"$CASE/launchctl"
@@ -30,6 +37,7 @@ new_case() {
   home="$CASE/home"
   dest="$home/Library/LaunchAgents/ai.awna.voice.updater.plist"
   state="$home/.local/state/voice/update"
+  starter="$state/starter.sh"
   mkdir -p "$home"
 }
 run() {
@@ -45,6 +53,10 @@ absent() {
   if /usr/bin/plutil -extract "$1" xml1 -o - "$dest" >/dev/null 2>&1; then fail "unexpected $1"; fi
 }
 contains() { grep -Fq -- "$2" "$1" || fail "missing '$2' in $1"; }
+starter_installed() {
+  cmp "$repo/scripts/voice-update.sh" "$starter" || fail 'the starter is not the updater beside the installer'
+  [ -z "$(find "$state" -name 'starter.sh.*')" ] || fail 'a partial starter remains'
+}
 new_case default
 run
 status 0
@@ -53,7 +65,10 @@ status 0
 [ "$(stat -f %Lp "$state")" = 700 ] || fail 'wrong state mode'
 value Label ai.awna.voice.updater
 value ProgramArguments.0 /bin/bash
-value ProgramArguments.1 "$fixture_repo/scripts/voice-update.sh"
+value ProgramArguments.1 "$starter"
+value EnvironmentVariables.VOICE_UPDATE_REPO "$fixture_repo"
+absent EnvironmentVariables.VOICE_UPDATE_GATE
+starter_installed
 value StartInterval 900
 value RunAtLoad true
 value ProcessType Background
@@ -61,7 +76,6 @@ value Nice 10
 value LowPriorityIO true
 value StandardOutPath "$state/agent.log"
 value StandardErrorPath "$state/agent.log"
-absent EnvironmentVariables
 printf 'bootout gui/%s/ai.awna.voice.updater\nbootstrap gui/%s %s\n' "$(id -u)" "$(id -u)" "$dest" >"$CASE/expected"
 cmp "$CASE/expected" "$CASE/launchctl" || fail 'wrong launchctl calls'
 [ -z "$(find "$home/Library/LaunchAgents" -name '.ai.awna.voice.updater.*')" ] || fail 'stage remains'
@@ -70,6 +84,15 @@ contains "$CASE/out" 'Gate:      none'
 contains "$CASE/out" "Log:       $state/update.log (build output: $state/last-build.log)"
 contains "$CASE/out" "Run now:   launchctl kickstart -k gui/$(id -u)/ai.awna.voice.updater"
 contains "$CASE/out" 'Uninstall: scripts/install-voice-updater.sh --uninstall'
+# Installing again puts a good starter back, in a new file: a run may still be reading the old one.
+echo broken >"$starter"
+exec 9<"$starter"
+inode=$(stat -f %i "$starter")
+run
+status 0
+starter_installed
+[ "$(stat -f %i "$starter")" != "$inode" ] || fail 'the starter was overwritten in place'
+exec 9<&-
 echo 'install_voice_updater_test: default passed'
 new_case gate
 gate="$tmp/bin/gate & check"
@@ -83,12 +106,15 @@ absent EnvironmentVariables.RESOURCE_GATE_HOLD_ON_BATTERY
 /usr/bin/plutil -lint "$dest" >/dev/null
 run --gate "$gate" --hold-on-battery
 status 0
+value EnvironmentVariables.VOICE_UPDATE_REPO "$fixture_repo"
 value EnvironmentVariables.VOICE_UPDATE_GATE "$gate"
 value EnvironmentVariables.RESOURCE_GATE_HOLD_ON_BATTERY 1
 contains "$CASE/out" 'Power:     builds only on AC power (a reinstall without --hold-on-battery drops this)'
 run
 status 0
-absent EnvironmentVariables
+value EnvironmentVariables.VOICE_UPDATE_REPO "$fixture_repo"
+absent EnvironmentVariables.VOICE_UPDATE_GATE
+absent EnvironmentVariables.RESOURCE_GATE_HOLD_ON_BATTERY
 echo 'install_voice_updater_test: gate, battery and reinstall passed'
 for unsafe in gate-mode folder-mode; do
   new_case "$unsafe"
@@ -154,9 +180,11 @@ new_case uninstall
 run
 status 0
 : >"$CASE/launchctl"
+: >"$starter.kiLLed"
 run --uninstall
 status 0
 [ ! -e "$dest" ] && [ -d "$state" ] || fail 'uninstall removed wrong files'
+[ -z "$(find "$state" -name 'starter.sh*')" ] || fail 'uninstall left the starter'
 printf 'bootout gui/%s/ai.awna.voice.updater\n' "$(id -u)" >"$CASE/expected"
 cmp "$CASE/expected" "$CASE/launchctl" || fail 'wrong uninstall call'
 contains "$CASE/out" "Removed ai.awna.voice.updater. Kept ~/Applications/Voice.app and $state."
@@ -188,28 +216,43 @@ run
 status 0
 [ "$(grep -c '^bootstrap ' "$CASE/launchctl")" = 2 ] || fail 'transient bootstrap was not retried'
 echo 'install_voice_updater_test: bootstrap retry passed'
-new_case missing-updater
+# launchd starts the agent in /, so a relative path would name nothing there.
 saved_repo="$fixture_repo"
-fixture_repo="$tmp/missing"
-run
-status 1
-contains "$CASE/err" "install-voice-updater: $fixture_repo/scripts/voice-update.sh is missing; update the main checkout first"
-[ ! -e "$dest" ] && [ ! -e "$CASE/launchctl" ] || fail 'missing updater wrote or loaded plist'
+mkdir -p "$tmp/no-origin"
+git_q init -q "$tmp/no-origin"
+for bad in missing no-origin relative; do
+  new_case "repo-$bad"
+  fixture_repo="$tmp/$bad"
+  if [ "$bad" = relative ]; then fixture_repo='repo & clone'; fi
+  cd "$tmp"
+  run
+  cd "$repo"
+  status 1
+  contains "$CASE/err" "install-voice-updater: $fixture_repo is not a checkout with an origin; set VOICE_UPDATE_REPO to the main checkout's absolute path"
+  [ ! -e "$dest" ] && [ ! -e "$state" ] && [ ! -e "$CASE/launchctl" ] || fail 'a bad repo wrote files or loaded the plist'
+done
 fixture_repo="$saved_repo"
+new_case missing-updater
+mkdir -p "$tmp/alone"
+cp "$script" "$tmp/alone/install-voice-updater.sh"
+rc=0
+env HOME="$home" VOICE_UPDATE_REPO="$fixture_repo" VOICE_UPDATE_LAUNCHCTL="$tmp/bin/launchctl" \
+  /bin/bash "$tmp/alone/install-voice-updater.sh" >"$CASE/out" 2>"$CASE/err" || rc=$?
+status 1
+contains "$CASE/err" "install-voice-updater: $tmp/alone/voice-update.sh is missing"
+[ ! -e "$dest" ] && [ ! -e "$state" ] && [ ! -e "$CASE/launchctl" ] || fail 'missing updater wrote or loaded plist'
 echo 'install_voice_updater_test: uninstall and failures passed'
 new_case worktree
-git_q() {
-  git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=t -c user.email=t@example.invalid \
-    "$@" >"$tmp/git.out" 2>"$tmp/git.err"
-}
-git_q init -q -b main "$fixture_repo"
 cp "$script" "$fixture_repo/scripts/install-voice-updater.sh"
 git_q -C "$fixture_repo" add scripts
 git_q -C "$fixture_repo" commit -qm fixture
 git_q -C "$fixture_repo" worktree add -qb fixture "$tmp/worktree"
+echo '# the worktree has its own' >>"$tmp/worktree/scripts/voice-update.sh"
 rc=0
 env -u VOICE_UPDATE_REPO HOME="$home" VOICE_UPDATE_LAUNCHCTL="$tmp/bin/launchctl" \
   /bin/bash "$tmp/worktree/scripts/install-voice-updater.sh" >"$CASE/out" 2>"$CASE/err" || rc=$?
 status 0
-value ProgramArguments.1 "$fixture_repo/scripts/voice-update.sh"
-echo 'install_voice_updater_test: all 9 original case groups and 7 added cases passed'
+value ProgramArguments.1 "$starter"
+value EnvironmentVariables.VOICE_UPDATE_REPO "$fixture_repo"
+cmp "$tmp/worktree/scripts/voice-update.sh" "$starter" || fail 'a worktree did not install its own updater'
+echo 'install_voice_updater_test: all 9 original case groups and 10 added cases passed'

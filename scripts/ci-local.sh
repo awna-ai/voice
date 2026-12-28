@@ -239,10 +239,9 @@ map_path() {
     scripts/build-mac-app.sh) shell_picked+='crew_install build_mac_app voice_update ' ;;
     # The main check and release guard test reads them; the crew installer test copies scripts/.
     scripts/verify-main.sh|scripts/release-check.sh) shell_picked+='verify_main crew_install ' ;;
-    # The updater test reads the updater; the crew installer test copies scripts/.
-    scripts/voice-update.sh) shell_picked+='voice_update crew_install ' ;;
-    # The installer test reads it; the crew installer test copies scripts/.
-    scripts/install-voice-updater.sh) shell_picked+='install_voice_updater crew_install ' ;;
+    # The updater and its installer: each one's test runs both; the crew installer test copies scripts/.
+    scripts/voice-update.sh|scripts/install-voice-updater.sh)
+      shell_picked+='voice_update install_voice_updater crew_install ' ;;
     # Each shell test exercises itself.
     tests/crew_install_test.sh) shell_picked+='crew_install ' ;;
     tests/mac_install_test.sh) shell_picked+='mac_install ' ;;

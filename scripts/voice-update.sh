@@ -4,7 +4,12 @@
 # local time. A pending reopen is retried at any hour.
 # Usage: scripts/voice-update.sh [--force | --dry-run]
 # --force rebuilds and retries a failed commit; --dry-run only reports what would build.
-# VOICE_UPDATE_REPO overrides the main checkout found from this script's clone.
+# launchd starts starter.sh (below), a copy install-voice-updater.sh puts there, because nothing moves the
+# checkout. When green's updater differs, the starter hands over to it. Once green's updater has itself
+# fetched green and taken the lock, it rehearses a start (--rehearse: a run that ends once it has handed
+# over) and replaces the starter, so a fix here reaches the next run. One that fails any of that never
+# does, so the old starter can still reach the fix. To put a good starter back by hand, install again.
+# VOICE_UPDATE_REPO overrides the main checkout found from this script's clone; the starter needs it.
 # VOICE_UPDATE_REEXEC prevents a second handoff to the green copy of this updater.
 # VOICE_UPDATE_GATE optionally names an executable that can defer a build.
 # Test stand-ins: VOICE_UPDATE_NET_GIT fetches, VOICE_UPDATE_BUILD_CMD builds in the
@@ -17,7 +22,8 @@
 # State in ~/.local/state/voice/update/: update.log records runs; last-build.log keeps
 # build and install output; installed-commit and installed-at record the last install;
 # reopen-pending retries a reopen; failed-commit suppresses build retries; lock/ excludes
-# other runs; worktree/ is the scratch checkout; updater.sh is the green updater used for a handoff.
+# other runs; worktree/ is the scratch checkout; updater.sh is the green updater used for a handoff;
+# starter.sh is the copy the agent starts.
 set -euo pipefail
 if [ "$(uname -s)" != Darwin ]; then
   echo 'voice-update: macOS only' >&2
@@ -28,6 +34,8 @@ export PATH="$HOME/.cargo/bin:$HOME/Library/pnpm:$HOME/Library/pnpm/bin:/opt/hom
 usage() { echo 'Usage: scripts/voice-update.sh [--force | --dry-run]' >&2; exit 2; }
 force=0
 dry_run=0
+rehearse=0
+[ "$*" != --rehearse ] || { rehearse=1; set --; }
 for arg in "$@"; do
   case "$arg" in
     --force) [ "$force" = 0 ] && [ "$dry_run" = 0 ] || usage; force=1 ;;
@@ -35,9 +43,16 @@ for arg in "$@"; do
     *) usage ;;
   esac
 done
+if [ "$rehearse" = 1 ] && [ -n "${VOICE_UPDATE_REEXEC:-}" ]; then
+  echo 'handed over'
+  exit 0
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Read now: a run beside this one can put another green's updater at updater.sh.
+self=$(git hash-object "${BASH_SOURCE[0]}")
 repo=${VOICE_UPDATE_REPO:-$(cd "$here" && cd "$(git rev-parse --git-common-dir)/.." && pwd)}
 state="$HOME/.local/state/voice/update"
+starter="$state/starter.sh"
 mkdir -p "$state"
 chmod 700 "$state"
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$state/update.log"; }
@@ -168,9 +183,13 @@ if [ -z "${VOICE_UPDATE_NET_GIT:-}" ] && [ ! -x /usr/bin/git ]; then net_git=git
 # no pruning and an empty refmap: only green and main move, and a clash elsewhere can't fail this fetch.
 green_ref=refs/voice-updater/green/main
 main_ref=refs/voice-updater/main
+fetched=1
 if ! "$net_git" -C "$repo" -c core.logAllRefUpdates=always fetch --quiet --no-tags --no-prune \
   --refmap= origin '+refs/green/main*:refs/voice-updater/green/main*' "+refs/heads/main:$main_ref"; then
   log 'fetch failed; using the last fetched green'
+  fetched=0
+  # A starter that can't fetch would never see a later green.
+  [ "$rehearse" = 0 ] || exit 1
 fi
 # Read each once, so that no ref moving mid-run changes this run. show-ref reads the exact name, where
 # rev-parse would take a tag of that name when the ref is missing.
@@ -192,13 +211,15 @@ fi
 # Whoever moves green already decides what is built, so running its updater adds no trust.
 if [ -z "${VOICE_UPDATE_REEXEC:-}" ] &&
   upstream=$(git -C "$repo" rev-parse --verify --quiet "$commit:scripts/voice-update.sh") &&
-  [ "$upstream" != "$(git hash-object "${BASH_SOURCE[0]}")" ]; then
+  [ "$upstream" != "$self" ]; then
   # Rename a new file into place so a shell still reading the old copy keeps its bytes.
   updater=$(mktemp "$state/updater.XXXXXX")
   git -C "$repo" show "$upstream" >"$updater"
   mv -f "$updater" "$state/updater.sh"
+  [ "$rehearse" = 0 ] || set -- --rehearse
   VOICE_UPDATE_REEXEC=1 VOICE_UPDATE_REPO="$repo" exec bash "$state/updater.sh" "$@"
 fi
+[ "$rehearse" = 0 ] || exit 1
 lock="$state/lock"
 if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +180)" ]; then
   stale=$(mktemp -u "$state/lock.stale.XXXXXX")
@@ -233,6 +254,33 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+# Only green's own copy gets past this function's checks, and by now it has fetched green and taken the lock.
+renew_starter() {
+  local blob tmp=
+  [ "$fetched" = 1 ] && [ -f "$starter" ] || return 0
+  blob=$(git -C "$repo" rev-parse --verify --quiet "$commit:scripts/voice-update.sh") || return 0
+  [ "$blob" = "$self" ] && [ "$blob" != "$(git hash-object "$starter")" ] || return 0
+  if [ "$dry_run" = 1 ]; then
+    echo "would start the updater from $short next time"
+    return 0
+  fi
+  # What a run killed halfway left behind.
+  find "$state" -maxdepth 1 \( -name 'starter.sh.??????' -o -name 'updater.??????' \) -mmin +60 \
+    -exec rm -f {} + 2>/dev/null || true
+  # The copy that rehearses has a line more than green's, since a start hands over only to a copy that differs.
+  # It gets launchd's PATH, not this run's, which already holds what the updater adds.
+  if tmp=$(mktemp "$starter.XXXXXX") && git -C "$repo" cat-file blob "$blob" >"$tmp" &&
+    /bin/bash -n "$tmp" 2>/dev/null && printf '\n# rehearsal\n' >>"$tmp" &&
+    [ "$(env -u VOICE_UPDATE_REEXEC PATH=/usr/bin:/bin:/usr/sbin:/sbin VOICE_UPDATE_REPO="$repo" \
+      /bin/bash "$tmp" --rehearse 2>/dev/null | tail -n 1)" = 'handed over' ] &&
+    git -C "$repo" cat-file blob "$blob" >"$tmp" && mv -f "$tmp" "$starter"; then
+    log "the agent now starts the updater from $short"
+  else
+    [ -z "$tmp" ] || rm -f "$tmp" || true
+    log "the updater from $short did not replace the copy the agent starts ($starter)"
+  fi
+}
+renew_starter
 if [ "$dry_run" = 0 ]; then
   reopen_if_pending || true
   relaunch_if_due || true
