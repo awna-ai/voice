@@ -25,9 +25,11 @@ The starter must always be able to reach the next fix. So green's copy becomes t
 
 1. it has itself fetched, read green and taken the lock, in this run;
 2. `bash -n` reads it to its end;
-3. a rehearsed start (`--rehearse`, a run that ends once it has handed over) on the PATH launchd gives fetches green and
-   hands over to it. The rehearsed copy has one line more than green's, since a start hands over only to a copy that
-   differs. A rehearsal whose fetch fails is a failed one: outside a rehearsal the updater goes on with the last green.
+3. a rehearsed start fetches green and hands over to it. The rehearsal is started just as launchd starts the agent: in `/`,
+   with no arguments and only launchd's environment, and `VOICE_UPDATE_REHEARSE=1` to end it once it has handed over. The
+   rehearsed copy has one line more than green's, since a start hands over only to a copy that differs. A rehearsal whose
+   fetch fails is a failed one: outside a rehearsal the updater goes on with the last green. One that takes over 300
+   seconds is stopped. What it printed is in `rehearsal.log`.
 
 Otherwise the run logs that the starter was not replaced, keeps the old one, and goes on with the update. The old starter
 hands over to each later green, so the fix gets in. If a starter ever does strand a Mac, running the installer again puts
@@ -36,10 +38,11 @@ a good one back.
 ## A Mac that already has the agent
 
 Its agent still starts the checkout's copy, and this change makes no starter for it. Once per Mac, by hand, after green
-carries this:
+carries this. It moves the checkout to green, not to `main`, whose newest commit may not have passed yet:
 
-    git -C <voice checkout> merge --ff-only origin/main
-    grep -c refs/voice-updater <voice checkout>/scripts/voice-update.sh     # not 0
+    git -C <voice checkout> fetch origin refs/green/main
+    git -C <voice checkout> merge --ff-only FETCH_HEAD
+    grep -c starter.sh <voice checkout>/scripts/voice-update.sh     # not 0
     <voice checkout>/scripts/install-voice-updater.sh [--gate <path> [--hold-on-battery]]
 
 with the flags that Mac already uses (`plutil -p ~/Library/LaunchAgents/ai.awna.voice.updater.plist` shows them as
@@ -48,7 +51,7 @@ never has to move again. The updater does not rewrite the plist itself: reloadin
 
 ## Tests
 
-- `tests/voice_update_test.sh`, `starter_agent`: the real installer's plist, run as launchd runs it. After one run the next
+- `tests/voice_update_test.sh`, `starter_agent`: the real installer, then the starter its plist names. After one run the next
   starts from green's copy, with the old checkout still in place. Then one case per way a green copy can be broken, each
   leaving the old starter, and the fix after it getting in.
 - `tests/install_voice_updater_test.sh`: the starter is the installer's own neighbour, the plist names it and the checkout,

@@ -6,11 +6,12 @@
 # --force rebuilds and retries a failed commit; --dry-run only reports what would build.
 # launchd starts starter.sh (below), a copy install-voice-updater.sh puts there, because nothing moves the
 # checkout. When green's updater differs, the starter hands over to it. Once green's updater has itself
-# fetched green and taken the lock, it rehearses a start (--rehearse: a run that ends once it has handed
-# over) and replaces the starter, so a fix here reaches the next run. One that fails any of that never
-# does, so the old starter can still reach the fix. To put a good starter back by hand, install again.
+# fetched green and taken the lock, it rehearses a start (VOICE_UPDATE_REHEARSE: a run that ends once it
+# has handed over) and replaces the starter, so a fix here reaches the next run. One that fails any of that
+# never does, so the old starter can still reach the fix. To put a good starter back by hand, install again.
 # VOICE_UPDATE_REPO overrides the main checkout found from this script's clone; the starter needs it.
 # VOICE_UPDATE_REEXEC prevents a second handoff to the green copy of this updater.
+# VOICE_UPDATE_REHEARSE_WAIT sets how many seconds a rehearsal may take (default 300).
 # VOICE_UPDATE_GATE optionally names an executable that can defer a build.
 # Test stand-ins: VOICE_UPDATE_NET_GIT fetches, VOICE_UPDATE_BUILD_CMD builds in the
 # scratch worktree, VOICE_UPDATE_INSTALL_CMD takes the unpacked Voice folder, and
@@ -23,7 +24,7 @@
 # build and install output; installed-commit and installed-at record the last install;
 # reopen-pending retries a reopen; failed-commit suppresses build retries; lock/ excludes
 # other runs; worktree/ is the scratch checkout; updater.sh is the green updater used for a handoff;
-# starter.sh is the copy the agent starts.
+# starter.sh is the copy the agent starts; rehearsal.log is what the last rehearsal of one printed.
 set -euo pipefail
 if [ "$(uname -s)" != Darwin ]; then
   echo 'voice-update: macOS only' >&2
@@ -34,8 +35,8 @@ export PATH="$HOME/.cargo/bin:$HOME/Library/pnpm:$HOME/Library/pnpm/bin:/opt/hom
 usage() { echo 'Usage: scripts/voice-update.sh [--force | --dry-run]' >&2; exit 2; }
 force=0
 dry_run=0
-rehearse=0
-[ "$*" != --rehearse ] || { rehearse=1; set --; }
+# In the environment, not an argument: a rehearsal is started just as launchd starts the real thing.
+rehearse=${VOICE_UPDATE_REHEARSE:+1}
 for arg in "$@"; do
   case "$arg" in
     --force) [ "$force" = 0 ] && [ "$dry_run" = 0 ] || usage; force=1 ;;
@@ -43,7 +44,7 @@ for arg in "$@"; do
     *) usage ;;
   esac
 done
-if [ "$rehearse" = 1 ] && [ -n "${VOICE_UPDATE_REEXEC:-}" ]; then
+if [ -n "$rehearse" ] && [ -n "${VOICE_UPDATE_REEXEC:-}" ]; then
   echo 'handed over'
   exit 0
 fi
@@ -186,10 +187,10 @@ main_ref=refs/voice-updater/main
 fetched=1
 if ! "$net_git" -C "$repo" -c core.logAllRefUpdates=always fetch --quiet --no-tags --no-prune \
   --refmap= origin '+refs/green/main*:refs/voice-updater/green/main*' "+refs/heads/main:$main_ref"; then
-  log 'fetch failed; using the last fetched green'
-  fetched=0
   # A starter that can't fetch would never see a later green.
-  [ "$rehearse" = 0 ] || exit 1
+  [ -z "$rehearse" ] || exit 1
+  fetched=0
+  log 'fetch failed; using the last fetched green'
 fi
 # Read each once, so that no ref moving mid-run changes this run. show-ref reads the exact name, where
 # rev-parse would take a tag of that name when the ref is missing.
@@ -201,7 +202,7 @@ fi
 short=${commit:0:12}
 # A commit that green points at but main does not hold has had no review: never build or run it.
 if ! git -C "$repo" merge-base --is-ancestor "$commit" "$main"; then
-  if [ "$(cat "$state/failed-commit" 2>/dev/null || true)" != "$commit" ]; then
+  if [ -z "$rehearse" ] && [ "$(cat "$state/failed-commit" 2>/dev/null || true)" != "$commit" ]; then
     printf '%s\n' "$commit" >"$state/failed-commit"
     log "FAILED $short: green is not on main"
     notify 'green is not on main'
@@ -216,10 +217,9 @@ if [ -z "${VOICE_UPDATE_REEXEC:-}" ] &&
   updater=$(mktemp "$state/updater.XXXXXX")
   git -C "$repo" show "$upstream" >"$updater"
   mv -f "$updater" "$state/updater.sh"
-  [ "$rehearse" = 0 ] || set -- --rehearse
   VOICE_UPDATE_REEXEC=1 VOICE_UPDATE_REPO="$repo" exec bash "$state/updater.sh" "$@"
 fi
-[ "$rehearse" = 0 ] || exit 1
+[ -z "$rehearse" ] || exit 1
 lock="$state/lock"
 if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +180)" ]; then
   stale=$(mktemp -u "$state/lock.stale.XXXXXX")
@@ -256,7 +256,7 @@ cleanup() {
 trap cleanup EXIT
 # Only green's own copy gets past this function's checks, and by now it has fetched green and taken the lock.
 renew_starter() {
-  local blob tmp=
+  local blob tmp='' rehearsal="$state/rehearsal.log" wait=${VOICE_UPDATE_REHEARSE_WAIT:-300}
   [ "$fetched" = 1 ] && [ -f "$starter" ] || return 0
   blob=$(git -C "$repo" rev-parse --verify --quiet "$commit:scripts/voice-update.sh") || return 0
   [ "$blob" = "$self" ] && [ "$blob" != "$(git hash-object "$starter")" ] || return 0
@@ -268,16 +268,21 @@ renew_starter() {
   find "$state" -maxdepth 1 \( -name 'starter.sh.??????' -o -name 'updater.??????' \) -mmin +60 \
     -exec rm -f {} + 2>/dev/null || true
   # The copy that rehearses has a line more than green's, since a start hands over only to a copy that differs.
-  # It gets launchd's PATH, not this run's, which already holds what the updater adds.
+  # It starts as launchd starts it, in / and with nothing of this run's environment, which may hold what only
+  # this run has. The alarm outlives each exec, and the output goes to a file, so that nothing it leaves
+  # running can hold this run up.
   if tmp=$(mktemp "$starter.XXXXXX") && git -C "$repo" cat-file blob "$blob" >"$tmp" &&
-    /bin/bash -n "$tmp" 2>/dev/null && printf '\n# rehearsal\n' >>"$tmp" &&
-    [ "$(env -u VOICE_UPDATE_REEXEC PATH=/usr/bin:/bin:/usr/sbin:/sbin VOICE_UPDATE_REPO="$repo" \
-      /bin/bash "$tmp" --rehearse 2>/dev/null | tail -n 1)" = 'handed over' ] &&
+    /bin/bash -n "$tmp" 2>"$rehearsal" && printf '\n# rehearsal\n' >>"$tmp" &&
+    (cd / && exec /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 1' "$wait" \
+      /usr/bin/env -i HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" SHELL=/bin/bash \
+      PATH=/usr/bin:/bin:/usr/sbin:/sbin ${TMPDIR:+"TMPDIR=$TMPDIR"} ${SSH_AUTH_SOCK:+"SSH_AUTH_SOCK=$SSH_AUTH_SOCK"} \
+      VOICE_UPDATE_REPO="$repo" VOICE_UPDATE_REHEARSE=1 /bin/bash "$tmp") >"$rehearsal" 2>&1 &&
+    [ "$(tail -n 1 "$rehearsal")" = 'handed over' ] &&
     git -C "$repo" cat-file blob "$blob" >"$tmp" && mv -f "$tmp" "$starter"; then
-    log "the agent now starts the updater from $short"
+    log "the agent now starts the updater from $short" || true
   else
     [ -z "$tmp" ] || rm -f "$tmp" || true
-    log "the updater from $short did not replace the copy the agent starts ($starter)"
+    log "the updater from $short did not replace the copy the agent starts (its rehearsal: $rehearsal)" || true
   fi
 }
 renew_starter

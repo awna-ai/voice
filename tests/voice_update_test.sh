@@ -220,6 +220,10 @@ STUB
   git_q -C "$tmp/upstream" push -q origin HEAD:refs/green/main
   green=$(git -C "$tmp/upstream" rev-parse HEAD)
   short=${green:0:12}
+  # A rehearsal refuses it too, and leaves the telling to the run that rehearses.
+  VOICE_UPDATE_REHEARSE=1 run
+  status 1
+  [ ! -e "$state/failed-commit" ] && [ ! -e "$CASE/notify" ] && [ ! -e "$CASE/reexec" ] || fail 'a rehearsal reported or ran off-main green'
   run
   status 1
   [ "$(cat "$state/failed-commit")" = "$green" ] || fail 'off-main failure not recorded'
@@ -372,7 +376,7 @@ green_updater() { # <sed script for the updater under test>: land it, and make i
 }
 # shellcheck disable=SC2016 # expanded by the updater it is added to, not here
 says() { # <word>: a sed script; the updater notes the word and the copy it runs from, first thing
-  printf '/^set -euo pipefail$/a\\\necho "%s ${BASH_SOURCE[0]##*/} ${1:-}" >>"$CASE/started"\n' "$1"
+  printf '/^set -euo pipefail$/a\\\n[ -z "${CASE:-}" ] || echo "%s ${BASH_SOURCE[0]##*/} $#" >>"$CASE/started"\n' "$1"
 }
 starter_is() { # <commit>
   [ "$(git hash-object "$starter")" = "$(git -C "$tmp/upstream" rev-parse "$1:scripts/voice-update.sh")" ] ||
@@ -381,7 +385,7 @@ starter_is() { # <commit>
 }
 not_replaced() { # <commit the starter must still be from>
   starter_is "$1"
-  contains "$state/update.log" "the updater from $short did not replace the copy the agent starts ($starter)"
+  contains "$state/update.log" "the updater from $short did not replace the copy the agent starts (its rehearsal: $state/rehearsal.log)"
 }
 upstream_restored() {
   cp "$script" "$tmp/upstream/scripts/voice-update.sh"
@@ -400,13 +404,13 @@ starter_agent() {
   start
   status 0
   installed
-  [ "$(head -n 1 "$CASE/started")" = 'first updater.sh ' ] || fail "the old copy did not hand over: $(cat "$CASE/started")"
+  [ "$(cat "$CASE/started")" = 'first updater.sh 0' ] || fail "the old copy did not hand over: $(cat "$CASE/started")"
   starter_is "$green"
   contains "$state/update.log" "the agent now starts the updater from $short"
   rm "$CASE/started"
   start
   status 0
-  [ "$(cat "$CASE/started")" = 'first starter.sh ' ] || fail "the next run did not start from green's copy: $(cat "$CASE/started")"
+  [ "$(cat "$CASE/started")" = 'first starter.sh 0' ] || fail "the next run did not start from green's copy: $(cat "$CASE/started")"
   [ ! -s "$CASE/out" ] || fail 'the next run logged work'
   [ "$(git -C "$tmp/clone" rev-parse HEAD)" = "$clone_head" ] || fail 'the checkout moved'
   [ "$(git -C "$tmp/clone" status --porcelain)" = "$clone_status" ] || fail 'the checkout changed'
@@ -460,6 +464,7 @@ exit 9'
 if then'
   start
   not_replaced "$good"
+  contains "$state/rehearsal.log" 'syntax error'
 
   # It cannot hand over.
   # shellcheck disable=SC2016
@@ -483,15 +488,21 @@ if then'
   status 0
   not_replaced "$good"
 
-  # It does not mark its hand-over, so a rehearsal must not go round. The twelfth start would stop it.
+  # Nor does this one, and its rehearsal ends well, at the lock.
   # shellcheck disable=SC2016
-  green_updater 's|VOICE_UPDATE_REEXEC=1 VOICE_UPDATE_REPO|VOICE_UPDATE_UNMARKED=1 VOICE_UPDATE_REPO|
-/^set -euo pipefail$/a\
-echo >>"$CASE/rounds"; [ "$(wc -l <"$CASE/rounds")" -lt 12 ] || exit 3'
+  green_updater 's|^if \[ -z "${VOICE_UPDATE_REEXEC:-}" \] &&|if false \&\&|
+s|^rehearse=.*|rehearse=|'
+  start
+  status 0
+  not_replaced "$good"
+  contains "$state/rehearsal.log" 'another update is running; skipping'
+
+  # It does not mark its hand-over.
+  # shellcheck disable=SC2016
+  green_updater 's|VOICE_UPDATE_REEXEC=1 VOICE_UPDATE_REPO|VOICE_UPDATE_UNMARKED=1 VOICE_UPDATE_REPO|'
   start
   status 0
   installed
-  [ "$(wc -l <"$CASE/rounds")" -le 3 ] || fail "the rehearsal went round $(wc -l <"$CASE/rounds") times"
   not_replaced "$good"
 
   # It needs a tool that launchd's PATH does not find.
@@ -510,6 +521,42 @@ only-here --version >/dev/null'
   PATH="$tmp/extra:$PATH" start
   status 0
   not_replaced "$good"
+
+  # It hands over only when it was given an argument, which launchd gives none of: bash 3.2 has no empty array.
+  # shellcheck disable=SC2016
+  green_updater 's|exec bash "$state/updater.sh" "$@"|exec bash "$state/updater.sh" "${args[@]}"|
+/^here=/i\
+args=("$@")'
+  start --force
+  status 0
+  not_replaced "$good"
+
+  # It works only inside a repository, and launchd starts it in /.
+  green_updater '/^here=/i\
+git rev-parse --git-dir >/dev/null'
+  start
+  status 0
+  not_replaced "$good"
+
+  # It needs something in the environment that launchd does not give.
+  # shellcheck disable=SC2016
+  green_updater '/^here=/i\
+: "$ONLY_IN_A_SHELL"'
+  ONLY_IN_A_SHELL=1 start
+  status 0
+  not_replaced "$good"
+  contains "$state/rehearsal.log" 'ONLY_IN_A_SHELL'
+
+  # It never ends, and neither does what it started. The update does not wait for it.
+  # shellcheck disable=SC2016
+  green_updater '/^here=/i\
+if [ -n "${VOICE_UPDATE_REHEARSE:-}" ]; then sleep 120; fi'
+  local began=$SECONDS
+  VOICE_UPDATE_REHEARSE_WAIT=1 start
+  status 0
+  installed
+  not_replaced "$good"
+  [ "$((SECONDS - began))" -lt 100 ] || fail 'the update waited for a rehearsal that never ends'
 
   # The old starter still reaches the fix, and clears what a run killed halfway left.
   : >"$starter.kiLLed"
@@ -568,10 +615,27 @@ STUB
   not_replaced "$good"
   rm "$home/.cargo/bin/mv"
 
+  # A log that can't be written stops neither a run that keeps the starter nor one that replaces it.
+  # shellcheck disable=SC2016 # sed's last line
+  green_updater '$a\
+if then'
+  echo "$green" >"$state/installed-commit"
+  chmod 444 "$state/update.log"
+  start
+  status 0
+  starter_is "$good"
+  green_updater "$(says unlogged)"
+  echo "$green" >"$state/installed-commit"
+  start
+  status 0
+  starter_is "$green"
+  good=$green
+  chmod 644 "$state/update.log"
+
   # A rehearsal with nothing to hand over to ends there: it never updates.
   upstream_restored
   rm "$CASE/build-cwd"
-  run --rehearse
+  VOICE_UPDATE_REHEARSE=1 run
   status 1
   lines build-cwd 0
   starter_is "$good"
