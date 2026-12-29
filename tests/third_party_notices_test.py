@@ -159,11 +159,21 @@ class Notices(unittest.TestCase):
         self.assertIn('0 Rust crates and 2 packages', text)
 
     def test_the_screens_build_tools_are_listed_without_their_own_dependencies(self):
-        self.npm(self.ui, 'screens', devDependencies={'vite': '1', 'tool': '1'})
-        self.npm(self.ui / 'node_modules' / 'vite', 'vite', files={'LICENSE.md': 'vite terms\n'}, dependencies={'absent': '1'})
+        self.npm(self.ui, 'screens', devDependencies={'vite': '1', '@vitejs/plugin-vue': '1', 'tool': '1'})
+        for tool in ('vite', '@vitejs/plugin-vue'):
+            self.npm(self.ui / 'node_modules' / tool, tool, files={'LICENSE.md': f'{tool} terms\n'}, dependencies={'absent': '1'})
         text = self.written()
         self.assertIn('vite terms', text)
-        self.assertIn('0 Rust crates and 1 packages', text)
+        self.assertIn('@vitejs/plugin-vue terms', text)
+        self.assertIn('0 Rust crates and 2 packages', text)
+
+    def test_a_build_tool_that_is_also_a_dependency_brings_its_own(self):
+        self.npm(self.ui, 'screens', dependencies={'vite': '1'}, devDependencies={'vite': '1'})
+        self.npm(self.ui / 'node_modules' / 'vite', 'vite', dependencies={'below': '1'})
+        self.npm(self.ui / 'node_modules' / 'below', 'below', files={'LICENSE': 'below terms\n'})
+        text = self.written()
+        self.assertIn('below terms', text)
+        self.assertIn('0 Rust crates and 2 packages', text)
 
     def test_the_order_does_not_depend_on_the_metadata(self):
         for name in ('zeta', 'alpha', 'midway'):

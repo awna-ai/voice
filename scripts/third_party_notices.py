@@ -3,8 +3,8 @@
 
 It covers each crate that the app and the `voice` command reach through normal dependencies, and each
 package that the screens reach through their package.json's `dependencies`, which can be more than what the build
-links. The screens' build tools are listed too, since they add code of their own; anything else the screens list
-only for development is not, so the screens must not import it.
+links. Vite and its Vue plugin are listed too, since they add code of their own to the screens; nothing else
+the screens list only for development is, so the screens must not import it.
 scripts/build-mac-app.sh runs it; the crates come from `cargo metadata`, the texts from the sources
 cargo and pnpm have already fetched. It never uses the network.
 """
@@ -117,17 +117,17 @@ def package_json(folder):
 
 
 def screens_packages(screens):
-    package = package_json(screens)
-    tools = {installed(screens, name) for name in BUILD_TOOLS if name in package.get('devDependencies', {})}
-    pending, seen = [*tools, *(installed(screens, name) for name in package.get('dependencies', {}))], set()
+    pending, seen = [screens], set()
     while pending:
         folder = pending.pop()
-        if folder in seen:
-            continue
-        seen.add(folder)
+        if folder not in seen:
+            seen.add(folder)
+            pending += [installed(folder, name) for name in package_json(folder).get('dependencies', {})]
+    seen.remove(screens)
+    seen.update(installed(screens, name) for name in BUILD_TOOLS
+                if name in package_json(screens).get('devDependencies', {}))
+    for folder in seen:
         package = package_json(folder)
-        if folder not in tools:
-            pending += [installed(folder, name) for name in package.get('dependencies', {})]
         repository = package.get('repository')
         if isinstance(repository, dict):
             repository = repository.get('url')
