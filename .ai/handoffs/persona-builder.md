@@ -2,6 +2,30 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF26: name this computer again from the app (2026-12-28, lane: V9)
+
+- **What:** on a computer that takes an assistant from another one, *Your other computers* now offers the name field and **Save the
+  name** once this computer is linked: after a join, after a join whose name was refused, and when Radio says it is linked
+  already. The join form and its code go away. The sentence the app shows no longer ends in a terminal command.
+- **How:** those two partial joins are answers, not failures. `dto::Joined` has `fleet` (null when it was linked already) and
+  `unnamed` (why the name isn't saved). `voice radio join` turns them back into the same sentences and exit 1 (`joined_line`).
+- **Not done on purpose:** a join on a linked computer renames nothing. The screen learns it is linked only from a join, so a card
+  opened afresh still shows the join form, and *Join* there now leads to the name.
+- **Who:** Teo's runner 4, run `awna-work/2026-12-28T194236-0500-r4`. Claude wrote it: Codex does not start on Teo.
+- **Commits:** the change, fix-up 1 (the screens' stand-in answers in the new shape), fix-up 2 (the test
+  below), this record. Brief: `plans/briefs/VF26-name-this-computer-again.md`.
+- **Red, then green:** eight card tests, two engine tests and one command-line test failed first.
+- **Mutants:** 20 of 20 killed. One lived at first: a join that quietly renamed a linked computer went unseen, because the
+  stand-in Radio had stopped listening. Fix-up 2's test sends a request of its own straight after, and kills it.
+- **Run:** `ci-local.sh --tier touched`, all 20 steps, on fix-up 1. After fix-up 2, which changes one test: the pairing tests and
+  clippy on `voice-api`. The full `ci-local.sh` has not run; the land runs it.
+- **Security review** (Sonnet, on the change, 9 files, +291 -61; the fix-ups change only tests and came after it): nothing from this
+  change. One low, there before and accepted: a name may hold `!`, which a shell expands inside the quotes of the
+  command line's *Try again with* line; the person typed that name.
+- **Verifier:** none; the spec says no.
+- **Not verified:** the card in the real app, light and dark, and a real refused name. The look is owed under *Walks owed*.
+- **Skills:** ✅ tdd-skill and security-and-hardening (the review's standards); ⚠️ frontend, design-guide and plain-language not loaded.
+
 ## VF21: Voice.app carries its licence notices, and a Radio pin bump is checked (2026-12-28, lane: V9)
 
 - **What:** `scripts/third_party_notices.py` writes `THIRD-PARTY-NOTICES` from `cargo metadata` and the screens' installed
