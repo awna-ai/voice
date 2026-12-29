@@ -93,7 +93,7 @@ export function fakeBackend(overrides: Partial<Backend> = {}): Backend {
     radioLinkAddress: vi.fn().mockResolvedValue({ port: 7341, addresses: ['10.0.0.5'], computerName: 'Studio desktop' }),
     radioSetLinkAddress: vi.fn().mockResolvedValue({ port: 7341, addresses: ['10.0.0.5'], computerName: 'Studio desktop' }),
     radioInvite: vi.fn().mockResolvedValue({ code: 'rj1.example', expiresAt: 0, port: 7341, addresses: ['10.0.0.5'], recoveryFile: null }),
-    radioJoin: vi.fn().mockResolvedValue({ fleet: 'voice', computerName: 'Work laptop' }),
+    radioJoin: vi.fn().mockResolvedValue({ fleet: 'voice', computerName: 'Work laptop', unnamed: null }),
     radioName: vi.fn().mockResolvedValue(undefined),
     radioSendHistory: vi.fn().mockResolvedValue({ to: 'Studio', at: 0, bytes: 0 }),
     radioTakeDeliveries: vi.fn().mockResolvedValue({ taken: 0, refused: 0, computers: [] }),
