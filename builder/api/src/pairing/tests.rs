@@ -422,6 +422,7 @@ fn join_on_a_linked_computer_says_so_and_never_renames_it() {
         addresses(),
         json!({"ok":true}),
         json!({"ok":false,"error":"already in a fleet"}),
+        addresses(),
     ]);
     assert_eq!(
         join_with(&h.0, "wren", "rj1.fixture", "Work laptop", &fake.radio()).unwrap(),
@@ -431,9 +432,11 @@ fn join_on_a_linked_computer_says_so_and_never_renames_it() {
             unnamed: Some("This computer is already linked to your other computers.".into()),
         }
     );
+    // The test's own request comes straight after the join: a rename in between would take its place.
+    let _ = fake.radio().link_address_list();
     let requests = fake.requests();
-    assert_eq!(requests.len(), 4);
     assert_eq!(requests[3]["op"], "join");
+    assert_eq!(requests[4]["op"], "link_address_list");
     assert_eq!(listing(&h.0), before);
 }
 #[test]
