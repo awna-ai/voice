@@ -2,7 +2,8 @@
 """Write the licence notices Voice.app carries for the open source code it is built from.
 
 It covers each crate that the app and the `voice` command reach through normal dependencies, and each
-package that the screens reach through theirs. Both can be more than what the build links, never less.
+package that the screens reach through their package.json's `dependencies`. Both can be more than what the build
+links, never less, as long as the screens import nothing they list only for development.
 scripts/build-mac-app.sh runs it; the crates come from `cargo metadata`, the texts from the sources
 cargo and pnpm have already fetched. It never uses the network.
 """
@@ -15,6 +16,7 @@ USAGE = 'Usage: python3 -I scripts/third_party_notices.py <cargo metadata JSON> 
 ROOTS = ('voice-app', 'voice-cli')
 LICENCE_NAME = re.compile(r'(licen[cs]e|copying|notice|unlicense|copyright|third)', re.IGNORECASE)
 CODE = ('.c', '.cc', '.cjs', '.css', '.h', '.js', '.json', '.mjs', '.py', '.rs', '.scss', '.svg', '.ts', '.vue')
+PACKAGE_NAME = re.compile(r'(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*', re.IGNORECASE)
 MAX_FILE = 256 * 1024
 
 
@@ -30,17 +32,21 @@ def licence_files(folder):
 
 def licence_files_below(folder):
     """A crate compiles its whole folder, copied-in code included, so its licence files can be anywhere in it."""
-    return [os.path.relpath(os.path.join(parent, name), folder)
-            for parent, _, _ in os.walk(folder) for name in licence_files(parent)]
+    names = []
+    for parent, folders, _ in os.walk(folder):
+        folders[:] = [name for name in folders if name != '.git']
+        names += [os.path.relpath(os.path.join(parent, name), folder) for name in licence_files(parent)]
+    return names
 
 
 def entry(heading, facts, root, paths):
-    """One crate's or package's block. A licence file must be a real file inside `root`."""
+    """One crate's or package's block. A licence file must be a real file inside `root`, and not in its
+    .git folder, which holds the name of whoever cloned it."""
     block = ['=' * 80, heading, *(f'{name}: {" ".join(str(value or "not stated").split())}' for name, value in facts)]
     texts = []
     for name, path in paths:
         real = os.path.realpath(path)
-        if os.path.commonpath([real, root]) != root:
+        if os.path.commonpath([real, root]) != root or '.git' in os.path.relpath(real, root).split(os.sep):
             fail(f'the licence file {name} of {heading} leads outside its package')
         if not os.path.isfile(real):
             fail(f'the licence file {name} of {heading} is missing')
@@ -85,13 +91,15 @@ def crates(metadata):
         if not licence_files(folder):
             paths.update((name, os.path.join(root, name)) for name in licence_files(root))
         if package['license_file']:
-            paths[os.path.basename(package['license_file'])] = os.path.join(folder, package['license_file'])
+            paths[os.path.normpath(package['license_file'])] = os.path.join(folder, package['license_file'])
         facts = [('Licence', package['license']), ('Source', package['source']), ('Repository', package['repository'])]
         yield package['name'], package['version'], entry(heading, facts, root, sorted(paths.items()))
 
 
 def installed(folder, name):
     """Where a package's own dependency is installed, looked up as Node does."""
+    if not PACKAGE_NAME.fullmatch(name):
+        fail(f'{name} is not a package name')
     while True:
         found = os.path.join(folder, 'node_modules', name)
         if os.path.isfile(os.path.join(found, 'package.json')):

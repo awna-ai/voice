@@ -39,16 +39,16 @@ same place as its files, so a match with it says only that the download is whole
 1. Pick a release GitHub marks immutable, so its files can't change after you check them:
    `gh release view <tag> -R awna-ai/radio --json isImmutable`.
 2. Download both Mac tarballs and `SHA256SUMS`, and run `shasum -a 256 -c SHA256SUMS`.
-3. Rebuild that tag from Radio's source and compare, as *To check a release against the source* in Radio's README says.
-   Use a Mac with the versions on the release's *Built with* line. If the archives differ, unpack them and compare the
-   two `radio` files with `cmp`. If a `radio` differs, don't move the pin: with other versions that proves nothing
-   either way, so find a Mac that has them.
-4. Put the tag and the two checksums from step 2 in `builder/install/radio-release.txt`, and the same tag on every
-   `radio-client` and `radio-panels` line in `builder/*/Cargo.toml`.
-5. In the pull request, say which `radio` files you rebuilt and whether they matched.
-
-A match shows that the release was built from that source, not that the source is safe. Read what changed since the
-pinned tag too.
+3. Read what changed since the pinned tag. The next step runs that code as you, and a match there shows only that the
+   release was built from this source, not that the source is safe.
+4. Rebuild the tag and compare, as *To check a release against the source* in Radio's README says, on a Mac with the
+   versions on the release's *Built with* line. If the archives differ, unpack them and compare `radio`, `LICENSE` and
+   `THIRD-PARTY-NOTICES` with `cmp`. If one of them differs, don't move the pin. With other versions a different `radio`
+   proves nothing either way, so find a Mac that has them.
+5. Put the tag and the two checksums from step 2 in `builder/install/radio-release.txt`, and the same tag on every
+   `radio-client` and `radio-panels` line in `builder/*/Cargo.toml`, with `Cargo.lock`. `radio-ui`, in
+   `builder/ui/package.json`, is pinned to a commit of its own and moves separately.
+6. In the pull request, say what you rebuilt and whether it matched.
 
 ## Releasing
 

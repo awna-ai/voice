@@ -27,7 +27,7 @@ printf '{"name": "screens", "version": "9.9.9", "dependencies": {"on-screen": "1
 printf '{"name": "on-screen", "version": "1.0.0", "license": "MIT"}\n' > "$work/builder/ui/node_modules/on-screen/package.json"
 printf 'on-screen terms\n' > "$work/builder/ui/node_modules/on-screen/LICENSE"
 for crate in in-app in-command; do printf '%s terms\n' "$crate" > "$scratch/crates/$crate/LICENSE"; done
-python3 - "$scratch/crates" > "$scratch/metadata.json" <<'METADATA'
+python3 -I - "$scratch/crates" > "$scratch/metadata.json" <<'METADATA'
 import json, sys
 def package(name, source):
     return {'id': name, 'name': name, 'version': '1.0.0', 'source': source, 'license': 'MIT', 'license_file': None,

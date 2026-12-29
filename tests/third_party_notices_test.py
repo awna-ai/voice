@@ -96,10 +96,10 @@ class Notices(unittest.TestCase):
         self.assertNotIn('tester terms', text)
 
     def test_a_crate_without_a_licence_file_is_named_and_counted(self):
-        self.needs('voice-app', self.crate('bare', license='Zlib'))
+        self.needs('voice-app', self.crate('bare', license='Zlib', repository='two\nlines'))
         text = self.written()
         self.assertIn('bare 1.0.0\nLicence: Zlib\n', text)
-        self.assertIn('Files: none in the package\n', text)
+        self.assertIn('Repository: two lines\nFiles: none in the package\n', text)
         self.assertIn('1 of them ship no licence file', text)
 
     def test_a_crate_inside_a_repository_uses_the_repositorys_licence(self):
@@ -112,6 +112,16 @@ class Notices(unittest.TestCase):
         text = self.written()
         self.assertIn('repository terms', text)
         self.assertNotIn("somebody else's terms", text)
+
+    def test_a_crate_inside_a_repository_keeps_its_own_licence(self):
+        repo = self.top / 'cargo' / 'git-repo'
+        self.needs('voice-app', self.crate('own', source='git+https://example.com/repo', folder=repo / 'own',
+                                           files={'LICENSE': 'own terms\n'}))
+        (repo / '.cargo-ok').write_text('')
+        (repo / 'LICENSE').write_text('repository terms\n')
+        text = self.written()
+        self.assertIn('own terms', text)
+        self.assertNotIn('repository terms', text)
 
     def test_a_licence_file_the_manifest_names_is_included(self):
         self.needs('voice-app', self.crate('named', files={'terms.txt': 'named terms\n'}, license_file='terms.txt'))
@@ -172,6 +182,35 @@ class Notices(unittest.TestCase):
         (self.top / 'secret').write_text('private\n')
         self.refused('secret of outside 1.0.0 leads outside its package')
 
+    def test_the_repositorys_own_git_folder_is_never_read(self):
+        repo = self.top / 'cargo' / 'git-repo'
+        (repo / '.git' / 'logs').mkdir(parents=True)
+        (repo / '.git' / 'logs' / 'HEAD').write_text('who cloned it\n')
+        (repo / '.git' / 'LICENSE').write_text('a branch name\n')
+        (repo / '.cargo-ok').write_text('')
+        key = self.crate('repo', source='git+https://example.com/repo', folder=repo, files={'COPYING': 'repo terms\n'})
+        self.needs('voice-app', key)
+        self.assertIn('Files: COPYING\n', self.written())
+        self.out.unlink()
+        (repo / 'LICENSE').symlink_to(repo / '.git' / 'logs' / 'HEAD')
+        self.refused('LICENSE of repo 1.0.0 leads outside its package')
+
+    def test_a_named_licence_file_does_not_replace_the_one_at_the_top(self):
+        folder = self.top / 'cargo' / 'two-1.0.0'
+        (folder / 'sub').mkdir(parents=True)
+        (folder / 'sub' / 'LICENSE').write_text('sub terms\n')
+        self.needs('voice-app', self.crate('two', files={'LICENSE': 'top terms\n'}, license_file='./sub/LICENSE'))
+        text = self.written()
+        self.assertIn('Files: LICENSE, sub/LICENSE\n', text)
+        self.assertIn('top terms', text)
+
+    def test_a_package_name_that_is_a_path_is_refused(self):
+        self.npm(self.top / 'private', 'private', files={'LICENSE': 'private\n'})
+        for name in (str(self.top / 'private'), '../../private', 'shown/../../../private'):
+            with self.subTest(name=name):
+                self.npm(self.ui, 'screens', dependencies={name: '1'})
+                self.refused('is not a package name')
+
     def test_a_licence_file_the_manifest_names_that_is_missing_is_refused(self):
         self.needs('voice-app', self.crate('gone', license_file='terms.txt'))
         self.refused('terms.txt of gone 1.0.0 is missing')
@@ -185,16 +224,20 @@ class Notices(unittest.TestCase):
         self.npm(self.ui, 'screens', dependencies={'absent': '1'})
         self.refused('absent is not installed')
 
-    def test_the_home_folder_never_reaches_the_file(self):
-        self.needs('voice-app', self.crate('leaky', files={'LICENSE': f'built in {self.top}/home/src\n'}))
-        self.refused('the notices hold a path from this computer')
+    def test_no_path_from_this_computer_reaches_the_file(self):
+        key = self.crate('leaky')
+        self.needs('voice-app', key)
+        for folder in ('home', 'ui'):
+            with self.subTest(folder=folder):
+                (self.top / 'cargo/leaky-1.0.0/LICENSE').write_text(f'built in {self.top}/{folder}/src\n')
+                self.refused('the notices hold a path from this computer')
 
     def test_an_existing_file_is_left_alone(self):
         (self.top / 'NOTICES').write_text('mine\n')
         self.assertEqual(self.run_script().returncode, 1)
         self.assertEqual((self.top / 'NOTICES').read_text(), 'mine\n')
 
-    def test_metadata_without_the_app_is_refused(self):
+    def test_metadata_without_the_command_is_refused(self):
         self.packages.pop()
         self.members.pop()
         self.refused('voice-cli is not in the cargo metadata')
