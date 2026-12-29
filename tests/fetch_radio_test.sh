@@ -39,7 +39,7 @@ cp "$FAKE_RELEASES/${url#"$prefix"}" "$out"
 CURL
 chmod 755 "$scratch/bin/curl"
 
-release() {  # architecture binary-architecture [no-radio|symlink|no-license|linked-license|extra]
+release() {  # architecture binary-architecture [no-radio|symlink|no-license|linked-license|no-notices|linked-notices|extra]
   folder="$scratch/make/radio-$tag-macos-$1"
   rm -rf "$scratch/make"
   mkdir -p "$folder"
@@ -52,6 +52,11 @@ release() {  # architecture binary-architecture [no-radio|symlink|no-license|lin
     no-license) ;;
     linked-license) printf 'outside\n' > "$scratch/outside-license"; ln -s "$scratch/outside-license" "$folder/LICENSE" ;;
     *) printf 'MIT License\n\nCopyright (c) Radio test\n' > "$folder/LICENSE" ;;
+  esac
+  case "${3-}" in
+    no-notices) ;;
+    linked-notices) printf 'outside\n' > "$scratch/outside-notices"; ln -s "$scratch/outside-notices" "$folder/THIRD-PARTY-NOTICES" ;;
+    *) printf 'Third-party notices for radio %s\n' "${NOTICES-}" > "$folder/THIRD-PARTY-NOTICES" ;;
   esac
   [ "${3-}" != extra ] || { printf 'extra\n' > "$folder/extra"; mkdir "$folder/more"; printf 'more\n' > "$folder/more/file"; }
   tar -czf "$releases/radio-$tag-macos-$1.tar.gz" -C "$scratch/make" "radio-$tag-macos-$1"
@@ -90,6 +95,7 @@ run "$scratch/pin" "$scratch/fetched" "$arch"
 [ -f "$scratch/fetched/radio" ] && [ -x "$scratch/fetched/radio" ] || fail 'radio was not fetched'
 [ "$(lipo -archs "$scratch/fetched/radio")" = "$arch" ] || fail 'radio has the wrong architecture'
 check "$scratch/fetched/LICENSE" 'MIT License' "Radio's licence was not fetched"
+check "$scratch/fetched/THIRD-PARTY-NOTICES" 'Third-party notices for radio' "Radio's notices were not fetched"
 check "$scratch/curl.log" "--proto =https" 'the download was not limited to HTTPS'
 check "$scratch/curl.log" "--max-filesize 67108864 --max-time 600" 'the download has no size or time limit'
 check "$scratch/curl.log" "https://github.com/awna-ai/radio/releases/download/$tag/radio-$tag-macos-$arch.tar.gz" 'the pinned tag was not downloaded'
@@ -100,6 +106,7 @@ run "$scratch/pin" "$scratch/universal" arm64 x86_64
 [ "$status" = 0 ] || { cat "$scratch/err" >&2; fail 'universal fetch failed'; }
 archs=" $(lipo -archs "$scratch/universal/radio") "
 [[ "$archs" == *' arm64 '* && "$archs" == *' x86_64 '* ]] || fail "universal radio holds$archs"
+check "$scratch/universal/THIRD-PARTY-NOTICES" 'Third-party notices for radio' "universal Radio's notices were not fetched"
 echo 'fetch_radio_test: universal passed'
 
 # A tarball that isn't the pinned one is refused, and nothing is left behind.
@@ -131,11 +138,24 @@ for broken in no-license linked-license; do
   run "$scratch/pin" "$scratch/$broken" "$arch"
   refused "radio-$tag-macos-$arch.tar.gz holds no LICENSE" "a tarball with $broken"
 done
+for broken in no-notices linked-notices; do
+  release "$arch" "$arch" "$broken"
+  pin
+  run "$scratch/pin" "$scratch/$broken" "$arch"
+  refused "radio-$tag-macos-$arch.tar.gz holds no THIRD-PARTY-NOTICES" "a tarball with $broken"
+done
+# Each chip's notices must be the same file, since only one is shipped for both.
+release arm64 arm64
+NOTICES='for another build' release x86_64 x86_64
+pin
+run "$scratch/pin" "$scratch/two-notices" arm64 x86_64
+refused "the Radio tarballs hold different THIRD-PARTY-NOTICES files" 'two different notices'
+release x86_64 x86_64
 release "$arch" "$arch" extra
 pin
 run "$scratch/pin" "$scratch/extra" "$arch"
 [ "$status" = 0 ] || { cat "$scratch/err" >&2; fail 'a tarball with extra members failed'; }
-[ "$(cd "$scratch/extra" && find . -mindepth 1 | sort | tr '\n' ' ')" = './LICENSE ./radio ' ] || fail 'more than radio and LICENSE came out'
+[ "$(cd "$scratch/extra" && find . -mindepth 1 | sort | tr '\n' ' ')" = './LICENSE ./THIRD-PARTY-NOTICES ./radio ' ] || fail 'more than radio, LICENSE and THIRD-PARTY-NOTICES came out'
 release "$arch" "$arch"
 pin
 echo 'fetch_radio_test: broken tarballs passed'

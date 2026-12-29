@@ -31,6 +31,25 @@ Claude subscription sign-in. Build it with `bash scripts/build-mac-app.sh --test
 `cargo build -p voice-cli --features claude-subscription` for the command alone. Never hand a
 testers' build to anyone outside the testing group. No release passes this feature.
 
+## Moving to a newer Radio
+
+Voice ships Radio's own release, pinned in `builder/install/radio-release.txt`. A release's `SHA256SUMS` comes from the
+same place as its files, so a match with it says only that the download is whole. Before you move the pin:
+
+1. Pick a release GitHub marks immutable, so its files can't change after you check them:
+   `gh release view <tag> -R awna-ai/radio --json isImmutable`.
+2. Download both Mac tarballs and `SHA256SUMS`, and run `shasum -a 256 -c SHA256SUMS`.
+3. Rebuild that tag from Radio's source and compare, as *To check a release against the source* in Radio's README says.
+   Use a Mac with the versions on the release's *Built with* line. If the archives differ, unpack them and compare the
+   two `radio` files with `cmp`. If a `radio` differs, don't move the pin: with other versions that proves nothing
+   either way, so find a Mac that has them.
+4. Put the tag and the two checksums from step 2 in `builder/install/radio-release.txt`, and the same tag on every
+   `radio-client` and `radio-panels` line in `builder/*/Cargo.toml`.
+5. In the pull request, say which `radio` files you rebuilt and whether they matched.
+
+A match shows that the release was built from that source, not that the source is safe. Read what changed since the
+pinned tag too.
+
 ## Releasing
 
 Before tagging a release, run `bash scripts/release-check.sh <commit>`; it must say the commit

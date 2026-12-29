@@ -1,6 +1,7 @@
 # The Radio release Voice ships inside Voice.app (https://github.com/awna-ai/radio/releases):
 # its tag, then the SHA-256 of each Mac tarball, copied from that release's SHA256SUMS.
-# scripts/fetch-radio.sh refuses a download that doesn't match. Move to a newer tag on purpose.
+# scripts/fetch-radio.sh refuses a download that doesn't match. Move to a newer tag on purpose,
+# after the checks in CONTRIBUTING.md (Moving to a newer Radio).
 tag v0.4.0
 arm64 a6274222c10be31b68851f5fa3d330c0c109283e38ffe89f44a71cc9c48a9fbd
 x86_64 ca76436bc006d5c014fb60c4bbcb295f9cf95d7dc3a6aad3c9497d76754ab3bc

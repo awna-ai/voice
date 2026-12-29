@@ -89,7 +89,7 @@ for args in '--tier bogus' '--base x' '--unknown' '--tier' '--tier touched --bas
 done
 echo 'ci_local_test: usage passed'
 
-python_suites='crew_decisions crew_facets crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe'
+python_suites='crew_decisions crew_facets crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe third_party_notices'
 shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/logger-check.sh tests/logger_check_test.sh'
 prefix='VOICE_REQUIRE_PARITY=1 '
 if [ "$(uname -s)" = Darwin ]; then prefix+='VOICE_REQUIRE_SANDBOX=1 '; fi
@@ -406,7 +406,7 @@ for path in builder/agent/src/sandbox.rs builder/agent/sandbox/claude-code.sb bo
   esac
   reset
 done
-for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json docs/examples/codex-command scripts/logger-check.sh tests/logger_check_test.sh; do
+for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/slack_select.py scripts/fetch-radio.sh scripts/build-mac-app.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/slack_mine_test.py docs/spec/growth-loop.md builder/grow/tests/golden/case.json docs/examples/codex-command scripts/logger-check.sh tests/logger_check_test.sh scripts/third_party_notices.py; do
   case_name=$path
   change "$path"
   touched
@@ -462,6 +462,10 @@ for path in scripts/verify-main.sh scripts/release-check.sh tests/verify_main_te
     tests/logger_check_test.sh)
       expect_step 'bash tests/logger_check_test.sh'
       no_tests ;;
+    scripts/third_party_notices.py)
+      expect_step 'bash tests/build_mac_app_test.sh'
+      expect_step 'bash tests/crew_install_test.sh'
+      for suite in $python_suites; do expect_step "python3 tests/${suite}_test.py"; done ;;
   esac
   reset
 done

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetches the Radio release Voice ships inside Voice.app, checked against a pin file
 # (builder/install/radio-release.txt), into a new folder: radio (one binary for the given
-# architectures) and Radio's LICENSE.
+# architectures), Radio's LICENSE and its THIRD-PARTY-NOTICES.
 set -euo pipefail
 
 usage() { echo 'Usage: bash scripts/fetch-radio.sh <pin file> <new folder> arm64|x86_64...' >&2; exit 2; }
@@ -40,16 +40,24 @@ for arch in "$@"; do
   [ "$(shasum -a 256 "$tarball" | cut -d ' ' -f 1)" = "$sum" ] || fail "$name.tar.gz doesn't match its pinned SHA-256"
   members=$(tar -tzf "$tarball") || fail "couldn't unpack $name.tar.gz"
   grep -qx "$name/radio" <<< "$members" || fail "$name.tar.gz holds no radio binary"
-  grep -qx "$name/LICENSE" <<< "$members" || fail "$name.tar.gz holds no LICENSE"
+  for text in LICENSE THIRD-PARTY-NOTICES; do
+    grep -qx "$name/$text" <<< "$members" || fail "$name.tar.gz holds no $text"
+  done
   mkdir "$work/$arch"
-  # Only the two named members come out, so nothing else in the tarball can land anywhere.
-  tar -xzf "$tarball" -C "$work/$arch" "$name/radio" "$name/LICENSE" || fail "couldn't unpack $name.tar.gz"
+  # Only the three named members come out, so nothing else in the tarball can land anywhere.
+  tar -xzf "$tarball" -C "$work/$arch" "$name/radio" "$name/LICENSE" "$name/THIRD-PARTY-NOTICES" \
+    || fail "couldn't unpack $name.tar.gz"
   binary="$work/$arch/$name/radio"
   [ -f "$binary" ] && [ ! -L "$binary" ] || fail "$name.tar.gz holds no radio binary"
-  [ -f "$work/$arch/$name/LICENSE" ] && [ ! -L "$work/$arch/$name/LICENSE" ] || fail "$name.tar.gz holds no LICENSE"
+  for text in LICENSE THIRD-PARTY-NOTICES; do
+    [ -f "$work/$arch/$name/$text" ] && [ ! -L "$work/$arch/$name/$text" ] || fail "$name.tar.gz holds no $text"
+    # Both chips' tarballs carry the same texts, so one copy speaks for the joined binary.
+    [ -z "${texts-}" ] || cmp -s "$texts/$text" "$work/$arch/$name/$text" \
+      || fail "the Radio tarballs hold different $text files"
+  done
   [ "$(lipo -archs "$binary" 2>/dev/null)" = "$arch" ] || fail "radio in $name.tar.gz isn't built for $arch"
   binaries+=("$binary")
-  license="$work/$arch/$name/LICENSE"
+  texts="$work/$arch/$name"
 done
 
 mkdir "$work/out"
@@ -59,7 +67,7 @@ else
   cp "${binaries[0]}" "$work/out/radio"
 fi
 chmod 755 "$work/out/radio"
-cp "$license" "$work/out/LICENSE"
-chmod 644 "$work/out/LICENSE"
+cp "$texts/LICENSE" "$texts/THIRD-PARTY-NOTICES" "$work/out/"
+chmod 644 "$work/out/LICENSE" "$work/out/THIRD-PARTY-NOTICES"
 mv "$work/out" "$out"
 echo "fetch-radio: radio $tag for $* in $out"

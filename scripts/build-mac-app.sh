@@ -28,9 +28,12 @@ fi
 
 build_args=(build --bundles app)
 cli_args=(build --release --locked -p voice-cli)
+# Both chips' crates, whichever chip this build is for: one notices file covers either.
+notices_args=(--filter-platform aarch64-apple-darwin --filter-platform x86_64-apple-darwin)
 if "$testers"; then
   build_args+=(--features claude-subscription)
   cli_args+=(--features claude-subscription)
+  notices_args+=(--features claude-subscription)
 fi
 bundle_dir=release/bundle/macos
 if "$universal"; then
@@ -69,6 +72,9 @@ else
 fi
 bash scripts/fetch-radio.sh builder/install/radio-release.txt "$staging/radio" "${radio_archs[@]}"
 pnpm -C builder/ui install --frozen-lockfile
+# The notices next, for the same reason.
+cargo metadata --locked --format-version 1 "${notices_args[@]}" > "$staging/metadata.json"
+python3 -I scripts/third_party_notices.py "$staging/metadata.json" builder/ui "$staging/THIRD-PARTY-NOTICES"
 pnpm -C builder/ui tauri "${build_args[@]}"
 target_dir=$(CARGO_NET_OFFLINE=true cargo metadata --format-version 1 --no-deps | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 app="$target_dir/$bundle_dir/Voice.app"
@@ -108,7 +114,8 @@ chmod 755 "$staged_radio"
 # Radio's release is already signed (ad hoc, identifier ai.awna.radio); shipping it unchanged keeps
 # its bytes matching the pin.
 mkdir -p "$staged_app/Contents/Resources/radio"
-cp "$staging/radio/LICENSE" "$staged_app/Contents/Resources/radio/LICENSE"
+cp "$staging/radio/LICENSE" "$staging/radio/THIRD-PARTY-NOTICES" "$staged_app/Contents/Resources/radio/"
+cp LICENSE "$staging/THIRD-PARTY-NOTICES" "$staged_app/Contents/Resources/"
 codesign --force --sign - --preserve-metadata=identifier,entitlements,requirements,flags,runtime "$staged_app"
 codesign --verify --deep --strict "$staged_app" >/dev/null 2>&1 || fail "signature check failed: $staged_app"
 
