@@ -2,8 +2,9 @@
 """Write the licence notices Voice.app carries for the open source code it is built from.
 
 It covers each crate that the app and the `voice` command reach through normal dependencies, and each
-package that the screens reach through their package.json's `dependencies`. Both can be more than what the build
-links, never less, as long as the screens import nothing they list only for development.
+package that the screens reach through their package.json's `dependencies`, which can be more than what the build
+links. The screens' build tools are listed too, since they add code of their own; anything else the screens list
+only for development is not, so the screens must not import it.
 scripts/build-mac-app.sh runs it; the crates come from `cargo metadata`, the texts from the sources
 cargo and pnpm have already fetched. It never uses the network.
 """
@@ -17,6 +18,7 @@ ROOTS = ('voice-app', 'voice-cli')
 LICENCE_NAME = re.compile(r'(licen[cs]e|copying|notice|unlicense|copyright|third)', re.IGNORECASE)
 CODE = ('.c', '.cc', '.cjs', '.css', '.h', '.js', '.json', '.mjs', '.py', '.rs', '.scss', '.svg', '.ts', '.vue')
 PACKAGE_NAME = re.compile(r'(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*', re.IGNORECASE)
+BUILD_TOOLS = ('vite', '@vitejs/plugin-vue')
 MAX_FILE = 256 * 1024
 
 
@@ -46,7 +48,7 @@ def entry(heading, facts, root, paths):
     texts = []
     for name, path in paths:
         real = os.path.realpath(path)
-        if os.path.commonpath([real, root]) != root or '.git' in os.path.relpath(real, root).split(os.sep):
+        if os.path.commonpath([real, root]) != root or '.git' in os.path.relpath(real, root).lower().split(os.sep):
             fail(f'the licence file {name} of {heading} leads outside its package')
         if not os.path.isfile(real):
             fail(f'the licence file {name} of {heading} is missing')
@@ -109,19 +111,23 @@ def installed(folder, name):
         folder = os.path.dirname(folder)
 
 
+def package_json(folder):
+    with open(os.path.join(folder, 'package.json'), encoding='utf-8') as file:
+        return json.load(file)
+
+
 def screens_packages(screens):
-    screens = os.path.realpath(screens)
-    pending, seen = [screens], set()
+    package = package_json(screens)
+    tools = {installed(screens, name) for name in BUILD_TOOLS if name in package.get('devDependencies', {})}
+    pending, seen = [*tools, *(installed(screens, name) for name in package.get('dependencies', {}))], set()
     while pending:
         folder = pending.pop()
         if folder in seen:
             continue
         seen.add(folder)
-        with open(os.path.join(folder, 'package.json'), encoding='utf-8') as file:
-            package = json.load(file)
-        pending += [installed(folder, name) for name in package.get('dependencies', {})]
-        if folder == screens:
-            continue
+        package = package_json(folder)
+        if folder not in tools:
+            pending += [installed(folder, name) for name in package.get('dependencies', {})]
         repository = package.get('repository')
         if isinstance(repository, dict):
             repository = repository.get('url')
@@ -137,7 +143,7 @@ def main(arguments):
     metadata_path, screens, out = arguments
     with open(metadata_path, encoding='utf-8') as file:
         metadata = json.load(file)
-    rust, web = sorted(set(crates(metadata))), sorted(set(screens_packages(screens)))
+    rust, web = sorted(set(crates(metadata))), sorted(set(screens_packages(os.path.realpath(screens))))
     missing = sum(not has_files for _, _, (_, has_files) in rust + web)
     text = f"""Third-party notices for Voice
 

@@ -158,6 +158,13 @@ class Notices(unittest.TestCase):
         self.assertNotIn('tool terms', text)
         self.assertIn('0 Rust crates and 2 packages', text)
 
+    def test_the_screens_build_tools_are_listed_without_their_own_dependencies(self):
+        self.npm(self.ui, 'screens', devDependencies={'vite': '1', 'tool': '1'})
+        self.npm(self.ui / 'node_modules' / 'vite', 'vite', files={'LICENSE.md': 'vite terms\n'}, dependencies={'absent': '1'})
+        text = self.written()
+        self.assertIn('vite terms', text)
+        self.assertIn('0 Rust crates and 1 packages', text)
+
     def test_the_order_does_not_depend_on_the_metadata(self):
         for name in ('zeta', 'alpha', 'midway'):
             self.needs('voice-app', self.crate(name, files={'LICENSE': f'{name} terms\n'}))
@@ -192,8 +199,12 @@ class Notices(unittest.TestCase):
         self.needs('voice-app', key)
         self.assertIn('Files: COPYING\n', self.written())
         self.out.unlink()
-        (repo / 'LICENSE').symlink_to(repo / '.git' / 'logs' / 'HEAD')
-        self.refused('LICENSE of repo 1.0.0 leads outside its package')
+        # A Mac's disk opens .git by any case.
+        for name in ('.git', '.GIT'):
+            with self.subTest(name=name):
+                (repo / 'LICENSE').unlink(missing_ok=True)
+                (repo / 'LICENSE').symlink_to(repo / name / 'logs' / 'HEAD')
+                self.refused('LICENSE of repo 1.0.0 leads outside its package')
 
     def test_a_named_licence_file_does_not_replace_the_one_at_the_top(self):
         folder = self.top / 'cargo' / 'two-1.0.0'
@@ -206,7 +217,7 @@ class Notices(unittest.TestCase):
 
     def test_a_package_name_that_is_a_path_is_refused(self):
         self.npm(self.top / 'private', 'private', files={'LICENSE': 'private\n'})
-        for name in (str(self.top / 'private'), '../../private', 'shown/../../../private'):
+        for name in (str(self.top / 'private'), '../../private', 'shown/../../../private', '..', '@scope/..', '@../private'):
             with self.subTest(name=name):
                 self.npm(self.ui, 'screens', dependencies={name: '1'})
                 self.refused('is not a package name')
