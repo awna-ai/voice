@@ -232,6 +232,17 @@ impl Drop for EchoGuard {
     }
 }
 
+fn joined_line(joined: &dto::Joined) -> Result<String> {
+    let name = &joined.computer_name;
+    match &joined.unnamed {
+        None => Ok(format!("This computer joined as {name}.")),
+        Some(why) if joined.fleet.is_some() => Err(Error::Invalid(format!(
+            "{why} Try again with: voice radio name \"{name}\""
+        ))),
+        Some(why) => Err(Error::Invalid(why.clone())),
+    }
+}
+
 fn read_code() -> Result<Zeroizing<String>> {
     let read_failed = || Error::Invalid("Voice couldn't read the join code. Try again.".into());
     let _echo = if std::io::stdin().is_terminal() {
@@ -296,7 +307,7 @@ pub fn run(command: RadioCommand) -> Result<std::process::ExitCode> {
         RadioCommand::Join { slug, name } => {
             let code = read_code()?;
             let joined = pairing::join(&home, &slug, &code, &name).map_err(failure)?;
-            println!("This computer joined as {}.", joined.computer_name);
+            println!("{}", joined_line(&joined)?);
         }
         RadioCommand::Send { slug } => {
             let sent = sending::send_history(&home, &slug).map_err(failure)?;
@@ -376,5 +387,29 @@ mod tests {
             lines.last(),
             Some(&text::recovery(invite.recovery_file.as_deref().unwrap()))
         );
+    }
+
+    #[test]
+    fn joined_line_names_the_computer_or_says_how_to_name_it_again() {
+        let joined = |fleet: Option<&str>, unnamed: Option<&str>| dto::Joined {
+            fleet: fleet.map(Into::into),
+            computer_name: "Work laptop".into(),
+            unnamed: unnamed.map(Into::into),
+        };
+        assert_eq!(
+            joined_line(&joined(Some("voice"), None)).unwrap(),
+            "This computer joined as Work laptop."
+        );
+        for (fleet, unnamed, expected) in [
+            (
+                Some("voice"),
+                "This computer joined, but Voice couldn't save its name: Radio said: name refused.",
+                "This computer joined, but Voice couldn't save its name: Radio said: name refused. Try again with: voice radio name \"Work laptop\"",
+            ),
+            (None, text::ALREADY_LINKED, text::ALREADY_LINKED),
+        ] {
+            let error = joined_line(&joined(fleet, Some(unnamed))).unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
     }
 }

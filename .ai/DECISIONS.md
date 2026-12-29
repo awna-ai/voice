@@ -43,7 +43,8 @@ computer counts; the exact status sentences were not prescribed by the brief.
 - A computer's name travels in Voice's section of Radio's signed computer record, as the
   single JSON key `computer_name`. Voice writes that section only once this computer is in a fleet
   (after a join, or with `voice radio name`);
-  if naming fails, `voice radio name` lets the person try again.
+  if naming fails, *Save the name* in the app or `voice radio name` lets the person try again (VF26).
+  A join on a computer that is linked already says so and never renames it.
 
 ## 2026-11-12: look for an older assistant before making one (PB8.7a)
 

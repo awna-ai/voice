@@ -227,33 +227,44 @@ fn join_with(
         return Err(failure(text::NOT_A_CODE));
     }
     register(home, radio)?;
-    // No Voice writes before Radio accepts the code; the name goes only into its signed record.
-    let fleet = radio.join_phrase(code).map_err(|error| {
-        if let AskError::Refused(phrase) = &error {
-            let sentence = match phrase.as_str() {
-                "not a join code" => Some(text::NOT_A_CODE),
-                "the join was refused" => Some(text::CODE_REFUSED),
-                "the computer could not be reached" | "the computer did not answer" => {
-                    Some(text::NOT_REACHED)
-                }
-                "the join code has no address to dial" => Some(text::CODE_NO_ADDRESS),
-                "already in a fleet" => Some(text::ALREADY_LINKED),
-                _ => None,
-            };
-            if let Some(sentence) = sentence {
-                return failure(sentence);
-            }
-        }
-        phrase_error(error)
-    })?;
-    resign(radio, name).map_err(|error| failure(&format!(
-        "This computer joined, but Voice couldn't save its name: {}. Try again with: voice radio name \"{name}\"",
-        error.message.trim_end_matches('.')
-    )))?;
-    Ok(dto::Joined {
-        fleet: fleet.name,
+    let joined = |fleet, unnamed| dto::Joined {
+        fleet,
         computer_name: name.into(),
-    })
+        unnamed,
+    };
+    // No Voice writes before Radio accepts the code; the name goes only into its signed record.
+    let fleet = match radio.join_phrase(code) {
+        Ok(fleet) => fleet,
+        // Linked already: say so, and leave the name it has until the person asks to change it.
+        Err(AskError::Refused(phrase)) if phrase == "already in a fleet" => {
+            return Ok(joined(None, Some(text::ALREADY_LINKED.into())));
+        }
+        Err(error) => return Err(join_refused(error)),
+    };
+    let unnamed = resign(radio, name).err().map(|error| {
+        format!(
+            "This computer joined, but Voice couldn't save its name: {}.",
+            error.message.trim_end_matches('.')
+        )
+    });
+    Ok(joined(Some(fleet.name), unnamed))
+}
+fn join_refused(error: AskError) -> dto::Failure {
+    if let AskError::Refused(phrase) = &error {
+        let sentence = match phrase.as_str() {
+            "not a join code" => Some(text::NOT_A_CODE),
+            "the join was refused" => Some(text::CODE_REFUSED),
+            "the computer could not be reached" | "the computer did not answer" => {
+                Some(text::NOT_REACHED)
+            }
+            "the join code has no address to dial" => Some(text::CODE_NO_ADDRESS),
+            _ => None,
+        };
+        if let Some(sentence) = sentence {
+            return failure(sentence);
+        }
+    }
+    phrase_error(error)
 }
 fn valid_name(name: &str) -> Result<()> {
     if voice_save::computer::valid_computer_name(name) {

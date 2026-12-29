@@ -126,7 +126,7 @@ it('prefills once, preserves a typed name on address save, and joins with trimme
   expect(backend.radioJoin).toHaveBeenCalledExactlyOnceWith({ slug: 'example', code: 'rj1.example', name: 'Work laptop' })
   expect(button(wrapper, 'Joining…').exists()).toBe(true)
   for (const control of wrapper.findAll('button, input')) expect(control.attributes('disabled')).toBeDefined()
-  pending.resolve({ fleet: 'voice', computerName: 'Work laptop' }); await flushPromises()
+  pending.resolve({ fleet: 'voice', computerName: 'Work laptop', unnamed: null }); await flushPromises()
   expect(wrapper.get('[role="status"]').text()).toBe('This computer joined as Work laptop.')
   expect(wrapper.find('#join-code').exists()).toBe(false)
   expect(wrapper.html()).not.toContain('rj1.example')
@@ -145,7 +145,7 @@ it('keeps both fields and the complete join refusal', async () => {
 })
 type Actions = {
   makeCode: () => Promise<void>; readAddress: () => Promise<void>; saveAddress: () => Promise<void>
-  join: () => Promise<void>; copy: () => Promise<void>; changeAddress: () => void
+  join: () => Promise<void>; saveName: () => Promise<void>; copy: () => Promise<void>; changeAddress: () => void
   invitation: Invite; addressField: string
 }
 it.each([false, true])('guards every reachable action directly while busy (member: %s)', async member => {
@@ -271,4 +271,91 @@ it.each([false, true])('describes linking honestly with the complete steps (memb
     await button(wrapper, 'Make a join code').trigger('click'); await flushPromises()
     expect(wrapper.text()).toContain("On the other computer, open Example's Save step, choose Link this computer under Your other computers, paste this code, and choose Join.")
   }
+})
+
+const unsaved = "This computer joined, but Voice couldn't save its name: Radio said: name refused."
+const alreadyLinked = 'This computer is already linked to your other computers.'
+async function joined(answer: Joined, overrides: Partial<Backend> = {}) {
+  const result = await linked({ radioJoin: vi.fn().mockResolvedValue(answer), ...overrides }, true)
+  await result.wrapper.get('#computer-name').setValue(' Work laptop ')
+  await result.wrapper.get('#join-code').setValue('rj1.example')
+  await button(result.wrapper, 'Join').trigger('click'); await flushPromises()
+  return result
+}
+const nameField = (wrapper: Awaited<ReturnType<typeof joined>>['wrapper']) => wrapper.get<HTMLInputElement>('#computer-name').element
+it.each<[string, Joined]>([
+  ['a join whose name was refused', { fleet: 'voice', computerName: 'Work laptop', unnamed: unsaved }],
+  ['a computer linked before', { fleet: null, computerName: 'Work laptop', unnamed: alreadyLinked }],
+])('offers the name again, and no join form, after %s', async (_, answer) => {
+  const { wrapper, backend } = await joined(answer)
+  expect(wrapper.get('[role="alert"]').text()).toBe(answer.unnamed)
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  expect(wrapper.find('#join-code').exists()).toBe(false)
+  expect(wrapper.findAll('button').some(b => b.text() === 'Join')).toBe(false)
+  // The code is no use here any more, so it must not stay in component state either.
+  expect((wrapper.vm as unknown as { code: string }).code).toBe('')
+  expect(nameField(wrapper).value).toBe('Work laptop')
+  expect(wrapper.get('label[for="computer-name"]').text()).toBe('A name for this computer')
+  expect(backend.radioName).not.toHaveBeenCalled()
+  await wrapper.get('#computer-name').setValue('  Kitchen laptop ')
+  await button(wrapper, 'Save the name').trigger('click'); await flushPromises()
+  expect(backend.radioName).toHaveBeenCalledExactlyOnceWith({ name: 'Kitchen laptop' })
+  expect(backend.radioJoin).toHaveBeenCalledTimes(1)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('[role="status"]').text()).toBe('This computer is now called Kitchen laptop.')
+})
+it('offers another name after a clean join, locking every control while it saves', async () => {
+  const pending = deferred<void>()
+  const { wrapper, backend } = await joined({ fleet: 'voice', computerName: 'Work laptop', unnamed: null }, { radioName: vi.fn().mockReturnValue(pending.promise) })
+  expect(wrapper.get('[role="status"]').text()).toBe('This computer joined as Work laptop.')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  await wrapper.get('#computer-name').setValue('   ')
+  expect(button(wrapper, 'Save the name').attributes('disabled')).toBeDefined()
+  const actions = wrapper.vm as unknown as Actions
+  await actions.saveName()
+  expect(backend.radioName).not.toHaveBeenCalled()
+  await wrapper.get('#computer-name').setValue('Kitchen laptop')
+  await button(wrapper, 'Save the name').trigger('click')
+  expect(button(wrapper, 'Saving…').exists()).toBe(true)
+  for (const control of wrapper.findAll('button, input')) expect(control.attributes('disabled'), control.text() || control.attributes('id')).toBeDefined()
+  void actions.saveName(); void actions.readAddress()
+  expect(backend.radioName).toHaveBeenCalledTimes(1)
+  expect(backend.radioLinkAddress).toHaveBeenCalledTimes(1)
+  pending.resolve(); await flushPromises()
+  expect(wrapper.get('[role="status"]').text()).toBe('This computer is now called Kitchen laptop.')
+})
+it.each([
+  [{ message: 'Give this computer a name of 1 to 64 characters.' }, 'Give this computer a name of 1 to 64 characters.'],
+  [new Error('private detail'), "Voice couldn't save that name. Try again."],
+])('keeps the name field after a refused name: %s', async (failure, sentence) => {
+  const { wrapper, backend } = await joined({ fleet: 'voice', computerName: 'Work laptop', unnamed: unsaved }, { radioName: vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined) })
+  await wrapper.get('#computer-name').setValue('Kitchen laptop')
+  await button(wrapper, 'Save the name').trigger('click'); await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe(sentence)
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  expect(nameField(wrapper).value).toBe('Kitchen laptop')
+  await button(wrapper, 'Save the name').trigger('click'); await flushPromises()
+  expect(backend.radioName).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[role="status"]').text()).toBe('This computer is now called Kitchen laptop.')
+})
+it('keeps the name asked for when the address changes after a join', async () => {
+  const { wrapper } = await linked({
+    radioSetLinkAddress: vi.fn().mockResolvedValue({ ...address, computerName: 'Another guess' }),
+    radioJoin: vi.fn().mockResolvedValue({ fleet: 'voice', computerName: 'Studio desktop', unnamed: unsaved }),
+  }, true)
+  // The name was never typed: it is the one the card filled in.
+  await wrapper.get('#join-code').setValue('rj1.example')
+  await button(wrapper, 'Join').trigger('click'); await flushPromises()
+  await button(wrapper, 'Change it').trigger('click')
+  await wrapper.get('#vpn-address').setValue('10.0.0.7')
+  await button(wrapper, 'Save address').trigger('click'); await flushPromises()
+  expect(nameField(wrapper).value).toBe('Studio desktop')
+})
+it.each([false, true])('never names a computer that has not joined (member: %s)', async member => {
+  const { wrapper, backend } = await linked({}, member)
+  expect(wrapper.findAll('button').some(b => b.text() === 'Save the name')).toBe(false)
+  const actions = wrapper.vm as unknown as Actions & { computerName: string }
+  actions.computerName = 'Work laptop'
+  await actions.saveName()
+  expect(backend.radioName).not.toHaveBeenCalled()
 })

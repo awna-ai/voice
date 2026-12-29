@@ -356,10 +356,6 @@ fn join_maps_each_phrase_without_resigning_or_writing() {
             "the join code has no address to dial",
             "That code doesn't say where the other computer is. Add its VPN address there, make a new code, then try again.",
         ),
-        (
-            "already in a fleet",
-            "This computer is already linked to your other computers.",
-        ),
         ("another refusal", "Radio said: another refusal."),
     ] {
         let h = Scratch::new();
@@ -396,20 +392,18 @@ fn join_resigns_only_the_name_and_reports_naming_failure() {
             json!({"ok":naming_ok,"error":"name refused"}),
         ]);
         let answer = join_with(&h.0, "wren", " rj1.fixture ", "Work laptop", &fake.radio());
-        if naming_ok {
-            assert_eq!(
-                answer.unwrap(),
-                dto::Joined {
-                    fleet: "voice".into(),
-                    computer_name: "Work laptop".into()
-                }
-            );
-        } else {
-            assert_eq!(
-                answer.unwrap_err().message,
-                "This computer joined, but Voice couldn't save its name: Radio said: name refused. Try again with: voice radio name \"Work laptop\""
-            );
-        }
+        // Once Radio has joined, an unsaved name is part of the answer, never a failed join.
+        assert_eq!(
+            answer.unwrap(),
+            dto::Joined {
+                fleet: Some("voice".into()),
+                computer_name: "Work laptop".into(),
+                unnamed: (!naming_ok).then(|| {
+                    "This computer joined, but Voice couldn't save its name: Radio said: name refused."
+                        .into()
+                }),
+            }
+        );
         let requests = fake.requests();
         assert_eq!(requests[3], json!({"op":"join","v":1,"code":"rj1.fixture"}));
         assert_eq!(
@@ -417,6 +411,30 @@ fn join_resigns_only_the_name_and_reports_naming_failure() {
             json!({"op":"resign","v":1,"app":"voice","section":"{\"computer_name\":\"Work laptop\"}"})
         );
     }
+}
+#[test]
+fn join_on_a_linked_computer_says_so_and_never_renames_it() {
+    let h = Scratch::new();
+    assistant(&h.0, "wren", "Wren", true);
+    let before = listing(&h.0);
+    let fake = FakeRadio::answering(&[
+        link_hello(),
+        addresses(),
+        json!({"ok":true}),
+        json!({"ok":false,"error":"already in a fleet"}),
+    ]);
+    assert_eq!(
+        join_with(&h.0, "wren", "rj1.fixture", "Work laptop", &fake.radio()).unwrap(),
+        dto::Joined {
+            fleet: None,
+            computer_name: "Work laptop".into(),
+            unnamed: Some("This computer is already linked to your other computers.".into()),
+        }
+    );
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[3]["op"], "join");
+    assert_eq!(listing(&h.0), before);
 }
 #[test]
 fn setting_address_checks_radio_before_listing_addresses() {

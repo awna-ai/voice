@@ -5,7 +5,6 @@ import { failureMessage } from '../failure'
 import { recoveryPath, recoverySentence } from '../radio-words'
 import type { Assistant } from '../types/generated/Assistant'
 import type { Invite } from '../types/generated/Invite'
-import type { Joined } from '../types/generated/Joined'
 import type { LinkAddress } from '../types/generated/LinkAddress'
 import type { SaveOptions } from '../types/generated/SaveOptions'
 
@@ -13,7 +12,7 @@ const props = defineProps<{ assistant: Assistant }>()
 const backend = useBackend()
 const options = ref<SaveOptions>()
 const loading = ref(true)
-const action = ref<'' | 'address' | 'saveAddress' | 'invite' | 'join' | 'copy'>('')
+const action = ref<'' | 'address' | 'saveAddress' | 'invite' | 'join' | 'saveName' | 'copy'>('')
 const busy = computed(() => loading.value || !!action.value)
 const error = ref('')
 const copied = ref(false)
@@ -25,7 +24,9 @@ const nameTyped = ref(false)
 const code = ref('')
 const invitation = ref<Invite>()
 const recoveryFile = ref<string | null>(null)
-const joined = ref<Joined>()
+// This computer is linked, whether or not its name was saved.
+const linked = ref(false)
+const named = ref('')
 const builder = computed(() => options.value?.memberComputer === null)
 const hasAddress = computed(() => !!address.value?.addresses.length)
 const expiry = computed(() => {
@@ -51,7 +52,7 @@ async function load() {
 onMounted(load)
 function keepAddress(answer: LinkAddress) {
   address.value = answer
-  if (!nameTyped.value) computerName.value = answer.computerName ?? ''
+  if (!nameTyped.value && !linked.value) computerName.value = answer.computerName ?? ''
   editingAddress.value = false
 }
 async function readAddress() {
@@ -113,10 +114,26 @@ async function join() {
   action.value = 'join'
   clearMessages()
   try {
-    joined.value = await backend.radioJoin({ slug: props.assistant.slug, code: code.value.trim(), name: computerName.value.trim() })
+    const answer = await backend.radioJoin({ slug: props.assistant.slug, code: code.value.trim(), name: computerName.value.trim() })
+    linked.value = true
     code.value = ''
+    computerName.value = answer.computerName
+    if (answer.unnamed === null) named.value = `This computer joined as ${answer.computerName}.`
+    else error.value = answer.unnamed
   } catch (failure) {
     error.value = failureMessage(failure, "Voice couldn't join the other computer. Try again.")
+  } finally { action.value = '' }
+}
+async function saveName() {
+  const name = computerName.value.trim()
+  if (busy.value || !linked.value || !name) return
+  action.value = 'saveName'
+  clearMessages()
+  try {
+    await backend.radioName({ name })
+    named.value = `This computer is now called ${name}.`
+  } catch (failure) {
+    error.value = failureMessage(failure, "Voice couldn't save that name. Try again.")
   } finally { action.value = '' }
 }
 </script>
@@ -160,20 +177,23 @@ async function join() {
               <p>On the other computer, open {{ assistant.name }}'s Save step, choose Link this computer under Your other computers, paste this code, and choose Join.</p>
             </template>
           </template>
-          <template v-else-if="!joined">
+          <template v-else>
+            <div v-if="named" class="alert alert-success" role="status">{{ named }}</div>
             <div class="mb-3">
               <label class="form-label" for="computer-name">A name for this computer</label>
               <input id="computer-name" v-model="computerName" class="form-control" maxlength="64" :disabled="busy" @input="nameTyped = true">
               <div class="form-hint">Your other computers show it by this name.</div>
             </div>
-            <div class="mb-3">
-              <label class="form-label" for="join-code">Join code</label>
-              <input id="join-code" v-model="code" type="text" class="form-control" autocomplete="off" autocapitalize="off" spellcheck="false" :disabled="busy">
-              <div class="form-hint">Make one on the computer that builds {{ assistant.name }}, on its Save step, then paste it here.</div>
-            </div>
-            <button type="button" class="btn btn-primary" :disabled="busy || !hasAddress || !computerName.trim() || !code.trim()" @click="join">{{ action === 'join' ? 'Joining…' : 'Join' }}</button>
+            <template v-if="!linked">
+              <div class="mb-3">
+                <label class="form-label" for="join-code">Join code</label>
+                <input id="join-code" v-model="code" type="text" class="form-control" autocomplete="off" autocapitalize="off" spellcheck="false" :disabled="busy">
+                <div class="form-hint">Make one on the computer that builds {{ assistant.name }}, on its Save step, then paste it here.</div>
+              </div>
+              <button type="button" class="btn btn-primary" :disabled="busy || !hasAddress || !computerName.trim() || !code.trim()" @click="join">{{ action === 'join' ? 'Joining…' : 'Join' }}</button>
+            </template>
+            <button v-else type="button" class="btn btn-primary" :disabled="busy || !computerName.trim()" @click="saveName">{{ action === 'saveName' ? 'Saving…' : 'Save the name' }}</button>
           </template>
-          <div v-else class="alert alert-success" role="status">This computer joined as {{ joined.computerName }}.</div>
         </template>
         <div v-if="recoveryFile !== null" class="alert alert-warning" role="alert">{{ recoverySentence(recoveryFile) }}</div>
       </template>

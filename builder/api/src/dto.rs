@@ -1401,8 +1401,12 @@ pub struct Invite {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Joined {
-    pub fleet: String,
+    /// The fleet it joined; none when this computer was linked already.
+    pub fleet: Option<String>,
+    /// The name asked for.
     pub computer_name: String,
+    /// Why that name isn't saved, in a sentence; none once it is.
+    pub unnamed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
