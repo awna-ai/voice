@@ -2,6 +2,33 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF21: Voice.app carries its licence notices, and a Radio pin bump is checked (2026-12-28, lane: V9)
+
+- **What:** `scripts/third_party_notices.py` writes `THIRD-PARTY-NOTICES` from `cargo metadata` and the screens' installed
+  packages, and `build-mac-app.sh` puts it in `Contents/Resources` with Voice's own `LICENSE`. `fetch-radio.sh` now takes
+  Radio's `THIRD-PARTY-NOTICES` out of the pinned tarball too (v0.4.0 carries one) and refuses a tarball without it.
+  `CONTRIBUTING.md` (*Moving to a newer Radio*) has the steps for a pin bump.
+- **Decisions at pickup:** no new tool (`cargo about` would have to be installed on every Mac that builds); the same method as
+  Radio's own release script. The screens' packages are covered too, since the app embeds them. The file is made at each
+  build, never committed. A crate with no licence file is named with its licence and counted.
+- **Today's file:** 267 crates and 51 packages, 2.6 MB. 19 ship no licence file, `awna-app-ui` and `radio-ui` among them (pnpm
+  installs only their sub-folder, so their repository's `LICENSE` stays behind).
+- **Who:** Teo's runner 2, run `awna-work/2026-12-28T193528-0500-r2`. Claude wrote it: Codex does not start on Teo.
+- **Commits:** the change, fix-ups 1 to 3, this record.
+- **Red, then green:** the new test file, `fetch_radio_test.sh` and `build_mac_app_test.sh` failed first. 42 of 42 mutants killed.
+- **Run:** the full `ci-local.sh` passed on the change. On fix-up 3, which with the two before it touches the script, two tests and
+  two docs only: `third_party_notices`, `fetch_radio`, `build_mac_app`, `crew_install`, `ci_local` and the logger check, green.
+- **Live:** `scripts/build-mac-app.sh` on fix-up 3, for one chip, with the real cargo, pnpm and Radio v0.4.0 download. The unpacked
+  app holds both licences and both notices files, and `codesign --verify --deep --strict` passes. It was not installed.
+- **Security review** (Sonnet, on the change, 13 files, +504 -27): nothing critical, high or medium. Four lows, all fixed in
+  fix-up 1: a repository's `.git` folder could be read, a package name could be a path, a named licence file could replace the
+  top one, and the pin steps ran the new code before saying to read it.
+- **Verifier** (Fable, on the change): PASS-WITH-SHOULD-FIX, taken in fix-up 1. **Repeats** (Opus): fix-up 1 FAIL (a link to `.GIT`
+  got past the check on a Mac's disk, and Vite adds code of its own), fixed in fix-up 2; fix-up 2 PASS-WITH-SHOULD-FIX (a build
+  tool that is also a dependency lost its own), fixed in fix-up 3; fix-up 3 PASS.
+- **Not done:** the gate does not run the script on the real lock file (card VF99). Radio's v0.4.0 was not rebuilt again; the
+  VO16.6b2a record has that check. No universal build was run live, only in the test.
+
 ## VF98: the state lock and the panel room lock unlock when they are dropped (2026-12-28, lane: V9)
 
 - **What:** `StateLock` (`builder/ingest/src/private.rs`) and `RoomLock` (`builder/panel-runner/src/room.rs`) unlock when dropped, as VF74's
