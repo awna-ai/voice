@@ -147,7 +147,7 @@ impl Turns for Script {
     }
 }
 
-fn withheld(prose: &str, category: &str, forbidden: &str) {
+fn withheld(prose: &str, categories: &[&str], forbidden: &str) {
     let home = Home::new();
     let first = post(prose);
     // The leak must be the only reason to withhold this otherwise valid post.
@@ -168,8 +168,8 @@ fn withheld(prose: &str, category: &str, forbidden: &str) {
     let panel = voice_panel_runner::detail(&home.0, &id, &home.1).unwrap();
     assert_eq!(
         panel.rounds[0].withheld.get("pebble"),
-        Some(&vec![category.to_owned()]),
-        "round-1 post must be withheld as {category}"
+        Some(&categories.iter().map(|&c| c.to_owned()).collect()),
+        "round-1 post must be withheld as {categories:?}"
     );
     let room = home.room(&id);
     assert_eq!(
@@ -201,7 +201,7 @@ fn forwarded_control_path_is_withheld() {
     for control in ['\u{1}', '\u{7f}', '\u{80}', '\u{9f}'] {
         withheld(
             &format!("See{control}/Users/rowan/notes/x.md"),
-            "path",
+            &["path"],
             "/Users/rowan/notes/x.md",
         );
     }
@@ -212,7 +212,8 @@ fn forwarded_control_email_is_withheld() {
     for control in ['\u{1}', '\u{7f}', '\u{80}', '\u{9f}'] {
         withheld(
             &format!("rowan{control}@{control}example.com"),
-            "email",
+            // The template's secret filter reads addresses too, and it now sees past the control characters.
+            &["email", "secret"],
             "rowan @ example.com",
         );
     }
@@ -221,7 +222,7 @@ fn forwarded_control_email_is_withheld() {
 #[test]
 fn forwarded_control_private_phrase_is_withheld() {
     for control in ['\u{1}', '\u{7f}', '\u{80}', '\u{9f}'] {
-        withheld(&format!("Rowan{control}Vale"), "private", "Rowan Vale");
+        withheld(&format!("Rowan{control}Vale"), &["private"], "Rowan Vale");
     }
 }
 
@@ -230,7 +231,7 @@ fn forwarded_truncation_private_word_is_withheld() {
     // The Unicode prefix counts characters, not bytes. Only the extra letter is cut.
     let prose = format!("{} orchidhousex", "é".repeat(7988));
     assert_eq!(prose.chars().count(), 8001);
-    withheld(&prose, "private", "orchidhouse…");
+    withheld(&prose, &["private"], "orchidhouse…");
 }
 
 #[test]
@@ -407,7 +408,7 @@ fn reopened_result_is_scrubbed_before_fencing() {
 
 fn text_finding_is_withheld(value: &str, category: &str) {
     assert_eq!(voice_panel_runner::guard::text_findings(value), [category]);
-    withheld(value, category, value);
+    withheld(value, &[category], value);
 }
 
 #[test]
