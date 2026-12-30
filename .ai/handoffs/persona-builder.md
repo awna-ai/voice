@@ -2,6 +2,41 @@
 
 One record per slice, newest first. Paraphrase only; no real person.
 
+## VF91b: the Python filters find a phrase that formatting or a line wrap breaks (2026-12-28, lane: V9)
+
+- **What:** `scripts/crew_filters.py` ports Rust's `filters/loose.rs`. `compile_pattern` in `scripts/crew_decisions.py` now makes a `Filter` for
+  `personal` and `secret` (a compartment's own `personal` too). It searches the text as written, then a looser pattern on a plain copy, so
+  mining, merging, the core file check and `privacy-check` all read past bold, a line wrap or a hidden character.
+- **Not the same pattern text as Rust's when it runs:** `loosen` equals the shared table, and Python runs one printed from bounded pieces,
+  because its engine backtracks. The bounds and the known differences are in `.ai/DECISIONS.md` (2026-12-28).
+- **Who:** Teo's runner 1, run `awna-work/2026-12-28T205149-0500-r1`. Claude wrote it: Codex printed nothing in 75 seconds.
+- **Commits:** the red tests, the change, fix-ups 1 and 2, this record.
+- **Red, then green:** 128 assertions failed on the old code, none by an error. `tests/crew_filters_test.py` (22 tests) passes on Python 3.9 and
+  the Mac's newer one. The gate runs it, also when Rust's looser pattern, its hidden characters or the shared table change.
+- **Held to Rust's:** no difference on the shared table. On 460,000 random cases from Rust's own `Filters` (44,608 with a hit) 4 differ, and in
+  each Python finds more: three from its `\b` after a Hindi vowel sign, one from the wider class gap.
+- **Mutants:** every one is killed, a few only by the time limit. The one that survives is a lookahead that only saves time.
+- **Security review** (Sonnet, on the change, 8 files, +887 -13): nothing critical or high. One medium: a class of separators repeated twice ran for
+  over 30 seconds on 88 characters; fixed in fix-up 1. Two lows accepted: a part with no looser form gives no signal (VF101), and two plain
+  copies stay in memory until the command ends. She did not read the fix-ups; the Verifier did.
+- **Verifier, three passes:**
+  1. Fable, on the change: FAIL, rightly. The same hang, with an optional word between the classes. Fixed in fix-up 1.
+  2. Opus, on fix-up 1: FAIL, rightly. The new class gap missed a list item Rust finds (`Allergies:` over `- Penicillin`). Fixed in fix-up 2, with a
+     test on every short text.
+  3. Opus, on fix-up 2 (`3303827`): PASS-WITH-SHOULD-FIX. Nothing lost over 4.8 million comparisons, no slowness back. Her should-fix was a clause
+     the decision left out, added with this record. No code changed after her pass.
+- **Accepted:** vowel marks of Thai, Hebrew, Arabic and some other scripts; a filter that counts one mark; U+001C to U+001E inside a word in the core
+  check; slow shapes on a long line of marks (`student .* id`, `maple - - - orchard`); the template's filters add 0.13 seconds to a command
+  that uses them.
+- **Timed** (64 KiB of prose, both template filters): about 0.135 seconds, against 0.054 as written.
+- **Run on the final code:** `crew_filters`, `crew_decisions`, `crew_facets`, `crew_sources`, `crew_labels`, `crew_rounds`, `crew_personas`, `crew_hardening`,
+  `crew_extra_sources`, `crew_documents` and `ci_local`; `voice-ingest` and `voice-steps` with their parity tests (433 passed).
+- **Not run:** the full `ci-local.sh`, which the land runs (on the first commit it stopped at `ci_local_test.sh`, fixed in fix-up 1), and the tests of
+  `ai-personas`, which uses `crew_decisions.py` and has no clone on Teo.
+- **Left:** VF100 (the template's email filter is slow on one long line, before this too) and VF101 (what VF91c adds to Rust's half).
+- **Skills:** ✅ tdd-skill, security-and-hardening, code-quality, plain-language, project-config. ⚠️ tdd-skill: the first timing test had no
+  class whose marks are junk, so it could not see the hang.
+
 ## VF26: name this computer again from the app (2026-12-28, lane: V9)
 
 - **What:** on a computer that takes an assistant from another one, *Your other computers* now offers the name field and **Save the

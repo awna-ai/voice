@@ -1018,11 +1018,12 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
   eight times that for each doubling. So the junk between a phrase's characters is printed from pieces that take the same
   text in one way only, and a test compares each piece with Rust's on every short text.
 - **The junk has a bound, which Rust's doesn't:** 32 characters of mixed junk on each side of a line break, and 17 line wraps in
-  one place inside a word. A run of one junk character is cut to 8 first. Past the bound Python finds the
-  phrase only as the filter is written, and Rust's check still finds the rest.
+  one place inside a word. A run of one junk character is cut to 8 first. Past the bound Python finds the phrase only as
+  the filter is written, and Rust's check still finds the rest.
 - **A repeated class of separators (`[. ]+`) gets a slightly wider gap than Rust's:** its own marks may stand anywhere in the gap,
-  and a class that names a line break crosses at most three. In Python, Rust's form of
-  a class repeated twice ran past 30 seconds on an 88-character message.
+  and below a line break a class may take a space, or a list hyphen when it names a break (`**maple**` over `- orchard`). A class
+  that names a line break crosses at most three. In Python, Rust's form of a class repeated twice ran past 30 seconds on an
+  88-character message.
 - **The core file check reads whole files too.** It went line by line, so a phrase over a line break was on no line. A filter that
   starts with `\s+` is slow there: seconds on a file of 20,000 blank lines.
 - **What a filter as written costs is its author's.** The template's own email shape takes about 15 seconds on 64 KiB of hyphens
