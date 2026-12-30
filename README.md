@@ -70,6 +70,7 @@ Claude history of the Mac it runs on.
 | `crew/_template/` | The member template: identity, decision model, autonomy dial, measurements, report, skill, sub-agent briefs. "Crew" is just the folder's name for the set of members you build |
 | `bootstrap/` | `PROMPT.md` (the guided build), `PROMPT-extra-mac.md`, `install.sh` |
 | `scripts/crew_decisions.py` | Mines, splits, tallies, labels and scores your decision history; imports question rounds and reads documents for the lens; reads the extra sources in `private.json` (`sources`); every command takes `--member <member.json>` |
+| `scripts/crew_filters.py` | The two privacy filters every step above uses, which also find a phrase over a line wrap or in bold |
 | `scripts/crew_mail.py` | Reads sent mail from an mbox (a Gmail export) for the `mbox` source, with quotes and signatures cut |
 | `scripts/crew_documents.py` | Reads text, Markdown, Word and PDF files for the lens step (PDF through poppler's `pdftotext`) |
 | `scripts/slack_mine.py`, `scripts/slack_select.py` | Optional: turn a Slack JSON export into samples and candidate decision threads for persona work (see below) |

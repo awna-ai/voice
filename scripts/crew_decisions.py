@@ -110,6 +110,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import crew_documents  # noqa: E402
+import crew_filters  # noqa: E402
 import crew_mail  # noqa: E402
 
 NOISE = {"try again", "continue", "retry"}
@@ -624,7 +625,8 @@ def check_compartments(c):
                 if not isinstance(value, str):
                     fail(filter_key)
                 try:
-                    compiled_filters[name][filter_name] = re.compile(value, re.I)
+                    compiled_filters[name][filter_name] = (
+                        crew_filters.Filter(value) if filter_name == "personal" else re.compile(value, re.I))
                 except (re.error, OverflowError):
                     fail(filter_key)
         if not isinstance(entry.get("folders"), list):
@@ -1451,8 +1453,8 @@ class Member:
     state_dir: Path
     mark_word: str
     excluded: re.Pattern
-    personal: re.Pattern
-    secret: re.Pattern
+    personal: crew_filters.Filter
+    secret: crew_filters.Filter
     pasted: tuple
     mark: re.Pattern
     queues: str
@@ -1474,9 +1476,9 @@ class Member:
         return str(self.state_dir / name)
 
 
-def compile_pattern(key, pattern):
+def compile_pattern(key, pattern, build=functools.partial(re.compile, flags=re.I)):
     try:
-        return re.compile(pattern, re.I)
+        return build(pattern)
     except (re.error, TypeError) as exc:
         raise Failed(f"member config: {key} is not a valid regex ({exc})")
 
@@ -1758,8 +1760,8 @@ def load_member(config):
                   principal_slug=config["principal_slug"], state_dir=Path(config["state_dir"]).expanduser(),
                   mark_word=config["mark_word"],
                   excluded=compile_pattern("filters.excluded_folders", f["excluded_folders"]),
-                  personal=compile_pattern("filters.personal", f["personal"]),
-                  secret=compile_pattern("filters.secret", f["secret"]),
+                  personal=compile_pattern("filters.personal", f["personal"], crew_filters.Filter),
+                  secret=compile_pattern("filters.secret", f["secret"], crew_filters.Filter),
                   pasted=tuple(f["pasted_prefixes"]), mark=mark, queues=config.get("queues"),
                   queue_answerer=config.get("queue_answerer"),
                   codebook=config.get("codebook") or {},
@@ -2942,9 +2944,14 @@ def core_rules(m, core, block_list, command):
 def core_hits(files, rules):
     hits = []
     for name, text in sorted(files):
-        for number, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        # A filter also finds a phrase that runs over a line break, which no single line shows.
+        wrapped = {kind: set().union(*(p.lines("\n".join(lines)) for p in patterns
+                                       if isinstance(p, crew_filters.Filter)))
+                   for kind, patterns in rules}
+        for number, line in enumerate(lines, 1):
             for kind, patterns in rules:
-                if any(p.search(line) for p in patterns):
+                if number in wrapped[kind] or any(p.search(line) for p in patterns):
                     hits.append(f"{name}:{number}: {kind}")
     return hits
 
@@ -4687,8 +4694,7 @@ def privacy_lines(m, text):
     """The 1-based lines a privacy filter matches in text, each with its kind (secret wins)."""
     found = {}
     for kind, pattern in (("personal", m.personal), ("secret", m.secret)):
-        for match in pattern.finditer(text):
-            found[text.count("\n", 0, match.start()) + 1] = kind
+        found.update(dict.fromkeys(pattern.lines(text), kind))
     return sorted(found.items())
 
 

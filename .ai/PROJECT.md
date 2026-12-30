@@ -14,6 +14,7 @@ member and no real person's data.
 | `scripts/release-check.sh` | Refuses a release of a commit that is not green, or any release while frozen | `tests/verify_main_test.sh` |
 | `scripts/third_party_notices.py` | The licence notices Voice.app carries for its crates and its screens' packages; `scripts/build-mac-app.sh` runs it | `tests/third_party_notices_test.py`, `tests/build_mac_app_test.sh` |
 | `scripts/crew_decisions.py` | Mine, split, tally, label, score, record, privacy-check | `tests/crew_*_test.py` |
+| `scripts/crew_filters.py` | A member's `personal` and `secret` filters, read as written and past formatting; the Python half of `builder/ingest/src/filters/loose.rs`, held to it by `builder/ingest/tests/fixtures/loose_patterns.json` | `tests/crew_filters_test.py` |
 | `scripts/crew_documents.py` | Read text, Word and PDF inputs for the lens | `tests/crew_documents_test.py` |
 | `scripts/crew_mail.py`, `crew_decisions.py sources` | Extra sources listed in `private.json`, each read only with a consent date: sent mail from an mbox, the live log, project folders reviewed file by file for the lens | `tests/crew_extra_sources_test.py` |
 | `scripts/slack_mine.py`, `slack_select.py` | Optional Slack export miners, driven by `--config` | `tests/slack_*_test.py` |

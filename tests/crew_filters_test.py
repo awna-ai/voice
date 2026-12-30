@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """The personal and secret filters find a phrase that formatting or a line wrap breaks (invented phrases only)."""
+import itertools
 import json
+import random
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "scripts"))
 import crew_decisions as crew  # noqa: E402
+import crew_filters as filters  # noqa: E402
 
 TEMPLATE = json.loads((REPO / "crew/_template/member.json").read_text())["filters"]
 FIXTURES = REPO / "builder/ingest/tests/fixtures"
@@ -138,11 +142,119 @@ class EveryReader(unittest.TestCase):
             for args in (["init", "-q"], ["add", "member.json", "notes.md"]):
                 subprocess.run(["git", "-C", str(folder), *args], check=True)
             run = subprocess.run([sys.executable, str(REPO / "scripts/crew_decisions.py"), "--member",
-                                  str(folder / "member.json"), "privacy-check", str(folder)],
+                                  str(folder / "member.json"), "privacy-check", "--dir", str(folder)],
                                  capture_output=True, text=True)
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("notes.md:3 (personal)", run.stdout + run.stderr)
         self.assertNotIn("orchard", run.stdout + run.stderr)
+
+
+class LooserPattern(unittest.TestCase):
+    """The rewrite itself: the same as Rust's, and safe to run in Python."""
+    rows = json.loads((FIXTURES / "loose_patterns.json").read_text())
+
+    def test_the_shared_table(self):
+        self.assertGreaterEqual(len(self.rows), 25)
+        for row in self.rows:
+            with self.subTest(pattern=row["pattern"]):
+                self.assertEqual(filters.loosen(row["pattern"]), row["loose"])
+
+    def test_a_filter_python_takes_has_a_looser_form_python_takes(self):
+        compiled = 0
+        for row in self.rows:
+            try:
+                re.compile(row["pattern"])
+            except re.error:  # written for Rust alone, such as \z
+                continue
+            with self.subTest(pattern=row["pattern"]):
+                compiled += 1
+                self.assertEqual(filters.Filter(row["pattern"])._looser() is not False, row["loose"] is not None)
+        self.assertGreater(compiled, 50)
+
+    def test_the_hidden_characters_are_rusts(self):
+        source = (REPO / "builder/ingest/src/anonymize.rs").read_text()
+        ranges = source.split("const INVISIBLE", 1)[1].split("];", 1)[0]
+        self.assertEqual(filters.INVISIBLE, tuple(
+            (int(low, 16), int(high, 16)) for low, high in re.findall(r"\((0x[0-9a-f]+), (0x[0-9a-f]+)\)", ranges)))
+
+    def test_the_plain_copy(self):
+        text = "a\r\nb\rc\x0bd\x0ce\x85f\u2028g\u2029\n\t\u00a0‘’ʼ‐‑‒–—―−！Ａｚ９"
+        self.assertEqual(filters.plain(text), "a\nb\rc\rd\re\rf\rg\r\n  '''-------!Az9")
+        for hidden in "\x00\x01\x1b\x1c\x7f\x9f\u00ad\u200b\u2800\ufff9\U0001bca3\U000e0080\U000e01ef":
+            self.assertEqual(filters.plain(hidden), filters.HIDDEN, ascii(hidden))
+        self.assertEqual(filters.plain("unchanged\nwords é 語"), "unchanged\nwords é 語")
+
+    def test_the_fast_pieces_accept_what_the_shared_pieces_accept(self):
+        fast, shared = filters.FAST, filters.SHARED
+        texts = ["".join(t) for n in range(7) for t in itertools.product(" \x01-*\n>", repeat=n)]
+        for name in ("word", "mark", "gap", "inline_gap"):
+            new, old = re.compile(getattr(fast, name)), re.compile(getattr(shared, name))
+            self.assertEqual([t for t in texts if bool(new.fullmatch(t)) != bool(old.fullmatch(t))], [], name)
+        new, old = (re.compile(junk.mark + junk.mark_wrap) for junk in (fast, shared))
+        self.assertEqual([t for t in texts if bool(new.fullmatch(t)) != bool(old.fullmatch(t))], [], "mark_wrap")
+
+    def test_the_fast_pattern_finds_what_the_shared_pattern_finds(self):
+        pick = random.Random(0x91b)
+        patterns = ["ab", "a b", "a  b", "a-b", "a(?: b)? a", "a(?:b?)a", r"\bab\b", "a[. ]+b", "a #?4", "a (?:#4|b)",
+                    "a(?:b|)-b", "(?:ab)+ b", "ab a|-a"]
+        pairs = []
+        for pattern in patterns:
+            fast = filters.Filter(pattern)._looser()
+            pairs.append((pattern, fast, re.compile(filters.loosen(pattern), re.I)))
+        found = 0
+        for _ in range(4000):
+            text = "".join(pick.choice("aabb  --**\x01\x01\n\n>_`.#4") for _ in range(pick.randrange(4, 14)))
+            for pattern, fast, shared in pairs:
+                expected = shared.search(text) is not None
+                found += expected
+                self.assertEqual((fast.search(text) is not None, filters._loose_lines(fast, text)),
+                                 (expected, filters._loose_lines(shared, text)), (pattern, text))
+        self.assertGreater(found, 2000)
+
+    def test_nothing_the_filter_as_written_finds_is_lost(self):
+        pick = random.Random(0x91b)
+        words = ["maple orchard", "maple\norchard", "orchard\nmaple", "mydoctor", "my_doctor", "123-4567", "c# lessons",
+                 "x-ray results", "password", "token", "my doctor", "participant 9", "Order 1234\n5678 trees", "clean",
+                 "**maple** orchard", "account number", "TOKEN", "-----BEGIN", "~" * 90]
+        texts = ["".join(pick.choice(words) + pick.choice("\n ") for _ in range(8)) for _ in range(500)]
+        for pattern in (TEMPLATE["personal"], TEMPLATE["secret"], "maple orchard", r"\bmy_?doctor\b", "passw(or)?d",
+                        r"\d{3}[-. ]\d{4}", "(?x) my doctor", r"maple\norchard|orchard\nmaple", "(?s)maple.*orchard",
+                        "~{80}", "(?=maple)maple orchard"):
+            written, both = re.compile(pattern, re.I), filters.Filter(pattern)
+            for text in texts:
+                lines = {text.count("\n", 0, match.start()) + 1 for match in written.finditer(text)}
+                self.assertLessEqual(lines, both.lines(text), (pattern, text))
+                self.assertTrue(not lines or both.search(text), (pattern, text))
+
+    def test_a_filter_without_a_looser_form_still_reads_as_written(self):
+        for pattern in ("(?x) my doctor", "(?=my)mydoctor", r"(my)doctor\b(?<!\1)"):
+            self.assertIsNone(filters.loosen(pattern))
+            self.assertEqual(filters.Filter(pattern).lines("clean\nmydoctor"), {2}, pattern)
+        # One alternative that can't be loosened leaves the others: a member's public and private filters are joined.
+        joined = filters.Filter("(?:maple orchard)|(?:(?=x)x y)")
+        self.assertEqual(joined.lines("maple\norchard x\ny x y"), {1, 3})
+
+    def test_a_vowel_sign_is_part_of_its_word(self):
+        self.assertIn(filters.SHARED.word + "\u0941", filters.loosen("\u0915\u0941\u0932"))
+
+    def test_a_long_match_is_not_searched_again_from_each_of_its_lines(self):
+        self.assertEqual(filters.Filter("(?s)maple.*orchard").lines("maple\n" * 8192 + "orchard"), {1})
+
+    def test_a_long_run_of_junk_takes_no_time(self):
+        """Processor time, so a busy computer doesn't matter. The shared pattern would not end on most of these."""
+        def fill(start, unit):
+            return (start + unit * 65536)[:65536]
+        texts = [fill("maple", unit) for unit in ("-", "*", "\u200b", " ", "\u200b-", "* -\u200b_", "\u200b\n", "-\n",
+                                                  "\u200b\u200b \n", ". ", "> \u200b", "_ ")]
+        texts.append(fill("", "maple" + "* -" * 50))
+        for pattern in ("maple orchard", "maple  orchard", "maple(?: big)? orchard", "maple(?:b|)orchard", "-----BEGIN",
+                        "maple[. ]+orchard", r"\bmaple -? ?orchard"):
+            # Only the looser reading: what a filter as written costs is its author's.
+            looser = filters.Filter(pattern)._looser()
+            for text in texts:
+                start = time.process_time()
+                self.assertIsNone(looser.search(filters._plain(text)))
+                self.assertLess(time.process_time() - start, 5, (pattern, text[:12]))
 
 
 if __name__ == "__main__":

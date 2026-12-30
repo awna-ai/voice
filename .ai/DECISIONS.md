@@ -1008,3 +1008,18 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
   it from the privacy check and the history readers.
 - **A part Voice can't loosen is said, never guessed.** It runs only as it is written. The privacy check names the field, and `check-text`'s
   help says so; neither shows the pattern. A number's shape is left as written on purpose, so it is not named.
+
+## 2026-12-28: Python reads a filter past formatting with Rust's pattern, printed from bounded pieces (VF91b)
+
+`scripts/crew_filters.py` makes the same looser pattern as `builder/ingest/src/filters/loose.rs`, and one table of examples
+(`builder/ingest/tests/fixtures/loose_patterns.json`) holds both. Change the two together, with a row in the table.
+
+- **Python never runs that pattern as it is.** Its engine backtracks: a search took 4 seconds over 1,000 hidden characters, and
+  eight times that for each doubling. So the junk between a phrase's characters is printed from pieces that take the same
+  text in one way only, and a test compares the two on every short text.
+- **The junk has a bound, which Rust's doesn't:** 128 characters of mixed junk on each side of a line break, and 16 line wraps
+  in one place inside a word. A run of one character has none, because it is shortened first. Past the bound only Rust finds
+  the phrase, so the privacy check still refuses it.
+- **The core file check reads whole files too.** It went line by line, so a phrase over a line break was on no line.
+- **What a filter as written costs is unchanged.** The template's own email shape takes about 15 seconds on 64 KiB of hyphens in Python,
+  before this and after it.

@@ -89,7 +89,7 @@ for args in '--tier bogus' '--base x' '--unknown' '--tier' '--tier touched --bas
 done
 echo 'ci_local_test: usage passed'
 
-python_suites='crew_decisions crew_facets crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe third_party_notices'
+python_suites='crew_decisions crew_filters crew_facets crew_sources crew_extra_sources crew_labels crew_hardening crew_documents crew_rounds slack_mine slack_select crew_personas growth_loop_spec claude_sandbox_probe read_fence_probe third_party_notices'
 shellcheck_line='shellcheck scripts/ci-local.sh bootstrap/install.sh tests/crew_install_test.sh scripts/build-mac-app.sh builder/install/install.sh tests/mac_install_test.sh scripts/fetch-radio.sh tests/fetch_radio_test.sh tests/build_mac_app_test.sh scripts/voice-update.sh tests/voice_update_test.sh scripts/install-voice-updater.sh tests/install_voice_updater_test.sh tests/ci_local_test.sh scripts/verify-main.sh scripts/release-check.sh tests/verify_main_test.sh scripts/logger-check.sh tests/logger_check_test.sh'
 prefix='VOICE_REQUIRE_PARITY=1 '
 if [ "$(uname -s)" = Darwin ]; then prefix+='VOICE_REQUIRE_SANDBOX=1 '; fi
