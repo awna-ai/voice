@@ -958,10 +958,10 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
   backtick between words; curly apostrophes and hyphens; most hidden characters; JSON escapes. Copies are added, and none
   replaces another, because a filter may hold the very mark another copy takes out.
 - **The copies are a help, not a promise, and the command says so.** Rewriting the text can't cover every combination:
-  several kinds of formatting at once, a mark inside a word, or a pattern with a mark of its own (`x-ray/results` for `x-ray
-  results`) can still get past. Seven checks each found one more, so another copy isn't the answer. The general fix is to let
-  the patterns allow formatting between their words, once for every reader of them (VF91). A caller that needs more now
-  adds the model check or asks the person.
+  several kinds of formatting at once, a mark inside a word, or a slash where a pattern with a mark of its own has a space
+  (`x-ray/results` for `x-ray results`) can still get past. Seven checks each found one more, so another copy isn't the
+  answer. The patterns themselves now allow formatting between their words, once for every reader of them (VF91, below).
+  A caller that needs more adds the model check or asks the person.
 - **An allowed phrase quiets the person's list and the anonymizer's built-in checks that run with it** (among them keys,
   phone numbers, ticket ids, private hosts and network addresses), as in `voice anonymize`. The member's filters (some
   phones and keys) and the panel guard's own checks (email, path) never read the allowed list, and a copy can change the
@@ -979,3 +979,27 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
 - **The model check only adds.** It asks the assistant's own model server and nothing else, whichever provider the
   assistant uses, and its "clean" removes nothing. A text over 8 KiB isn't sent, because a server may cut a long prompt
   short without saying so.
+
+## 2026-12-28: a pattern allows for formatting itself, and the copies stay for what that can't reach (VF91)
+
+A filter or a pattern written `maple orchard` finds the phrase over a line wrap, in bold, or with a hidden character in it.
+Voice makes a looser pattern from each one and runs it on a plain copy of the text, beside the pattern as written.
+
+- **One rewrite for every reader.** The member's `personal` and `secret` filters have it (VF91a), and so do the `patterns` in the person's
+  list (VF91c), in `voice anonymize`, the skill copy and its file names, and `voice check-text`. Python's half is VF91b.
+- **The looser pattern only adds.** What the pattern finds as written is found as before. An allowed phrase quiets a looser hit
+  only when the phrase, read the same way, holds all of it (VF92's rule). It never quiets a hit found as written, so
+  `maple orchard budget` with only `maple orchard budget sample` allowed is still reported when the line breaks before `sample`.
+- **Underscores around a phrase are Markdown's, not the pattern's.** They don't count as reaching past an allowed phrase, unless
+  the pattern could match an underscore of its own.
+- **`voice check-text` keeps its three simplified copies.** The plan was to drop them, and none can go. The copy with single
+  spaces is the only one that finds `ref > \d{4}` in `ref >  1234`: a looser pattern leaves a gap beside a digit's shape as
+  written, and the other two copies take the pattern's own mark out. The other two stay because a looser pattern does not cross
+  a slash, a bar, or the mark of a comment, a heading or a list item. There those can't be told from a path, a table or the
+  next item, and the privacy check stops a save on one finding.
+- **A padded hit is reported.** A looser hit of more than 1,024 bytes is never quieted, because looking into it again takes time in
+  step with the square of its length. An allowed phrase is at most 200 characters.
+- **Hidden characters are taken out before a filter is read as written, too,** beside the text as it stands. A number's shape, a key and
+  an email address have no looser form, so a hidden character inside one hid it from the privacy check and the history readers.
+- **A part Voice can't loosen is said, never guessed.** It runs only as it is written. The privacy check names the field, and `check-text`'s
+  help says so; neither shows the pattern. A number's shape is left as written on purpose, so it is not named.
