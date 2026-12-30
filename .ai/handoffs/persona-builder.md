@@ -119,18 +119,24 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Two gaps found on the way and closed:** a hidden character inside a number, a key or an email address hid it from the
   member's filters; and a filter part Voice can't loosen was silent, so the privacy check now names its field.
 - **Who:** Teo's runner 5, run `awna-work/2026-12-28T194508-0500-r5`. Claude wrote it: Codex does not start on Teo.
-- **Commits:** the change, fix-ups 1 and 2, the docs, fix-up 3 (tests and wording), this record.
-- **Red, then green:** 8 of the 12 tests in `anonymize_looser.rs` failed before the pattern half was built; two of those 8 were mistakes
-  in the tests. The filter half was built before its tests ran, so its proof is the mutants.
+- **Commits:** the change, fix-ups 1 and 2, the docs, fix-up 3 (tests and wording), the first record, fix-ups 4 and 5 (tests only), one
+  sentence of `.ai/DECISIONS.md`, this record. Fix-ups 4 and 5 are from Teo's runner 4, run `awna-work/2026-12-29T213610-0500-r4`.
+- **Red, then green:** 8 of the 12 tests that `anonymize_looser.rs` had before the first commit failed until the pattern half was built; two of
+  those 8 were mistakes in the tests. The filter half was built before its tests ran, so its proof is the mutants.
 - **Mutants:** 36, all killed. They ran grouped in one gate call, on fix-up 2's code. An earlier round on fix-up 1 left four alive; fix-ups 2 and 3 added
-  the tests that kill them.
-- **Run on the final code:** `ci-local.sh --tier touched` was started on the final code and did not finish before the run ended. Green so far: its
-  first steps, all the tests of `voice-agent`, `voice-api` and `voice-cli` with the subscription feature, and most of `voice-cli` again.
-  Not reached: that pass's other crates (`voice-ingest`, `voice-panel-runner` and the rest) and clippy. On fix-up 1, `voice-ingest`'s lib, `filters`,
-  `anonymize_looser` and `anonymize_overlap` tests passed, and clippy failed on two loops, which fix-up 2 rewrites.
+  the tests that kill them: the fourth Verifier pass saw two mutants live with the tests before fix-up 3 and die with them. One more for
+  fix-up 5: with the copy without hidden characters left out, the control-character address test fails.
+- **Run on the final code:** `ci-local.sh --tier touched`, all 16 steps, on Teo; after it only this record changed. Two reds came before it, in
+  steps the first run never reached: clippy, on a regex built in a loop in a test (seen by the VF93 run; fix-up 4), and
+  `forwarded_control_email_is_withheld` in `voice-panel-runner` (fix-up 5).
+- **What fix-up 5 is about:** the template's `secret` filter reads email addresses. A panel post that hides an address behind control
+  characters now gets `email` and `secret`, as a post with the plain address did before this change. The test wanted `email` alone.
+  No post the Verifier tried stops being withheld, but a label can change: a filter gives one answer per text, `secret` first, so a post with a private phrase and a
+  disguised address now says `secret` where it said `private`, as with the plain address.
 - **Security review** (Sonnet, on the change, 14 files, +910 -112): one high (the dropped copy, above) and one medium (two loops that took time in
   step with the square of a padded phrase), both fixed in fix-up 1. **Second** (Sonnet, on fix-up 1, 7 files, +143 -36): nothing critical, high or
-  medium.
+  medium. **Third** (Sonnet, on fix-ups 2 to 4 and the docs, 6 files, +117 -21): no findings. Her one cost note was measured: hits padded
+  to just under 1,024 bytes, repeated, take 5 ms for 260 KB in a release build, and the time grows with the length only.
 - **Accepted lows:** 500 patterns of 1,000 bytes cost about 1.35 GB and 321 seconds to read in a debug build, and the list is the
   person's own. A pattern with an open end of its own (`maple(?:.*grove)?`) still takes time in step with the square of a long line, as it
   did on main.
@@ -139,6 +145,8 @@ One record per slice, newest first. Paraphrase only; no real person.
   looks from every character.
 - **Verifier, third** (Opus, on fix-up 2 and the docs): PASS-WITH-SHOULD-FIX. Two tests did not pin what they name and two
   sentences were wrong; fixed in fix-up 3, which changes no code but a comment.
+- **Verifier, fourth and fifth** (Opus, on fix-ups 3 and 4, then on fix-up 5): PASS-WITH-SHOULD-FIX, a sentence in `.ai/DECISIONS.md` and this record,
+  both put right; then PASS.
 - **Reports more than before, on purpose:** `**maple street**` with the pattern `maple street,?` and `maple street` allowed; and `maple ~ orchard`,
   which is what is left of a home folder between two words of a pattern.
 - **Time** (release build of the first version, 64 KiB through the shared-text check): prose 29 ms with no patterns, 34 ms with 20, 137 ms with 500; a text of
