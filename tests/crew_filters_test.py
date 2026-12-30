@@ -59,7 +59,9 @@ FOUND += [
     ("24/7 clinic", "24/\n7 clinic"), ("24/7 clinic", "24\\/7 clinic"), ("12-14 maple street", "12-\n14 maple street"),
     ("9 #4", "9 **#4**"), ("2-/7", "2-\n/7"), (r"\b(?:maple orchard|\d{9})\b", "maple\norchard"),
     (r"(?:mrn|#) ?\d{6}", "**mrn** 123456"), ("(?:big )?maple orchard", "maple\norchard"),
-    (r"room \d+(?: ?b)?", "**room** 12"), (r"maple \B#4", "maple **#4**"), ("a {0}?b", "a **b")]
+    (r"room \d+(?: ?b)?", "**room** 12"), (r"allerg(?:y|ies)[\s:]*maple", "Allergies:\n- Maple"),
+    (r"maple[\s.]+orchard", "maple.\n\n- orchard"), (r"maple[\s|]+orchard", "| maple |\n|---|\n| orchard |"),
+    (r"maple \B#4", "maple **#4**"), ("a {0}?b", "a **b")]
 CLEAN = [
     ("x-ray results", "x-ray/results"), ("plan 9 2024 budget", "plan 9/2024 budget"),
     ("maple orchard", "maple big orchard"), ("maple orchard", "maples orchard"), ("maple orchard", "maple\n\norchard"),
@@ -69,6 +71,7 @@ CLEAN = [
     ("maple[. ]+orchard", "maple_orchard"), ("maple[. ]+orchard", "maple.\n\norchard"),
     ("maple[. ]+orchard", "maple > orchard"),
     ("maple[. ]+orchard", "maple\n- orchard"),
+    (r"maple[\s.]+orchard", "maple.\n\n# orchard"), (r"maple[\s*]+orchard", "maple / orchard"),
     ("maple[. ]?#4", "maple.\n#4"), (r"maple \B#4", "maple\n#4"),
     (r"\b123 \d{4}\b", "123\t4567"),
     (r"(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}", "512\t640\t1024")]
@@ -206,6 +209,17 @@ class LooserPattern(unittest.TestCase):
             self.assertEqual([t for t in texts if bool(new.fullmatch(t)) != bool(old.fullmatch(t))], [], name)
         new, old = (re.compile(junk.mark + junk.mark_wrap) for junk in (fast, shared))
         self.assertEqual([t for t in texts if bool(new.fullmatch(t)) != bool(old.fullmatch(t))], [], "mark_wrap")
+
+    def test_a_repeated_class_loses_nothing_the_shared_gap_takes(self):
+        texts = ["".join(t) for n in range(6) for t in itertools.product(" \x01-*\n>_.", repeat=n)]
+        for name in ("[. ]", r"[\s.]", r"[\s_-]", "[-_. ]", r"[\n.]", "[> ]", r"[\s>.]", "[* ]", r"[ \\]"):
+            for inline in (False, True):
+                new, old = (re.compile(junk.class_gap(name, inline)) for junk in (filters.FAST, filters.SHARED))
+                # More line breaks than the bound are Rust's alone.
+                self.assertEqual([t for t in texts if t.count("\n") <= filters.CLASS_WRAPS and old.fullmatch(t)
+                                  and not new.fullmatch(t)], [], (name, inline))
+        gap = re.compile(filters.FAST.class_gap(r"[\s.]", False))
+        self.assertEqual([bool(gap.fullmatch("\n" * n)) for n in range(5)], [False, True, True, True, False])
 
     def test_the_fast_pattern_finds_what_the_shared_pattern_finds(self):
         pick = random.Random(0x91b)

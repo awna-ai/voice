@@ -97,19 +97,18 @@ def _fast():
 
 def _fast_class_gap(name, inline):
     """A gap that may also hold its class's own marks, anywhere in it: a little wider than Rust's, never narrower."""
-    own, below, wraps = "", "", 0 if inline else 1
+    own, below, wraps = "", " ", 0 if inline else 1
     for item in re.findall(r"\\.|.", name[1:-1], re.S):
         if item in (r"\s", r"\n", r"\r", "\n", "\r"):
             wraps = CLASS_WRAPS
-        if item == r"\s" or item[-1] == " ":
-            below += " "
+            below += r"\-"
         elif item[-1] == "-":
             below += r"\-"
         elif item[-1] in EXTRA_MARKS:
             own += re.escape(item[-1])
     span = f"{{0,{SPAN}}}"
     either = rf"[ \x01*_~`\\{own}-]"
-    # Below a line break a hyphen starts a list item, so it counts only when the class names it.
+    # Below a line break a hyphen starts a list item, so it counts only when the class names it or a line break.
     wrap = rf"(?:[\n\r][ >\x01]{span}(?:(?![ >\x01])[\x01*_~`\\{own}{below}]{{1,{SPAN}}})?){{1,{wraps}}}"
     gap = rf"[ \x01-]{either}{span}" + (f"(?:{wrap})?|{wrap}" if wraps else "")
     return rf"(?:[*_~`\\{own}]{span}(?:{gap})|[{own}]{{1,{SPAN}}})"
