@@ -1032,3 +1032,6 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
 - **Known differences from Rust, in the looser reading only:** a filter that counts one mark (`-{8}`, `-{40}`); vowel marks of
   scripts such as Thai, Hebrew and Arabic, which Python's tables class otherwise (Latin and Devanagari agree); and in the core
   check, a phrase with U+001C to U+001E inside a word. A part Python can't loosen, such as `(?x)`, runs only as written.
+- **Not in Python yet (VF101):** two things VF91c gave Rust. Python doesn't run a filter as written on a copy without the hidden
+  characters, so a number or an email address split by one is found only by Rust. And its privacy check doesn't name a part it
+  can't loosen.

@@ -166,6 +166,7 @@ One record per slice, newest first. Paraphrase only; no real person.
 - **Older, seen by the Verifier, left as it is:** `a@b.co.test` with `test` allowed is refused, because `a@b.co` is left behind.
 - **Not verified:** the file check where a replaced term sits right beside such an address, beyond the tests there were.
 - **Skills:** ✅ tdd-skill, security-and-hardening; ⚠️ code-quality and plain-language not loaded.
+
 ## VF91c: the person's own patterns are found past formatting and line wraps (2026-12-28, lane: V9)
 
 - **What:** a pattern in the person's list, such as `maple orchard`, is also found over a line wrap, in bold, or with a hidden
