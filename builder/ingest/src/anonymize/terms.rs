@@ -84,6 +84,18 @@ impl Term {
         })
     }
 }
+/// Whether no letter or digit touches either end.
+pub(super) fn at_boundary(text: &str, range: &Range<usize>) -> bool {
+    !text[..range.start]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric)
+        && !text[range.end..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric)
+}
+
 pub(super) fn matches<'a>(
     text: &'a str,
     re: &'a Regex,
@@ -100,14 +112,7 @@ pub(super) fn search<'a>(
     std::iter::from_fn(move || {
         while offset < text.len() {
             let m = re.find_at(text, offset)?;
-            let at_boundary = !text[..m.start()]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
-                && !text[m.end()..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_alphanumeric);
+            let at_boundary = at_boundary(text, &m.range());
             // Advance even after an empty match; literals and terms are nonempty by validation.
             offset = m.start() + text[m.start()..].chars().next()?.len_utf8();
             if !bounded || at_boundary {

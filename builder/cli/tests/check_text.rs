@@ -712,6 +712,32 @@ fn a_mark_of_the_patterns_own_no_longer_hides_formatting() {
 }
 
 #[test]
+fn spacing_cannot_hide_a_number_beside_a_mark_of_the_patterns_own() {
+    let f = Fixture::new();
+    let source = r"ref > \d{4}|\d{3} \| \d{4}|[a-z]+ \* \d{4}";
+    let spellings = [
+        "ref >  1234",
+        "ref >\n1234",
+        "123  |\n4567",
+        "123 |  4567",
+        "ab  * 4567",
+    ];
+    f.member(|member| member["filters"]["personal"] = json!(source));
+    checked_spellings(
+        &f,
+        &spellings.map(|text| (text, "private\n")),
+        &["1234", "4567"],
+    );
+    f.member(|member| member["filters"]["personal"] = json!("hidden family detail"));
+    f.private(json!({"terms": [TERM], "patterns": [source]}));
+    checked_spellings(
+        &f,
+        &spellings.map(|text| (text, "your pattern\n")),
+        &["1234", "4567"],
+    );
+}
+
+#[test]
 fn the_misses_the_help_names_are_still_misses() {
     let f = Fixture::new();
     f.member(|member| member["filters"]["personal"] = json!("x-ray results"));

@@ -1,5 +1,5 @@
 use super::{
-    looser::{self, Looser},
+    looser::{Allow, Looser},
     overlap::Pattern,
     terms::{self, Term},
 };
@@ -19,7 +19,7 @@ pub struct Rules {
     pub(super) patterns: Vec<Pattern>,
     pub(super) allow: Vec<Regex>,
     pub(super) looser: Vec<Looser>,
-    pub(super) looser_allow: Vec<Regex>,
+    pub(super) looser_allow: Vec<Allow>,
     never_copy: Vec<String>,
     pub(super) drop_files: Vec<String>,
     projects: Vec<PathBuf>,
@@ -150,7 +150,7 @@ impl Rules {
                                 .build()
                                 .map_err(|_| bad(format!("{at} is too complex to search for")))?,
                         );
-                        rules.looser_allow.extend(looser::allow(s));
+                        rules.looser_allow.push(Allow::new(s));
                     }
                     "never_copy" => {
                         if s.is_empty()

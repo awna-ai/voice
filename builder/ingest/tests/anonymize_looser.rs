@@ -190,6 +190,15 @@ fn a_longer_match_from_the_same_underscore_is_not_hidden() {
 }
 
 #[test]
+fn a_match_that_starts_at_a_trailing_underscore_is_not_hidden() {
+    let r = rules(json!({
+        "patterns": [r"maple street\)\b|\bsecret code"],
+        "allow": ["maple street)"]
+    }));
+    found(&["maple street)_secret\ncode"], &r);
+}
+
+#[test]
 fn phrases_allowed_as_written_quiet_the_looser_pattern_too() {
     // A phrase of digits has no looser form, and the public git addresses are always allowed.
     let r = rules(json!({"patterns": [r"(?:maple|12345)\b", "github"], "allow": ["12345"]}));
@@ -216,6 +225,31 @@ fn a_phrase_that_loses_its_allowed_words_to_a_placeholder_is_found() {
 }
 
 #[test]
+fn a_hit_padded_far_past_any_allowed_phrase_is_not_quiet() {
+    let r = rules(json!({"patterns": ["maple street"], "allow": ["maple street", "- birch"]}));
+    clean(&["maple _____ street"], &r);
+    found(&[&format!("maple {} street", "_".repeat(1 << 10))], &r);
+}
+
+/// Each of these took time in step with the square of its length before the two bounds.
+#[test]
+fn padding_takes_time_in_step_with_its_length() {
+    let r = rules(json!({
+        "patterns": [r"\bmaple street\b", "birch"],
+        "allow": ["maple street", "- birch"]
+    }));
+    let length = 200_000;
+    let start = std::time::Instant::now();
+    for text in [
+        format!("maple {} street", "_".repeat(length)),
+        format!("{} birch", "-".repeat(length)),
+    ] {
+        anonymize::pattern_kind(&text, &r);
+    }
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+#[test]
 fn an_edge_underscore_of_the_patterns_own_is_never_trimmed() {
     // Only patterns that can't match an underscore of their own are read without the ones Markdown puts around them.
     for source in [
@@ -223,6 +257,13 @@ fn an_edge_underscore_of_the_patterns_own_is_never_trimmed() {
         r"maple orchard\w",
         "maple orchard.",
         "maple orchard[_x]",
+        r"maple orchard\S",
+        r"maple orchard\D",
+        r"maple orchard\pP",
+        r"maple orchard\PL",
+        r"maple orchard\x5f",
+        r"maple orchard\u005f",
+        r"maple orchard\U0000005f",
     ] {
         let r = rules(json!({"patterns": [source], "allow": ["maple orchard"]}));
         found(&["maple\norchard_"], &r);
@@ -232,7 +273,7 @@ fn an_edge_underscore_of_the_patterns_own_is_never_trimmed() {
 #[test]
 fn a_placeholder_or_a_shortened_home_folder_joins_nothing() {
     let r = rules(json!({
-        "patterns": ["maple orchard", "robin"],
+        "patterns": ["maple orchard", "robin", "term 1"],
         "terms": ["Pebble Freight"]
     }));
     for (text, kept) in [

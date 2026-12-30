@@ -16,6 +16,15 @@ use std::{borrow::Cow, cell::LazyCell, ops::Range};
 const SIZE_LIMIT: usize = 10 << 20;
 const DFA_SIZE_LIMIT: usize = 2 << 20;
 
+/// An allowed phrase is at most 200 characters, so a hit much longer than one is padded with marks.
+const LONGEST_HELD: usize = 1 << 10;
+
+/// An allowed phrase as it reads in a plain copy, and its looser form.
+pub(super) struct Allow {
+    written: Option<Regex>,
+    looser: Option<Regex>,
+}
+
 pub(super) struct Looser {
     pattern: Pattern,
     /// Whether the underscores at a hit's ends can only be the ones Markdown puts around a phrase.
@@ -40,18 +49,35 @@ fn can_match_underscore(source: &str) -> bool {
             .any(|atom| source.contains(atom))
 }
 
-/// An allowed phrase as it reads in a plain copy, and its looser form.
-pub(super) fn allow(phrase: &str) -> Vec<Regex> {
-    let plain = regex::escape(&plain_copy(phrase));
-    let written = regex::RegexBuilder::new(&plain)
-        .case_insensitive(true)
-        .size_limit(SIZE_LIMIT)
-        .build()
-        .ok();
-    written
-        .into_iter()
-        .chain(compile_loose(&plain, SIZE_LIMIT, DFA_SIZE_LIMIT).regex)
-        .collect()
+impl Allow {
+    pub fn new(phrase: &str) -> Self {
+        let plain = regex::escape(&plain_copy(phrase));
+        Self {
+            written: regex::RegexBuilder::new(&plain)
+                .case_insensitive(true)
+                .size_limit(SIZE_LIMIT)
+                .build()
+                .ok(),
+            looser: compile_loose(&plain, SIZE_LIMIT, DFA_SIZE_LIMIT).regex,
+        }
+    }
+
+    fn ranges(&self, plain: &str) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        for pattern in &self.written {
+            ranges.extend(terms::matches(plain, pattern).map(|(start, end)| start..end));
+        }
+        for pattern in &self.looser {
+            // A looser match can be as long as the text, so it is not searched again from each of its characters.
+            ranges.extend(
+                pattern
+                    .find_iter(plain)
+                    .map(|hit| hit.range())
+                    .filter(|hit| terms::at_boundary(plain, hit)),
+            );
+        }
+        ranges
+    }
 }
 
 /// The lines, from 0, where a looser hit starts. `inserted` holds the anonymizer's own placeholders.
@@ -86,9 +112,10 @@ fn hits<'a>(plain: &'a str, rules: &'a Rules) -> impl Iterator<Item = usize> + '
             rules
                 .looser_allow
                 .iter()
-                .chain(BUILTIN_MASKS.iter())
-                .flat_map(|pattern| terms::matches(plain, pattern))
-                .map(|(start, end)| start..end)
+                .flat_map(|allow| allow.ranges(plain))
+                .chain(BUILTIN_MASKS.iter().flat_map(|pattern| {
+                    terms::matches(plain, pattern).map(|(start, end)| start..end)
+                }))
                 .collect(),
         )
     });
@@ -105,6 +132,7 @@ fn hits<'a>(plain: &'a str, rules: &'a Rules) -> impl Iterator<Item = usize> + '
                     }
                 },
                 |hit| allowed.holds(hit),
+                LONGEST_HELD,
             )
             .into_iter()
             .map(|hit| visible_start(plain, &hit))

@@ -67,21 +67,23 @@ impl Pattern {
     /// Revisit their character starts and ends: find_iter also skips an empty match
     /// touching the previous match. The longest match reaches outside if any does.
     pub fn reaching(&self, text: &str, allowed: &Allowed) -> Vec<Range<usize>> {
-        self.reaching_past(text, Range::clone, |hit| allowed.holds(hit))
+        self.reaching_past(text, Range::clone, |hit| allowed.holds(hit), usize::MAX)
     }
 
     /// As `reaching`, for a pattern that takes in marks around a hit. `own` is the hit without them: only that
-    /// has to be held, and no match may start in the marks but the one that starts with them.
+    /// has to be held, and no match may start in the marks but at the first of them, on either side. A hit of more than
+    /// `longest` bytes is never held: looking into it again takes time in step with the square of its length.
     pub fn reaching_past(
         &self,
         text: &str,
         own: impl Fn(&Range<usize>) -> Range<usize>,
         held: impl Fn(&Range<usize>) -> bool,
+        longest: usize,
     ) -> Vec<Range<usize>> {
         let mut hits = Vec::new();
         for hit in self.find_iter(text) {
             let inner = own(&hit);
-            if !held(&inner) {
+            if hit.len() > longest || !held(&inner) {
                 hits.push(hit);
                 continue;
             }
@@ -89,10 +91,9 @@ impl Pattern {
                 .chain(
                     text[inner.clone()]
                         .char_indices()
-                        .map(|(offset, _)| inner.start + offset)
-                        .filter(|start| *start != hit.start),
+                        .map(|(offset, _)| inner.start + offset),
                 )
-                .chain(std::iter::once(hit.end))
+                .chain([inner.end, hit.end])
             {
                 let input = Input::new(text)
                     .span(start..text.len())
