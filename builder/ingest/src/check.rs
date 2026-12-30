@@ -16,6 +16,8 @@ use voice_core::{
 pub struct Report {
     pub hits: Vec<String>,
     pub filters_differ: bool,
+    /// The filter fields with a part that is read only as it is written.
+    pub only_as_written: Vec<&'static str>,
 }
 pub const ADVICE: &str = "move member-specific filter patterns to the gitignored private.json and copy filters from crew/_template/member.json";
 fn io(path: &Path, source: std::io::Error) -> Error {
@@ -198,6 +200,7 @@ pub fn scan(folder: &Path, files: &[PathBuf], filters: &Filters) -> Result<Repor
     let mut report = Report {
         hits: vec![],
         filters_differ: false,
+        only_as_written: filters.only_as_written(),
     };
     let mut files = files.to_vec();
     files.sort();
@@ -277,6 +280,9 @@ pub fn render(report: &Report) -> String {
     if report.filters_differ {
         output.push_str(ADVICE);
         output.push('\n');
+    }
+    for field in &report.only_as_written {
+        output.push_str(&format!("Part of filters.{field} is read only as it is written, so formatting or a line wrap can hide its words.\n"));
     }
     if report.hits.is_empty() {
         output.push_str("clean\n");

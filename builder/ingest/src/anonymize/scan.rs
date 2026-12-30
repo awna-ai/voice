@@ -1,11 +1,11 @@
 //! Shared masks and scans, with one line index per scanned text.
-use super::{Rules, detect, overlap::Allowed, terms};
+use super::{Rules, detect, looser, overlap::Allowed, terms};
 use regex::Regex;
 use std::{collections::BTreeSet, ops::Range, sync::LazyLock};
 
 const PATTERN_KIND: &str = "your pattern";
 
-static BUILTIN_MASKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+pub(super) static BUILTIN_MASKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ["git@github.com", "git@gitlab.com", "git@bitbucket.org"]
         .iter()
         .map(|s| Regex::new(&format!("(?i){}", regex::escape(s))).expect("fixed mask"))
@@ -66,7 +66,7 @@ fn mask_with(
     String::from_utf8(masked).expect("space masking preserves utf8")
 }
 
-fn line_starts(text: &str) -> Vec<usize> {
+pub(super) fn line_starts(text: &str) -> Vec<usize> {
     std::iter::once(0)
         .chain(
             text.bytes()
@@ -111,6 +111,20 @@ pub(super) fn scan(
     }
     if scan_terms {
         term_findings(text, &starts, rules, lines, eof, found);
+    }
+}
+
+/// Add the person's patterns that only a looser reading finds.
+pub(super) fn looser(
+    text: &str,
+    rules: &Rules,
+    inserted: &[Range<usize>],
+    lines: &[usize],
+    eof: usize,
+    found: &mut BTreeSet<(usize, &'static str)>,
+) {
+    for index in looser::lines(text, rules, inserted) {
+        found.insert((lines.get(index).copied().unwrap_or(eof), PATTERN_KIND));
     }
 }
 
@@ -176,25 +190,35 @@ pub(super) fn kinds(text: &str, rules: &Rules) -> BTreeSet<&'static str> {
     {
         kinds.insert("accent mark");
     }
+    let given = text;
     let text = super::scrub(text);
     let masked = mask(&text, rules, &[]);
     let mut found = BTreeSet::new();
     scan(&masked, rules, &[], 1, true, &mut found);
     kinds.extend(found.into_iter().map(|(_, kind)| kind));
+    if !kinds.contains(PATTERN_KIND) && looser_match(given, &text, rules) {
+        kinds.insert(PATTERN_KIND);
+    }
     kinds
+}
+
+/// A hidden character between two words is a gap, and one inside a word is nothing, so both copies are read.
+fn looser_match(given: &str, scrubbed: &str, rules: &Rules) -> bool {
+    looser::is_match(scrubbed, rules) || (given != scrubbed && looser::is_match(given, rules))
 }
 
 pub(super) fn pattern_kind(text: &str, rules: &Rules) -> Option<&'static str> {
     if rules.patterns.is_empty() {
         return None;
     }
+    let given = text;
     let text = super::scrub(text);
     let masked = mask_with(&text, rules, &[], |_| Vec::new());
-    rules
+    let written = rules
         .patterns
         .iter()
-        .any(|pattern| pattern.is_match(&masked))
-        .then_some(PATTERN_KIND)
+        .any(|pattern| pattern.is_match(&masked));
+    (written || looser_match(given, &text, rules)).then_some(PATTERN_KIND)
 }
 
 pub(super) fn private_name(text: &str, rules: &Rules) -> bool {

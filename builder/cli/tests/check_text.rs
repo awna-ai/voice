@@ -686,6 +686,56 @@ fn own_patterns_get_every_extra_reading() {
 }
 
 #[test]
+fn a_mark_of_the_patterns_own_no_longer_hides_formatting() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("x-ray results"));
+    checked_spellings(
+        &f,
+        &[
+            ("**x**-ray results", "private\n"),
+            ("x-ray **results**", "private\n"),
+            ("x-\n> ray res-\nults", "private\n"),
+        ],
+        &["x-ray", "results"],
+    );
+    f.member(|member| member["filters"]["personal"] = json!("hidden family detail"));
+    f.private(json!({"terms": [TERM], "patterns": ["t-minus list"]}));
+    checked_spellings(
+        &f,
+        &[
+            ("**t**-minus list", "your pattern\n"),
+            ("t-\n> minus li-\nst", "your pattern\n"),
+            ("t-min\u{200b}us\u{200b}list", "your pattern\n"),
+        ],
+        &["minus", "list"],
+    );
+}
+
+#[test]
+fn the_misses_the_help_names_are_still_misses() {
+    let f = Fixture::new();
+    f.member(|member| member["filters"]["personal"] = json!("x-ray results"));
+    f.private(json!({"terms": [TERM], "patterns": ["t-minus list"]}));
+    for input in [
+        "x-ray/results",
+        "x-ray res**ult**s",
+        "x-ray<br>results",
+        "x-rayresults",
+        "t-minus/list",
+        "(202)555-0147",
+        "202/555/0147",
+    ] {
+        checked(
+            &f.run(input.as_bytes(), false),
+            input.as_bytes(),
+            0,
+            "",
+            &[],
+        );
+    }
+}
+
+#[test]
 fn own_pattern_readings_keep_hits_outside_longer_allowed_phrases() {
     let f = Fixture::new();
     f.private(json!({
@@ -752,7 +802,7 @@ fn long_help_names_simplified_copies_and_their_limits() {
         "The member's filters and Voice's other checks can still report it",
         "a simplified copy that changes the phrase",
         "or in the simplified copies of it that Voice also reads",
-        "The copies undo common formatting",
+        "The patterns allow for common formatting, and the copies undo it",
         "extra spaces, tabs and line breaks",
         "a hyphen at the end of a line",
         r"> # * _ ~ | / \ -",
@@ -762,8 +812,9 @@ fn long_help_names_simplified_copies_and_their_limits() {
         "JSON escapes",
         "A listed phrase can still be missed when several of these are combined",
         "when a mark is inside a word or beside a number",
-        "when the pattern has a mark of its own",
-        "x-ray/results and **x**-ray results are not found for the pattern x-ray results",
+        "when a slash or a bar stands where a pattern with a mark of its own has a space",
+        "x-ray/results is not found for the pattern x-ray results",
+        "A part of the personal or secret filter, or a pattern on the person's list, that Voice can't read loosely is read only as it is written",
         "A word broken without a hyphen, a different spelling or HTML between the words is not found",
         "Email addresses, keys and numbers are found only as they are normally written",
         "(202)555-0147 and 202/555/0147 are not found",

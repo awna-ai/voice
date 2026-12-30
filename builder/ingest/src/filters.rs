@@ -20,20 +20,58 @@ impl Kind {
 
 pub struct Filters {
     excluded: Regex,
-    personal: Regex,
-    secret: Regex,
-    personal_loose: Option<Regex>,
-    secret_loose: Option<Regex>,
+    personal: Filter,
+    secret: Filter,
     pasted: Vec<String>,
 }
+struct Filter {
+    raw: Regex,
+    loose: Loose,
+}
+impl Filter {
+    fn compile(key: &str, pattern: &str) -> Result<Self> {
+        Ok(Self {
+            raw: compile(key, pattern)?,
+            loose: compile_loose(pattern, 100 << 20, 32 << 20),
+        })
+    }
+    fn is_match(&self, copies: &Copies<'_>) -> bool {
+        self.raw.is_match(copies.text)
+            || copies.shown.as_ref().is_some_and(|t| self.raw.is_match(t))
+            || self
+                .loose
+                .regex
+                .as_ref()
+                .is_some_and(|p| p.is_match(&copies.plain))
+    }
+}
+
+/// A text as it stands beside the copies the filters also read. Every copy keeps the text's lines.
+struct Copies<'a> {
+    text: &'a str,
+    /// The text with its hidden characters taken out, when it has any: a number's shape, a key or an
+    /// address is only read as written, so a hidden character inside one would hide it.
+    shown: Option<String>,
+    plain: Cow<'a, str>,
+}
+impl<'a> Copies<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            shown: text
+                .contains(loose::hidden)
+                .then(|| text.replace(loose::hidden, "")),
+            plain: plain_copy(text),
+        }
+    }
+}
+
 impl Filters {
     pub fn compile(filters: &voice_core::member::Filters) -> Result<Self> {
         Ok(Self {
             excluded: compile("excluded_folders", &filters.excluded_folders)?,
-            personal: compile("personal", &filters.personal)?,
-            secret: compile("secret", &filters.secret)?,
-            personal_loose: compile_loose(&filters.personal),
-            secret_loose: compile_loose(&filters.secret),
+            personal: Filter::compile("personal", &filters.personal)?,
+            secret: Filter::compile("secret", &filters.secret)?,
             pasted: filters.pasted_prefixes.clone(),
         })
     }
@@ -43,43 +81,44 @@ impl Filters {
     pub fn pasted_prefixes(&self) -> &[String] {
         &self.pasted
     }
+    /// The fields with a part that Voice can't loosen, so it is only read as it is written.
+    pub fn only_as_written(&self) -> Vec<&'static str> {
+        [("personal", &self.personal), ("secret", &self.secret)]
+            .into_iter()
+            .filter_map(|(key, filter)| (!filter.loose.whole).then_some(key))
+            .collect()
+    }
     pub fn kind(&self, text: &str) -> Option<Kind> {
-        let plain = plain_copy(text);
-        if self.secret.is_match(text)
-            || self
-                .secret_loose
-                .as_ref()
-                .is_some_and(|p| p.is_match(&plain))
-        {
+        let copies = Copies::new(text);
+        if self.secret.is_match(&copies) {
             Some(Kind::Secret)
-        } else if self.personal.is_match(text)
-            || self
-                .personal_loose
-                .as_ref()
-                .is_some_and(|p| p.is_match(&plain))
-        {
+        } else if self.personal.is_match(&copies) {
             Some(Kind::Personal)
         } else {
             None
         }
     }
     pub fn lines(&self, text: &str) -> Vec<(usize, Kind)> {
-        let plain = plain_copy(text);
+        let copies = Copies::new(text);
         let mut found = BTreeMap::new();
-        for (kind, raw, loose) in [
-            (Kind::Personal, &self.personal, &self.personal_loose),
-            (Kind::Secret, &self.secret, &self.secret_loose),
+        for (kind, filter) in [
+            (Kind::Personal, &self.personal),
+            (Kind::Secret, &self.secret),
         ] {
-            raw_lines(&mut found, kind, raw, text);
-            if let Some(pattern) = loose {
-                loose_lines(&mut found, kind, pattern, &plain);
+            raw_lines(&mut found, kind, &filter.raw, text);
+            if let Some(shown) = &copies.shown {
+                raw_lines(&mut found, kind, &filter.raw, shown);
+            }
+            if let Some(pattern) = &filter.loose.regex {
+                loose_lines(&mut found, kind, pattern, &copies.plain);
             }
         }
         found.into_iter().collect()
     }
 }
 
-fn plain_copy(text: &str) -> Cow<'_, str> {
+/// The copy of a text that a looser pattern is made for. It keeps the text's newlines.
+pub(crate) fn plain_copy(text: &str) -> Cow<'_, str> {
     let plain = loose::plain(text);
     if plain == text {
         Cow::Borrowed(text)
@@ -88,28 +127,56 @@ fn plain_copy(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn compile_loose(pattern: &str) -> Option<Regex> {
-    fn build(pattern: &str) -> Option<Regex> {
+/// A pattern's looser form, to run on a plain copy beside the pattern as written, never instead of it.
+pub(crate) struct Loose {
+    pub regex: Option<Regex>,
+    /// False when an alternative has no looser form because Voice can't read it or it is too long.
+    pub whole: bool,
+}
+
+pub(crate) fn compile_loose(pattern: &str, size_limit: usize, dfa_size_limit: usize) -> Loose {
+    let build = |pattern: &str| {
         RegexBuilder::new(pattern)
             .case_insensitive(true)
-            .size_limit(100 * 1024 * 1024)
-            .dfa_size_limit(32 * 1024 * 1024)
+            .size_limit(size_limit)
+            .dfa_size_limit(dfa_size_limit)
             .build()
             .ok()
+    };
+    let loosened = loose::loosen(pattern);
+    let Some(joined) = loosened.joined() else {
+        return Loose {
+            regex: None,
+            whole: !loosened.unread,
+        };
+    };
+    if let Some(regex) = build(&joined) {
+        return Loose {
+            regex: Some(regex),
+            whole: !loosened.unread,
+        };
     }
-    let joined = loose::loosen(pattern)?;
-    build(&joined).or_else(|| {
-        let alternatives: Vec<_> = loose::loosen_alternatives(pattern)
+    let kept = loose::Loosened {
+        alternatives: loosened
+            .alternatives
             .into_iter()
             .filter(|part| build(part).is_some())
-            .map(|part| format!("(?:{part})"))
-            .collect();
-        if alternatives.is_empty() {
-            None
-        } else {
-            build(&alternatives.join("|"))
-        }
-    })
+            .collect(),
+        unread: true,
+    };
+    Loose {
+        regex: kept.joined().and_then(|joined| build(&joined)),
+        whole: false,
+    }
+}
+
+/// Where a looser hit's own words start: a match can begin in the marks before them.
+pub(crate) fn visible_start(plain: &str, hit: &std::ops::Range<usize>) -> usize {
+    hit.start
+        + plain[hit.clone()]
+            .char_indices()
+            .find(|&(_, c)| !" \n\r\x01>*_~`\\-".contains(c))
+            .map_or(0, |(offset, _)| offset)
 }
 
 struct LineCounter {
@@ -142,12 +209,7 @@ fn loose_lines(found: &mut BTreeMap<usize, Kind>, kind: Kind, pattern: &Regex, t
     let mut counter = LineCounter::new();
     let mut search = 0;
     while let Some(hit) = pattern.find_at(text, search) {
-        let leading = hit
-            .as_str()
-            .char_indices()
-            .find(|&(_, c)| !" \n\r\x01>*_~`\\-".contains(c))
-            .map_or(0, |(offset, _)| offset);
-        let start = hit.start() + leading;
+        let start = visible_start(text, &hit.range());
         found.insert(counter.advance(text, start), kind);
         // Do not search the same long, cross-line hit again from every line.
         if hit.as_str().contains('\n') {
@@ -207,7 +269,7 @@ mod loose_tests {
         for row in rows {
             let pattern = row["pattern"].as_str().unwrap();
             let expected = row["loose"].as_str();
-            let actual = loosen(pattern);
+            let actual = loosen(pattern).joined();
             if actual.as_deref() != expected {
                 differences.push(pattern.to_owned());
             }
@@ -229,5 +291,20 @@ mod loose_tests {
             }
         }
         assert_eq!(plain("unchanged\nwords"), "unchanged\nwords");
+    }
+
+    #[test]
+    fn a_part_too_long_for_its_looser_form_is_not_whole() {
+        use super::compile_loose;
+        for (pattern, found, whole) in [
+            ("maple orchard", true, true),
+            (r"\d{3}-\d{4}", false, true),
+            ("maple orchard|(?:birch grove){40}", true, false),
+            ("(?:birch grove){40}", false, false),
+        ] {
+            let loose = compile_loose(pattern, 1 << 18, 1 << 20);
+            assert_eq!(loose.regex.is_some(), found, "{pattern}");
+            assert_eq!(loose.whole, whole, "{pattern}");
+        }
     }
 }

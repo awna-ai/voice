@@ -38,6 +38,11 @@ impl Pattern {
             .size_limit(size_limit)
             .build()
             .map_err(|_| ())?;
+        Self::from_regex(first, case_insensitive, size_limit)
+    }
+
+    /// The regex must have been built with the same `case_insensitive`.
+    pub fn from_regex(first: Regex, case_insensitive: bool, size_limit: usize) -> Result<Self, ()> {
         let longest = meta::Regex::builder()
             .configure(
                 meta::Regex::config()
@@ -45,7 +50,7 @@ impl Pattern {
                     .match_kind(MatchKind::All),
             )
             .syntax(syntax::Config::new().case_insensitive(case_insensitive))
-            .build(source)
+            .build(first.as_str())
             .map_err(|_| ())?;
         Ok(Self { first, longest })
     }
@@ -62,15 +67,31 @@ impl Pattern {
     /// Revisit their character starts and ends: find_iter also skips an empty match
     /// touching the previous match. The longest match reaches outside if any does.
     pub fn reaching(&self, text: &str, allowed: &Allowed) -> Vec<Range<usize>> {
+        self.reaching_past(text, Range::clone, |hit| allowed.holds(hit))
+    }
+
+    /// As `reaching`, for a pattern that takes in marks around a hit. `own` is the hit without them: only that
+    /// has to be held, and no match may start in the marks but the one that starts with them.
+    pub fn reaching_past(
+        &self,
+        text: &str,
+        own: impl Fn(&Range<usize>) -> Range<usize>,
+        held: impl Fn(&Range<usize>) -> bool,
+    ) -> Vec<Range<usize>> {
         let mut hits = Vec::new();
         for hit in self.find_iter(text) {
-            if !allowed.holds(&hit) {
+            let inner = own(&hit);
+            if !held(&inner) {
                 hits.push(hit);
                 continue;
             }
-            for start in text[hit.clone()]
-                .char_indices()
-                .map(|(offset, _)| hit.start + offset)
+            for start in std::iter::once(hit.start)
+                .chain(
+                    text[inner.clone()]
+                        .char_indices()
+                        .map(|(offset, _)| inner.start + offset)
+                        .filter(|start| *start != hit.start),
+                )
                 .chain(std::iter::once(hit.end))
             {
                 let input = Input::new(text)
@@ -78,7 +99,7 @@ impl Pattern {
                     .anchored(Anchored::Yes);
                 if let Some(found) = self.longest.find(input) {
                     let range = found.range();
-                    if !allowed.holds(&range) {
+                    if !held(&own(&range)) {
                         hits.push(range);
                     }
                 }

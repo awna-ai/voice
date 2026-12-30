@@ -1,5 +1,6 @@
 //! Deterministic removal and refusal of private skill details.
 mod detect;
+mod looser;
 mod overlap;
 mod rules;
 mod scan;
@@ -170,6 +171,18 @@ fn private_home(home: &str) -> bool {
     !home.eq_ignore_ascii_case("/Users/Shared")
 }
 
+fn without_homes(text: &str) -> String {
+    HOMES
+        .replace_all(text, |cap: &regex::Captures<'_>| {
+            if private_home(&cap[0]) {
+                "~".into()
+            } else {
+                cap[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
 fn private_start(line: &str) -> bool {
     line.trim().eq_ignore_ascii_case("<!-- private -->")
 }
@@ -230,15 +243,7 @@ pub fn file(relative: &Path, bytes: &[u8], rules: &Rules, mapping: &mut Mapping)
             }
         }
     }
-    let text = HOMES
-        .replace_all(&text, |cap: &regex::Captures<'_>| {
-            if private_home(&cap[0]) {
-                "~".into()
-            } else {
-                cap[0].to_owned()
-            }
-        })
-        .into_owned();
+    let text = without_homes(&text);
     let source_eof_line = scrubbed.bytes().filter(|b| *b == b'\n').count() + 1;
     scan::scan(
         &scan::mask(&text, rules, &[]),
@@ -248,6 +253,24 @@ pub fn file(relative: &Path, bytes: &[u8], rules: &Rules, mapping: &mut Mapping)
         false,
         &mut found,
     );
+    scan::looser(&text, rules, &[], &lines, source_eof_line, &mut found);
+    if original != scrubbed {
+        // The same lines with their hidden characters: one between two words is a gap.
+        let kept: String = original
+            .split_inclusive('\n')
+            .enumerate()
+            .filter(|(index, _)| lines.binary_search(&(index + 1)).is_ok())
+            .map(|(_, line)| line)
+            .collect();
+        scan::looser(
+            &without_homes(&kept),
+            rules,
+            &[],
+            &lines,
+            source_eof_line,
+            &mut found,
+        );
+    }
     let (text, inserted) = terms::replace(&text, rules, mapping);
     scan::scan(
         &scan::mask(&text, rules, &inserted),
@@ -257,6 +280,7 @@ pub fn file(relative: &Path, bytes: &[u8], rules: &Rules, mapping: &mut Mapping)
         true,
         &mut found,
     );
+    scan::looser(&text, rules, &inserted, &lines, source_eof_line, &mut found);
     if found.is_empty() {
         FileResult::Kept(text)
     } else {

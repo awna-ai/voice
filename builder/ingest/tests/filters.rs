@@ -839,3 +839,53 @@ fn fixup4_letters_and_zero_width_hash() {
     }
     assert!(misses.is_empty(), "patterns missed: {misses:?}");
 }
+
+#[test]
+fn a_hidden_character_cannot_hide_a_number_a_key_or_an_address() {
+    let f = Filters::compile(&template()).unwrap();
+    for text in [
+        "202\u{200b}-555-0147",
+        "20\u{ad}2-555-0147",
+        "555\u{2060}-12-3456",
+        "robin\u{200b}@pebble.org",
+        "robin@peb\u{2800}ble.org",
+        "npm\u{feff}_abcdefghijklmnopqrstuvwxyz0123",
+        "-----BE\u{7}GIN",
+    ] {
+        let text = format!("clean\r\nclean\n{text}\nclean");
+        assert_eq!(f.kind(&text), Some(Kind::Secret), "{text:?}");
+        assert_eq!(f.lines(&text), [(3, Kind::Secret)], "{text:?}");
+    }
+    for text in [
+        "202\u{200b}\n555\n0147",
+        "202 and 555-0147",
+        "ro\u{200b}bin",
+    ] {
+        assert_eq!(f.kind(text), None, "{text:?}");
+        assert!(f.lines(text).is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_filter_part_with_no_looser_form_names_its_field() {
+    let mut c = template();
+    assert!(Filters::compile(&c).unwrap().only_as_written().is_empty());
+    for (part, named) in [
+        ("maple orchard", false),
+        (r"\d{3}-\d{4}", false),
+        ("(?x: maple )", true),
+        ("(?:birch|(?x: maple ))", true),
+        ("birch|[[:alpha:]--m]", false),
+    ] {
+        c.personal = format!("{}|{part}", template().personal);
+        c.secret = template().secret;
+        let f = Filters::compile(&c).unwrap();
+        assert_eq!(f.only_as_written() == ["personal"], named, "{part}");
+        // The other parts keep their looser form.
+        assert_eq!(f.kind("credit\ncard"), Some(Kind::Personal), "{part}");
+        c.personal = template().personal;
+        c.secret = format!("{}|{part}", template().secret);
+        let f = Filters::compile(&c).unwrap();
+        assert_eq!(f.only_as_written() == ["secret"], named, "{part}");
+    }
+}

@@ -101,6 +101,22 @@ fn advice_precedes_summary() {
     assert!(out.stderr.is_empty());
 }
 #[test]
+fn a_filter_read_only_as_written_is_named_and_never_shown() {
+    let f = Fixture::new();
+    fs::write(
+        f.member.parent().unwrap().join("private.json"),
+        r#"{"filters": {"personal": "(?x: maple \\s orchard )"}}"#,
+    )
+    .unwrap();
+    let out = check(&f);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "Part of filters.personal is read only as it is written, so formatting or a line wrap can hide its words.\nclean\n"
+    );
+    assert!(out.stderr.is_empty());
+}
+#[test]
 fn empty_folder_names_missing_member() {
     let f = Fixture::new();
     let out = f.run(&["privacy-check", f.home.to_str().unwrap()]);

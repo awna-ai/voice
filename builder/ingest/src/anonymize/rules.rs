@@ -1,4 +1,5 @@
 use super::{
+    looser::{self, Looser},
     overlap::Pattern,
     terms::{self, Term},
 };
@@ -17,6 +18,8 @@ pub struct Rules {
     pub(super) terms: Vec<Term>,
     pub(super) patterns: Vec<Pattern>,
     pub(super) allow: Vec<Regex>,
+    pub(super) looser: Vec<Looser>,
+    pub(super) looser_allow: Vec<Regex>,
     never_copy: Vec<String>,
     pub(super) drop_files: Vec<String>,
     projects: Vec<PathBuf>,
@@ -42,6 +45,8 @@ impl Rules {
             terms: vec![],
             patterns: vec![],
             allow: vec![],
+            looser: vec![],
+            looser_allow: vec![],
             never_copy: vec![],
             drop_files: vec![],
             projects: vec![],
@@ -130,6 +135,7 @@ impl Rules {
                         rules
                             .patterns
                             .push(Pattern::new(s, true, 1 << 20).map_err(|_| error())?);
+                        rules.looser.extend(Looser::new(s));
                     }
                     "allow" => {
                         if !valid_literal(s, 3) {
@@ -144,6 +150,7 @@ impl Rules {
                                 .build()
                                 .map_err(|_| bad(format!("{at} is too complex to search for")))?,
                         );
+                        rules.looser_allow.extend(looser::allow(s));
                     }
                     "never_copy" => {
                         if s.is_empty()

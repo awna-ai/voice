@@ -94,12 +94,8 @@ fn filter_kind(text: &str, filter: &Filters) -> Option<&'static str> {
     }
 }
 
-// Only filters and the person's patterns read this copy; joining lines joins unrelated numbers.
-fn single_spaced(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-// Only filters and the person's patterns read this copy. Keep number separators unchanged.
+// Only filters and the person's patterns read this copy. Their looser forms don't cross a slash, a bar or
+// the mark of a comment, a heading or a list item; this copy does. Keep number separators unchanged.
 fn filter_reading(text: &str) -> String {
     static SEPARATORS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\s>#*_~`|/\\-]+").expect("fixed filter separators"));
@@ -117,7 +113,8 @@ fn filter_reading(text: &str) -> String {
         .into_owned()
 }
 
-// Take off markup while keeping a filter or pattern's own #, hyphen, slash and inner underscore.
+// Take off markup while keeping a filter or pattern's own #, hyphen, slash and inner underscore, and make
+// every run of white space one space: a number's shape has no looser form to do either.
 fn undecorated(text: &str) -> String {
     static MARKUP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[*`~|>_]").expect("fixed markup marks"));
@@ -134,7 +131,7 @@ fn undecorated(text: &str) -> String {
             " "
         }
     });
-    single_spaced(&undecorated)
+    undecorated.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn plain_marks(text: &str) -> String {
@@ -224,7 +221,6 @@ pub fn shared_text_findings(text: &str, filters: &Filters, rules: &Rules) -> Vec
         found.extend(text_findings(&value));
         found.extend(voice_ingest::anonymize::text_kinds(&value, rules));
         found.extend(filter_kind(&value, filters));
-        readings.insert(single_spaced(&value));
         readings.insert(filter_reading(&value));
         readings.insert(undecorated(&value));
     }

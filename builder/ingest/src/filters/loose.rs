@@ -4,6 +4,13 @@ const MARK_WRAP: &str = r"(?:[ \x01]*[\n\r][ >\x01]*)?";
 const GAP: &str = r"(?:[*_~`\\\x01]*(?:[ \x01-][ \x01*_~`\\-]*(?:[\n\r][ >\x01]*)?|[\n\r][ >\x01]*)[*_~`\\\x01]*)";
 const INLINE_GAP: &str = r"(?:[*_~`\\\x01]*[ \x01-][ \x01*_~`\\-]*[*_~`\\\x01]*)";
 
+/// A character with nothing to see. Line breaks and tabs are not hidden.
+pub(super) fn hidden(c: char) -> bool {
+    crate::anonymize::invisible(c)
+        || matches!(c, '\u{2800}' | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0080}'..='\u{e00ff}')
+        || (c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}'))
+}
+
 pub(super) fn plain(text: &str) -> String {
     let mut chars = text.chars().peekable();
     let mut output = String::with_capacity(text.len());
@@ -12,12 +19,7 @@ pub(super) fn plain(text: &str) -> String {
             '\r' if chars.peek() == Some(&'\n') => continue,
             '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => '\r',
             '\n' => '\n',
-            c if crate::anonymize::invisible(c)
-                || matches!(c, '\u{2800}' | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0080}'..='\u{e00ff}')
-                || (c.is_control() && c != '\t') =>
-            {
-                '\x01'
-            }
+            c if hidden(c) => '\x01',
             c if c.is_whitespace() => ' ',
             '\u{2018}' | '\u{2019}' | '\u{2bc}' => '\'',
             '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
@@ -29,24 +31,34 @@ pub(super) fn plain(text: &str) -> String {
     output
 }
 
-pub(super) fn loosen(pattern: &str) -> Option<String> {
-    let alternatives = loosen_alternatives(pattern);
-    match alternatives.as_slice() {
-        [] => None,
-        [only] => Some(only.clone()),
-        _ => Some(
-            alternatives
-                .iter()
-                .map(|part| format!("(?:{part})"))
-                .collect::<Vec<_>>()
-                .join("|"),
-        ),
+/// The looser alternatives of a pattern, and whether every one of its alternatives could be read.
+#[derive(Default)]
+pub(super) struct Loosened {
+    pub alternatives: Vec<String>,
+    /// An alternative this tokenizer doesn't know. One that is left as written on purpose, such as a
+    /// number's shape, is not one of these.
+    pub unread: bool,
+}
+impl Loosened {
+    pub fn joined(&self) -> Option<String> {
+        match self.alternatives.as_slice() {
+            [] => None,
+            [only] => Some(only.clone()),
+            parts => Some(
+                parts
+                    .iter()
+                    .map(|part| format!("(?:{part})"))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            ),
+        }
     }
 }
 
-pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
-    fn collect(pattern: &str, depth: usize, output: &mut Vec<String>) {
+pub(super) fn loosen(pattern: &str) -> Loosened {
+    fn collect(pattern: &str, depth: usize, output: &mut Loosened) {
         if depth > 128 {
+            output.unread = true;
             return;
         }
         let mut scanner = Parser {
@@ -65,6 +77,7 @@ pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
                 }
                 '[' => {
                     if scanner.class().is_none() {
+                        output.unread = true;
                         return;
                     }
                 }
@@ -100,6 +113,7 @@ pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
                 }
                 ')' => {
                     if nesting == 0 {
+                        output.unread = true;
                         return;
                     }
                     nesting -= 1;
@@ -115,6 +129,7 @@ pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
             }
         }
         if nesting != 0 {
+            output.unread = true;
             return;
         }
         parts.push(&pattern[start..]);
@@ -134,20 +149,25 @@ pub(super) fn loosen_alternatives(pattern: &str) -> Vec<String> {
             text: pattern,
             offset: 0,
         };
-        if let Some(branches) = parser.branches(0)
-            && parser.offset == pattern.len()
-            && branches
-                .iter()
-                .any(|b| !b.iter().any(|p| p.has_other) || requires_letter(b))
+        let Some(branches) = parser
+            .branches(0)
+            .filter(|_| parser.offset == pattern.len())
+        else {
+            output.unread = true;
+            return;
+        };
+        if branches
+            .iter()
+            .any(|b| !b.iter().any(|p| p.has_other) || requires_letter(b))
         {
             let mut changed = false;
             let printed = print(&branches, false, None, &mut changed);
             if changed {
-                output.push(printed);
+                output.alternatives.push(printed);
             }
         }
     }
-    let mut output = Vec::new();
+    let mut output = Loosened::default();
     collect(pattern, 0, &mut output);
     output
 }
