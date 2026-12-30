@@ -4,10 +4,11 @@ The Python half of builder/ingest/src/filters.rs and filters/loose.rs. A filter 
 written on the raw text, and a looser pattern made from it runs on a plain copy, so the phrase is found over a line
 wrap, in bold or with a hidden character inside. A finding from either counts.
 
-`loosen` gives the same looser pattern as Rust: one table of examples holds both (builder/ingest/tests/fixtures/
-loose_patterns.json). Python doesn't run that pattern as it is: its engine backtracks, and a search takes about 4 seconds
-over 1,000 hidden characters and eight times that for each doubling. `Filter` prints the same pattern from FAST, whose
-pieces take the same text in one way only and have a bound, and `_plain` shortens a long run of one character.
+`loosen` gives the same looser pattern as Rust, and one table of examples holds both
+(builder/ingest/tests/fixtures/loose_patterns.json). Python doesn't run that pattern as it is: its engine backtracks,
+and a search takes about 4 seconds over 1,000 hidden characters and eight times that for each doubling. `Filter` prints
+it from FAST instead. Those pieces have a bound and take a text in one way only, and `_plain` shortens a long run of
+one character. The gap for a repeated class is a little wider than Rust's.
 
 Nothing here prints a filter or a matched word.
 """
@@ -51,13 +52,18 @@ def plain(text):
 class Junk:
     """The pieces the looser pattern puts between a phrase's characters."""
 
-    def __init__(self, *, word, mark, mark_wrap, gap, inline_gap, repeat):
+    def __init__(self, *, word, mark, mark_wrap, gap, inline_gap, class_gap):
         self.word = word              # inside a word: hidden characters, or a hyphen or a hidden character at a wrap
         self.mark = mark              # beside a mark: formatting
         self.mark_wrap = mark_wrap    # after a mark that follows a word: a line wrap too (always after `mark`)
         self.gap = gap                # for a space: spaces, formatting and at most one line break
         self.inline_gap = inline_gap  # the same without the line break
-        self.repeat = repeat          # how often a gap's own class may repeat beside a gap
+        self.class_gap = class_gap    # for a repeated class that names marks of its own, such as [. ]+
+
+
+def _shared_class_gap(name, inline):
+    gap = SHARED.inline_gap if inline else SHARED.gap
+    return f"(?:{name}*{gap}{name}*|{name}+)"
 
 
 # Word for word the pieces of filters/loose.rs. The shared table is written with these.
@@ -67,11 +73,12 @@ SHARED = Junk(
     mark_wrap=r"(?:[ \x01]*[\n\r][ >\x01]*)?",
     gap=r"(?:[*_~`\\\x01]*(?:[ \x01-][ \x01*_~`\\-]*(?:[\n\r][ >\x01]*)?|[\n\r][ >\x01]*)[*_~`\\\x01]*)",
     inline_gap=r"(?:[*_~`\\\x01]*[ \x01-][ \x01*_~`\\-]*[*_~`\\\x01]*)",
-    repeat="*")
+    class_gap=_shared_class_gap)
 
-RUN = 32      # a longer run of one junk character is cut to this many: it can only repeat a piece already repeated
-SPAN = 128    # characters of mixed junk a piece crosses on one line
-WRAPS = 16    # line wraps one place inside a word may hold
+RUN = 8       # a longer run of one junk character is cut to this many; the filter as written still reads it whole
+SPAN = 32     # characters of mixed junk a piece crosses on one line, once runs are cut
+WRAPS = 16    # line wraps one place inside a word may hold after its first
+CLASS_WRAPS = 3  # line breaks a gap crosses when its own class names one, such as [\s.]+
 
 
 def _fast():
@@ -85,11 +92,31 @@ def _fast():
         mark_wrap=rf"(?:(?: [ \x01]{span})?{body})?",
         gap=rf"(?:[*_~`\\]{span}(?:[ \x01-][ \x01*_~`\\-]{span}{wrap}?|{wrap}))",
         inline_gap=rf"(?:[*_~`\\]{span}[ \x01-][ \x01*_~`\\-]{span})",
-        repeat=span)
+        class_gap=_fast_class_gap)
+
+
+def _fast_class_gap(name, inline):
+    """A gap that may also hold its class's own marks, anywhere in it: a little wider than Rust's, never narrower."""
+    own, below, wraps = "", "", 0 if inline else 1
+    for item in re.findall(r"\\.|.", name[1:-1], re.S):
+        if item in (r"\s", r"\n", r"\r", "\n", "\r"):
+            wraps = CLASS_WRAPS
+        if item == r"\s" or item[-1] == " ":
+            below += " "
+        elif item[-1] == "-":
+            below += r"\-"
+        elif item[-1] in EXTRA_MARKS:
+            own += re.escape(item[-1])
+    span = f"{{0,{SPAN}}}"
+    either = rf"[ \x01*_~`\\{own}-]"
+    # Below a line break a hyphen starts a list item, so it counts only when the class names it.
+    wrap = rf"(?:[\n\r][ >\x01]{span}(?:(?![ >\x01])[\x01*_~`\\{own}{below}]{{1,{SPAN}}})?){{1,{wraps}}}"
+    gap = rf"[ \x01-]{either}{span}" + (f"(?:{wrap})?|{wrap}" if wraps else "")
+    return rf"(?:[*_~`\\{own}]{span}(?:{gap})|[{own}]{{1,{SPAN}}})"
 
 
 FAST = _fast()
-LONG_RUN = re.compile(rf"([ >\x01*_~`\\-])\1{{{RUN},}}")
+LONG_RUN = re.compile(rf"([ >\x01*_~`\\.,:/|#-])\1{{{RUN},}}")
 
 
 @functools.lru_cache(maxsize=2)
@@ -511,8 +538,7 @@ class _Printer:
     def gap(self, piece, inline):
         pattern = self.junk.inline_gap if inline else self.junk.gap
         if piece.extra:
-            repeat = self.junk.repeat
-            pattern = (f"(?:{piece.text}{repeat}{pattern}{piece.text}{repeat}|{piece.text}+)" if piece.quantifier
+            pattern = (self.junk.class_gap(piece.text, inline) if piece.quantifier
                        else f"(?:{piece.text}|{pattern})")
         return f"(?:{pattern})?" if _allows_none(piece.quantifier) else pattern
 

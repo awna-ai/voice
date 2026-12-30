@@ -1017,9 +1017,15 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
 - **Python never runs that pattern as it is.** Its engine backtracks: a search took 4 seconds over 1,000 hidden characters, and
   eight times that for each doubling. So the junk between a phrase's characters is printed from pieces that take the same
   text in one way only, and a test compares the two on every short text.
-- **The junk has a bound, which Rust's doesn't:** 128 characters of mixed junk on each side of a line break, and 16 line wraps
-  in one place inside a word. A run of one character has none, because it is shortened first. Past the bound only Rust finds
-  the phrase, so the privacy check still refuses it.
-- **The core file check reads whole files too.** It went line by line, so a phrase over a line break was on no line.
-- **What a filter as written costs is unchanged.** The template's own email shape takes about 15 seconds on 64 KiB of hyphens in Python,
-  before this and after it.
+- **The junk has a bound, which Rust's doesn't:** 32 characters of mixed junk on each side of a line break, and 17 line wraps in
+  one place inside a word. A run of one junk character is cut to 8 first. Past the bound only Rust's check finds the phrase.
+- **A repeated class of separators (`[. ]+`) gets a slightly wider gap than Rust's:** its own marks may stand anywhere in the gap,
+  and a class that names a line break crosses at most three. In Python, Rust's form of
+  a class repeated twice ran past 30 seconds on an 88-character message.
+- **The core file check reads whole files too.** It went line by line, so a phrase over a line break was on no line. A filter that
+  starts with `\s+` is slow there: seconds on a file of 20,000 blank lines.
+- **What a filter as written costs is its author's.** The template's own email shape takes about 15 seconds on 64 KiB of hyphens
+  in Python, before this and after it. ` .* ` between two words is slow in the looser reading as well, on one long line of marks.
+- **Known differences from Rust, in the looser reading only:** a filter that counts more than 8 of one mark (`-{40}`); vowel marks of
+  scripts such as Thai, Hebrew and Arabic, which Python's tables class otherwise (Latin and Devanagari agree); and in the core
+  check, a phrase with U+001C to U+001E inside a word. A part Python can't loosen, such as `(?x)`, runs only as written.

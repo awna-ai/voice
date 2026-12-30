@@ -192,6 +192,9 @@ map_path() {
     builder/api/src/roles.rs) pick voice-api; screens=true ;;
     # The Python read-fence probe checks parity with core's deny list.
     builder/core/src/deny.rs) pick voice-core; python_picked+='read_fence_probe ' ;;
+    # The Python filters are held to Rust's hidden characters and to the shared table of looser patterns.
+    builder/ingest/src/anonymize.rs|builder/ingest/src/filters/loose.rs|builder/ingest/tests/fixtures/loose_patterns.json)
+      pick voice-ingest; python_picked+='crew_filters ' ;;
     # Both voice-grow and the Python spec suite read the golden files.
     builder/grow/tests/golden/*) pick voice-grow; python_picked+='growth_loop_spec ' ;;
     # The Mac installer, Radio fetch and build tests read the shipped installer files.

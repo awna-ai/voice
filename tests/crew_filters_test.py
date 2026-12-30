@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
@@ -49,7 +50,9 @@ FOUND += [
     ("robin's notes", "robin’s notes"), ("robin’s notes", "robin's\nnotes"), (r"\bmy doctor\b", "_my doctor_"),
     ("x–ray", "x-**ray**"), ("my(?: old)? orchard", "my **old** orchard"), ("[^]]maple orchard", "xmaple\norchard"),
     ("maple[. ]+orchard", "maple. **orchard**"), ("maple[. ]{1,3}orchard", "maple. **orchard**"),
-    ("maple[/ ]+orchard", "maple/ **orchard**"), ("credit[ _-]card number", "credit_card\nnumber"),
+    ("maple[/ ]+orchard", "maple/ **orchard**"),
+    ("maple[. ]+orchard", "**maple** " + ". " * 9 + "." * 200 + " **orchard**"),
+    (r"maple[\s.]+orchard", "**maple**.\n\n> orchard"), ("credit[ _-]card number", "credit_card\nnumber"),
     ("maple[ *]orchard day", "maple*orchard\nday"), ("plan 9 2024 budget", "plan 9\n2024 budget"),
     (r"participant #?\d+", "participant\n4"), (r"participant #?\d+", "participant **#4**"),
     ("room #?4 key", "room\n4 key"), ("maple ?(?:#4|day)", "maple\nday"), ("a (?:#4|)$", "a\n"),
@@ -62,7 +65,11 @@ CLEAN = [
     ("maple orchard", "maple big orchard"), ("maple orchard", "maples orchard"), ("maple orchard", "maple\n\norchard"),
     (r"\bmy_?doctor\b", "my_doctor_name"), (r"\btoken\b", "token_count"), (r"\d{3}[-. ]\d{4}", "123/**4567"),
     ("a[ -/]b", "a’b"), ("-----BEGIN", "-----\nBegin by installing"), ("-----BEGIN", "|-----|Begin|"),
-    ("room #?4 key", "room\n#4 key"), ("maple ?(?:#4|day)", "maple\n#4"), (r"maple \B#4", "maple\n#4"),
+    ("room #?4 key", "room\n#4 key"), ("maple ?(?:#4|day)", "maple\n#4"),
+    ("maple[. ]+orchard", "maple_orchard"), ("maple[. ]+orchard", "maple.\n\norchard"),
+    ("maple[. ]+orchard", "maple > orchard"),
+    ("maple[. ]+orchard", "maple\n- orchard"),
+    ("maple[. ]?#4", "maple.\n#4"), (r"maple \B#4", "maple\n#4"),
     (r"\b123 \d{4}\b", "123\t4567"),
     (r"(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}", "512\t640\t1024")]
 TEMPLATE_CLEAN = [
@@ -176,6 +183,10 @@ class LooserPattern(unittest.TestCase):
         ranges = source.split("const INVISIBLE", 1)[1].split("];", 1)[0]
         self.assertEqual(filters.INVISIBLE, tuple(
             (int(low, 16), int(high, 16)) for low, high in re.findall(r"\((0x[0-9a-f]+), (0x[0-9a-f]+)\)", ranges)))
+        source = (REPO / "builder/ingest/src/filters/loose.rs").read_text()
+        ranges = source.split("matches!(c, '\\u{2800}'", 1)[1].split(")", 1)[0]
+        self.assertEqual(filters.ALSO_HIDDEN, ((0x2800, 0x2800), *(
+            (int(low, 16), int(high, 16)) for low, high in re.findall(r"u\{(\w+)\}'\.\.='\\u\{(\w+)\}", ranges))))
 
     def test_the_plain_copy(self):
         text = "a\r\nb\rc\x0bd\x0ce\x85f\u2028g\u2029\n\t\u00a0‘’ʼ‐‑‒–—―−！Ａｚ９"
@@ -183,6 +194,9 @@ class LooserPattern(unittest.TestCase):
         for hidden in "\x00\x01\x1b\x1c\x7f\x9f\u00ad\u200b\u2800\ufff9\U0001bca3\U000e0080\U000e01ef":
             self.assertEqual(filters.plain(hidden), filters.HIDDEN, ascii(hidden))
         self.assertEqual(filters.plain("unchanged\nwords é 語"), "unchanged\nwords é 語")
+
+    def test_a_long_run_is_cut_and_a_short_one_is_not(self):
+        self.assertEqual(filters._plain("a" + "-" * 40 + "b--\n\n" + "c" * 40), "a--------b--\n\n" + "c" * 40)
 
     def test_the_fast_pieces_accept_what_the_shared_pieces_accept(self):
         fast, shared = filters.FAST, filters.SHARED
@@ -196,7 +210,7 @@ class LooserPattern(unittest.TestCase):
     def test_the_fast_pattern_finds_what_the_shared_pattern_finds(self):
         pick = random.Random(0x91b)
         patterns = ["ab", "a b", "a  b", "a-b", "a(?: b)? a", "a(?:b?)a", r"\bab\b", "a[. ]+b", "a #?4", "a (?:#4|b)",
-                    "a(?:b|)-b", "(?:ab)+ b", "ab a|-a"]
+                    "a(?:b|)-b", "(?:ab)+ b", "ab a|-a", r"a[\s.]?[-. ]*b"]
         pairs = []
         for pattern in patterns:
             fast = filters.Filter(pattern)._looser()
@@ -207,6 +221,8 @@ class LooserPattern(unittest.TestCase):
             for pattern, fast, shared in pairs:
                 expected = shared.search(text) is not None
                 found += expected
+                if "[" in pattern and not expected:
+                    continue  # a class's own marks may stand anywhere in Python's gap, so it finds a little more
                 self.assertEqual((fast.search(text) is not None, filters._loose_lines(fast, text)),
                                  (expected, filters._loose_lines(shared, text)), (pattern, text))
         self.assertGreater(found, 2000)
@@ -215,11 +231,13 @@ class LooserPattern(unittest.TestCase):
         pick = random.Random(0x91b)
         words = ["maple orchard", "maple\norchard", "orchard\nmaple", "mydoctor", "my_doctor", "123-4567", "c# lessons",
                  "x-ray results", "password", "token", "my doctor", "participant 9", "Order 1234\n5678 trees", "clean",
-                 "**maple** orchard", "account number", "TOKEN", "-----BEGIN", "~" * 90]
+                 "**maple** orchard", "account number", "TOKEN", "-----BEGIN", "~" * 90,
+                 "maple\torchard"]
         texts = ["".join(pick.choice(words) + pick.choice("\n ") for _ in range(8)) for _ in range(500)]
         for pattern in (TEMPLATE["personal"], TEMPLATE["secret"], "maple orchard", r"\bmy_?doctor\b", "passw(or)?d",
                         r"\d{3}[-. ]\d{4}", "(?x) my doctor", r"maple\norchard|orchard\nmaple", "(?s)maple.*orchard",
-                        "~{80}", "(?=maple)maple orchard"):
+                        "~{80}", r"maple\torchard",
+                        "(?=maple)maple orchard"):
             written, both = re.compile(pattern, re.I), filters.Filter(pattern)
             for text in texts:
                 lines = {text.count("\n", 0, match.start()) + 1 for match in written.finditer(text)}
@@ -234,8 +252,17 @@ class LooserPattern(unittest.TestCase):
         joined = filters.Filter("(?:maple orchard)|(?:(?=x)x y)")
         self.assertEqual(joined.lines("maple\norchard x\ny x y"), {1, 3})
 
+    def test_a_looser_alternative_python_refuses_leaves_the_others(self):
+        for parts, found in ((["maple", "(bad"], {1}), (["(bad"], set())):
+            with patch.object(filters, "loosen_alternatives", return_value=parts):
+                self.assertEqual(filters.Filter("never this").lines("maple"), found)
+
     def test_a_vowel_sign_is_part_of_its_word(self):
         self.assertIn(filters.SHARED.word + "\u0941", filters.loosen("\u0915\u0941\u0932"))
+
+    def test_a_match_that_starts_in_a_gap_is_on_its_phrases_line(self):
+        self.assertEqual(filters.Filter(r"\s+maple orchard").lines("clean\nmaple\norchard"), {2})
+        self.assertEqual(filters.Filter(r"\s+").lines("\n"), {1})
 
     def test_a_long_match_is_not_searched_again_from_each_of_its_lines(self):
         self.assertEqual(filters.Filter("(?s)maple.*orchard").lines("maple\n" * 8192 + "orchard"), {1})
@@ -246,9 +273,12 @@ class LooserPattern(unittest.TestCase):
             return (start + unit * 65536)[:65536]
         texts = [fill("maple", unit) for unit in ("-", "*", "\u200b", " ", "\u200b-", "* -\u200b_", "\u200b\n", "-\n",
                                                   "\u200b\u200b \n", ". ", "> \u200b", "_ ")]
-        texts.append(fill("", "maple" + "* -" * 50))
+        texts += [fill("", "maple" + unit * 40) for unit in ("* -", "- ", "- \n", ".- _")]
         for pattern in ("maple orchard", "maple  orchard", "maple(?: big)? orchard", "maple(?:b|)orchard", "-----BEGIN",
-                        "maple[. ]+orchard", r"\bmaple -? ?orchard"):
+                        "maple[. ]+orchard", r"\bmaple -? ?orchard", "maple[-_. ]?[-_. ]?orchard",
+                        r"maple[\s.]*[\s,]*orchard", r"maple[\s_.-]*orchard", "maple - - orchard",
+                        "maple[ _-]*(?:number|no)?[ _-]*:?[ _-]*orchard", "maple[ ._-]*(?:big)?[ ._-]*orchard",
+                        "maple[ _-]+[ ._]+orchard"):
             # Only the looser reading: what a filter as written costs is its author's.
             looser = filters.Filter(pattern)._looser()
             for text in texts:
