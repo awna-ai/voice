@@ -382,13 +382,13 @@ fn nothing_found_as_written_is_lost_in_generated_texts() {
         seed ^= seed << 17;
         (seed % bound as u64) as usize
     };
+    let allowed = regex::Regex::new("(?i)maple orchard").unwrap();
     let mut hits = 0;
     for source in sources {
         let raw = regex::RegexBuilder::new(source)
             .case_insensitive(true)
             .build()
             .unwrap();
-        let allowed = regex::Regex::new("(?i)maple orchard").unwrap();
         let r = rules(json!({"patterns": [source], "allow": ["maple orchard"]}));
         for _ in 0..1_000 {
             let text: String = (0..3 + next(9)).map(|_| words[next(words.len())]).collect();
