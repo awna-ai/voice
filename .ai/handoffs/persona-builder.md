@@ -108,6 +108,45 @@ One record per slice, newest first. Paraphrase only; no real person.
   `VOICE_TEST_HOLDING_CHILD` set by hand makes the two tests fork inside the whole suite.
 - **Not verified:** Linux, where the same unlock is documented but was not run.
 
+## VF91c: the person's own patterns are found past formatting and line wraps (2026-12-28, lane: V9)
+
+- **What:** a pattern in the person's list, such as `maple orchard`, is also found over a line wrap, in bold, or with a hidden
+  character in it. VF91a's looser pattern runs beside the pattern as written (`anonymize/looser.rs`) in `voice anonymize`, the skill copy and its
+  file names, and `voice check-text`. An allowed phrase quiets a looser hit only when one phrase holds all of it (VF92's rule).
+- **`voice check-text` keeps its three copies.** The card asked to drop those no longer needed. None can go; the reasons are in
+  `.ai/DECISIONS.md`. The first build dropped the one with single spaces with every test green, and both reviewers found what it lost:
+  `ref > \d{4}` in `ref >  1234`. It is back, with a test.
+- **Two gaps found on the way and closed:** a hidden character inside a number, a key or an email address hid it from the
+  member's filters; and a filter part Voice can't loosen was silent, so the privacy check now names its field.
+- **Who:** Teo's runner 5, run `awna-work/2026-12-28T194508-0500-r5`. Claude wrote it: Codex does not start on Teo.
+- **Commits:** the change, fix-ups 1 and 2, the docs, fix-up 3 (tests and wording), this record.
+- **Red, then green:** 8 of the 12 tests in `anonymize_looser.rs` failed before the pattern half was built; two of those 8 were mistakes
+  in the tests. The filter half was built before its tests ran, so its proof is the mutants.
+- **Mutants:** 36, all killed. They ran grouped in one gate call, on fix-up 2's code. An earlier round on fix-up 1 left four alive; fix-ups 2 and 3 added
+  the tests that kill them.
+- **Run on the final code:** `ci-local.sh --tier touched` was started on the final code and did not finish before the run ended. Green so far: its
+  first steps, all the tests of `voice-agent`, `voice-api` and `voice-cli` with the subscription feature, and most of `voice-cli` again.
+  Not reached: that pass's other crates (`voice-ingest`, `voice-panel-runner` and the rest) and clippy. On fix-up 1, `voice-ingest`'s lib, `filters`,
+  `anonymize_looser` and `anonymize_overlap` tests passed, and clippy failed on two loops, which fix-up 2 rewrites.
+- **Security review** (Sonnet, on the change, 14 files, +910 -112): one high (the dropped copy, above) and one medium (two loops that took time in
+  step with the square of a padded phrase), both fixed in fix-up 1. **Second** (Sonnet, on fix-up 1, 7 files, +143 -36): nothing critical, high or
+  medium.
+- **Accepted lows:** 500 patterns of 1,000 bytes cost about 1.35 GB and 321 seconds to read in a debug build, and the list is the
+  person's own. A pattern with an open end of its own (`maple(?:.*grove)?`) still takes time in step with the square of a long line, as it
+  did on main.
+- **Verifier** (Fable, on the change): FAIL, on the dropped copy and on a match that starts at an underscore after an allowed phrase. Both fixed.
+- **Verifier, repeat** (Opus, on fix-up 1): PASS-WITH-SHOULD-FIX. A pattern with `\B` could still start between two underscores; fix-up 2
+  looks from every character.
+- **Verifier, third** (Opus, on fix-up 2 and the docs): PASS-WITH-SHOULD-FIX. Two tests did not pin what they name and two
+  sentences were wrong; fixed in fix-up 3, which changes no code but a comment.
+- **Reports more than before, on purpose:** `**maple street**` with the pattern `maple street,?` and `maple street` allowed; and `maple ~ orchard`,
+  which is what is left of a home folder between two words of a pattern.
+- **Time** (release build of the first version, 64 KiB through the shared-text check): prose 29 ms with no patterns, 34 ms with 20, 137 ms with 500; a text of
+  hidden characters 451 to 635 ms. Reading 20 patterns takes 11 ms, 500 takes 245 ms.
+- **Not verified:** the full `ci-local.sh`, which the land runs; Linux; a real person's list.
+- **For VF91b:** Python's half should also read each filter as written on a copy with the hidden characters taken out.
+- **Skills:** ✅ tdd-skill, security-and-hardening, project-config; ⚠️ code-quality, source-driven-development and plain-language not loaded.
+
 ## VF97: the updater's agent starts a copy that green keeps current (2026-12-28, lane: V9)
 
 - **What:** the LaunchAgent starts `~/.local/state/voice/update/starter.sh`, not the main checkout's script, which nothing updates.
