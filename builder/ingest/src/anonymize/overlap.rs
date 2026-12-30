@@ -63,6 +63,13 @@ impl Pattern {
         self.first.is_match(text)
     }
 
+    pub fn longest_at(&self, text: &str, start: usize) -> Option<Range<usize>> {
+        let input = Input::new(text)
+            .span(start..text.len())
+            .anchored(Anchored::Yes);
+        self.longest.find(input).map(|found| found.range())
+    }
+
     /// Only held hits are looked into again: every other hit is returned as it is.
     /// Revisit their character starts and ends: find_iter also skips an empty match
     /// touching the previous match. The longest match reaches outside if any does.
@@ -91,15 +98,10 @@ impl Pattern {
                 .map(|(offset, _)| hit.start + offset)
                 .chain([hit.end])
             {
-                let input = Input::new(text)
-                    .span(start..text.len())
-                    .anchored(Anchored::Yes);
-                if let Some(found) = self.longest.find(input) {
-                    let range = found.range();
-                    if !held(&own(&range)) {
-                        hits.push(range);
-                    }
-                }
+                hits.extend(
+                    self.longest_at(text, start)
+                        .filter(|found| !held(&own(found))),
+                );
             }
         }
         hits

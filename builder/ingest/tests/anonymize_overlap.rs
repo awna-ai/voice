@@ -153,6 +153,54 @@ fn exempt_email_does_not_hide_real_email() {
 }
 
 #[test]
+fn a_reserved_email_does_not_hide_a_real_one_that_starts_in_its_domain() {
+    let real = format!("@{}.{}", "c", "co");
+    let r = rules(json!({}));
+    for text in [
+        format!("z@w.test{real}"),
+        format!("a@example.com{real}"),
+        format!("a@example.com+x{real}"),
+        format!("a@example.com.{real}"),
+        format!("a@b.test@d.invalid{real}"),
+    ] {
+        file(&text, &r, "email");
+        kinds(&text, &r, "email");
+        file_kind(&format!("public\nnotes\n{text}"), &r, "email", 3);
+    }
+}
+
+#[test]
+fn an_allowed_phrase_leaves_the_real_email_behind_a_reserved_one() {
+    let text = format!("z@w.test@{}.{}", "c", "co");
+    for allowed in ["z@w", "z@w.test", "z@w.test@c", "test@c"] {
+        let r = rules(json!({"allow": [allowed]}));
+        file(&text, &r, "email");
+        kinds(&text, &r, "email");
+    }
+    clean(&text, &rules(json!({"allow": [text]})));
+
+    let text = format!("z@-w.test@{}.{}", "c", "co");
+    let r = rules(json!({"allow": [&text[3..]]}));
+    file(&text, &r, "email");
+    kinds(&text, &r, "email");
+}
+
+#[test]
+fn what_a_check_skips_stays_clean_alone() {
+    let r = rules(json!({}));
+    for text in [
+        "a@example.com",
+        "a.b+c@example.org, d@w.test; e@f.localhost",
+        "a@b.test@d.invalid",
+        "a@example.com@",
+        "SHA-256 and UTF-8-16",
+        "notes.local.example.com",
+    ] {
+        clean(text, &r);
+    }
+}
+
+#[test]
 fn unbounded_term_overlaps_itself() {
     // The x at either end defeats bounded searches. find_iter returns only the first
     // ana[separator]ana, held by the allow, and skips the second starting in its middle.

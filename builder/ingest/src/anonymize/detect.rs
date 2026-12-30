@@ -57,11 +57,27 @@ fn counts(kind: &str, text: &str, hit: &Range<usize>) -> bool {
     true
 }
 
+/// The hit itself, or the one a skipped email hides: `a@example.com@…` holds a second address
+/// that starts in the first one's domain. The other kinds hide none (the tests try every start).
+/// Every start before the `@` reads the same domain, and the one after it reaches as far as any later one.
+fn counted(kind: &str, pattern: &Pattern, text: &str, hit: Range<usize>) -> Option<Range<usize>> {
+    if counts(kind, text, &hit) {
+        return Some(hit);
+    }
+    if kind != "email" {
+        return None;
+    }
+    let domain = hit.start + text[hit].find('@')? + 1;
+    pattern
+        .longest_at(text, domain)
+        .filter(|hidden| counts(kind, text, hidden))
+}
+
 pub(super) fn find(text: &str) -> impl Iterator<Item = (Range<usize>, &'static str)> + '_ {
     DETECTORS.iter().flat_map(move |(kind, pattern)| {
         pattern
             .find_iter(text)
-            .filter(move |hit| counts(kind, text, hit))
+            .filter_map(move |hit| counted(kind, pattern, text, hit))
             .map(move |hit| (hit, *kind))
     })
 }
@@ -74,7 +90,74 @@ pub(super) fn reaching<'a>(
         pattern
             .reaching(text, allowed)
             .into_iter()
-            .filter(move |hit| counts(kind, text, hit))
+            .filter_map(move |hit| counted(kind, pattern, text, hit))
+            .filter(move |hit| !allowed.holds(hit))
             .map(move |hit| (hit, *kind))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Texts of up to five pieces: a check reports one exactly when the longest match from
+    /// some start counts, and no one allowed phrase holds it.
+    fn agrees_with_every_start(kind: &str, pieces: &[&str]) {
+        let (_, pattern) = DETECTORS.iter().find(|(name, _)| *name == kind).unwrap();
+        let mut real = 0;
+        for len in 1..=5 {
+            for mut number in 0..pieces.len().pow(len) {
+                let mut text = String::new();
+                let mut edges = vec![0];
+                for _ in 0..len {
+                    text += pieces[number % pieces.len()];
+                    edges.push(text.len());
+                    number /= pieces.len();
+                }
+                let counted: Vec<_> = text
+                    .char_indices()
+                    .filter_map(|(start, _)| pattern.longest_at(&text, start))
+                    .filter(|hit| counts(kind, &text, hit))
+                    .collect();
+                real += usize::from(!counted.is_empty());
+                assert_eq!(
+                    find(&text).any(|(_, found)| found == kind),
+                    !counted.is_empty(),
+                    "{kind} in {text:?}"
+                );
+                if len > 4 {
+                    continue;
+                }
+                for (i, start) in edges.iter().enumerate() {
+                    for end in &edges[i + 1..] {
+                        let allowed = Allowed::new(std::iter::once(*start..*end).collect());
+                        assert_eq!(
+                            reaching(&text, &allowed).any(|(_, found)| found == kind),
+                            counted.iter().any(|hit| !allowed.holds(hit)),
+                            "{kind} in {text:?}, allow {start}..{end}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(real > 0, "{kind}: no text holds a real one");
+    }
+
+    #[test]
+    fn a_skipped_email_hides_no_other() {
+        agrees_with_every_start(
+            "email",
+            &["a", "@b.test", "@example.com", "@c.co", "+", ".", " "],
+        );
+    }
+
+    #[test]
+    fn a_skipped_private_host_hides_no_other() {
+        agrees_with_every_start("private host", &["a", ".lan", ".local", "-", "_", ".", " "]);
+    }
+
+    #[test]
+    fn a_skipped_ticket_id_hides_no_other() {
+        agrees_with_every_start("ticket id", &["SHA", "UTF", "AB", "-", "25", "_", " "]);
+    }
 }

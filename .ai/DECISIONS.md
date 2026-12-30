@@ -970,6 +970,9 @@ stay in one place (VO-D6): the panel guard's checks and the anonymizer's rules, 
   holds all of it. Voice looks for the longest match from each place inside such a match, and from its end, so
   a lazy pattern counts too: `maple.*?orchard` with `maple orchard` allowed is reported when another `orchard` follows on
   the line. Reporting too much is the safe side here: allow the longer phrase, or write a narrower pattern.
+- **An address skipped on purpose never hides a real one (VF93).** An email at a reserved domain (`example.com`, `.test`) is
+  skipped, but in `z@w.test@…` a second address starts in its domain, so Voice looks once more after its `@`. The other
+  skipped kinds (a standard's name, a private host with more name after it) hide none; a test tries every start.
 - **A missing list isn't clean.** `private.json` is never committed, so a second copy of an assistant has none. A
   caller that is fine with Voice's own checks alone accepts 5 on purpose; `"anonymizer": {}` says there is nothing to list.
 - **The text is reported, never changed.** What the anonymizer would replace in a copied skill (a term, a home folder, a
