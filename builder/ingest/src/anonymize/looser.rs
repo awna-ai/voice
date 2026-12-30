@@ -64,10 +64,10 @@ impl Allow {
 
     fn ranges(&self, plain: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
-        for pattern in &self.written {
+        if let Some(pattern) = &self.written {
             ranges.extend(terms::matches(plain, pattern).map(|(start, end)| start..end));
         }
-        for pattern in &self.looser {
+        if let Some(pattern) = &self.looser {
             // A looser match can be as long as the text, so it is not searched again from each of its characters.
             ranges.extend(
                 pattern

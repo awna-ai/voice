@@ -196,6 +196,19 @@ fn a_match_that_starts_at_a_trailing_underscore_is_not_hidden() {
         "allow": ["maple street)"]
     }));
     found(&["maple street)_secret\ncode"], &r);
+    // This one can only start between the two underscores.
+    let r = rules(json!({
+        "patterns": [r"maple street\)\b|\Bx?#secret code"],
+        "allow": ["maple street)"]
+    }));
+    found(&["maple street)__#secret\ncode"], &r);
+    clean(&["maple street)__#other\ncode"], &r);
+}
+
+#[test]
+fn a_hit_is_on_the_line_of_its_first_word() {
+    let r = rules(json!({"patterns": [r"\smaple orchard"]}));
+    found(&[" maple\norchard"], &r);
 }
 
 #[test]
@@ -204,6 +217,25 @@ fn phrases_allowed_as_written_quiet_the_looser_pattern_too() {
     let r = rules(json!({"patterns": [r"(?:maple|12345)\b", "github"], "allow": ["12345"]}));
     clean(&["12345", "git@github.com:sample/kit.git"], &r);
     found(&["github", "123456 maple"], &r);
+    // The phrase is read as the plain copy shows it.
+    clean(
+        &["12345–6"],
+        &rules(json!({"patterns": [r"(?:maple|12345)\b"], "allow": ["12345–6"]})),
+    );
+}
+
+#[test]
+fn a_pattern_that_holds_a_replaced_term_is_found_before_it_goes() {
+    let r = rules(json!({"patterns": ["maple pebble"], "terms": ["Pebble Freight"]}));
+    match file("maple\nPebble Freight", &r) {
+        FileResult::Refused(found) => {
+            assert_eq!(
+                found.iter().map(|f| (f.line, f.kind)).collect::<Vec<_>>(),
+                [(1, KIND)]
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -271,7 +303,7 @@ fn an_edge_underscore_of_the_patterns_own_is_never_trimmed() {
 }
 
 #[test]
-fn a_placeholder_or_a_shortened_home_folder_joins_nothing() {
+fn a_placeholder_joins_nothing_and_a_home_folder_is_not_read() {
     let r = rules(json!({
         "patterns": ["maple orchard", "robin", "term 1"],
         "terms": ["Pebble Freight"]
