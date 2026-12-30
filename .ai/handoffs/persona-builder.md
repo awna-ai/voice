@@ -108,6 +108,29 @@ One record per slice, newest first. Paraphrase only; no real person.
   `VOICE_TEST_HOLDING_CHILD` set by hand makes the two tests fork inside the whole suite.
 - **Not verified:** Linux, where the same unlock is documented but was not run.
 
+## VF93: an address skipped on purpose no longer hides a real one that overlaps it (2026-12-28, lane: V9)
+
+- **What:** the email check skips reserved domains, and in `z@w.test@…` the skipped address hid the one that starts in its domain.
+  `counted` in `builder/ingest/src/anonymize/detect.rs` now looks once more, right after the skipped one's `@`, for both searches.
+- **Only emails had the gap.** For ticket ids and private hosts the test that tries every start of every text of up to five
+  pieces passed on the old code. One look is enough for an email, and it keeps a long line linear; the brief says why.
+- **Who:** Teo's runner 3, run `awna-work/2026-12-28T205222-0500-r3`. Claude wrote it: Codex does not start on Teo.
+- **Commits:** the change, this record. Brief: `plans/briefs/VF93-skipped-email-overlap.md`.
+- **Red, then green:** the every-start test for emails and two cases in `tests/anonymize_overlap.rs` failed on their assertions
+  first. Six mutants, all killed; one (starting one character late) lived until a domain that starts with a hyphen was added.
+- **Compared with the build before** (release builds, 400,000 random texts, with and without allowed phrases): nothing found
+  before was lost, only `email` was added (217 texts), and an address reader without a regex agreed on every text.
+- **Time** (measured, 1 MiB on one line, six shapes): no slower than before, 7 to 20 milliseconds each.
+- **`ci-local.sh --tier touched`** on the change: all 16 steps passed. The full gate has not run; the land runs it.
+- **Security review** (Sonnet, on the change, 5 files, +177 -11): nothing critical, high or medium, two lows. The brief spelled out a
+  made-up address, shortened with this record. Accepted: with odd allowed phrases a text can name one kind fewer than before (`email`
+  without `private host`), and it is still refused.
+- **Verifier** (Fable, on the change): PASS, two nits. Her own oracles found no miss in about 200 million cases with allowed phrases and 5.4
+  million through the whole check. Not taken: wider pieces in the committed test (she ran them, nothing found), and VF92's
+  record calling this gap VF93's, which was true when written.
+- **Older, seen by the Verifier, left as it is:** `a@b.co.test` with `test` allowed is refused, because `a@b.co` is left behind.
+- **Not verified:** the file check where a replaced term sits right beside such an address, beyond the tests there were.
+- **Skills:** ✅ tdd-skill, security-and-hardening; ⚠️ code-quality and plain-language not loaded.
 ## VF91c: the person's own patterns are found past formatting and line wraps (2026-12-28, lane: V9)
 
 - **What:** a pattern in the person's list, such as `maple orchard`, is also found over a line wrap, in bold, or with a hidden

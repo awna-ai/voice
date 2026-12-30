@@ -6,7 +6,7 @@ Card: https://trello.com/c/wPWPXBAJ. Follows VF92 (`VF92-allowed-overlap.md`). I
 
 `counts` in `builder/ingest/src/anonymize/detect.rs` skips some matches on purpose: an email at a reserved domain, a
 standard's name that looks like a ticket id, a private host with more name after it. The search never returns two matches that overlap,
-so `z@w.test@c.co` reads as clean: `z@w.test` is skipped, and `w.test@c.co` starts inside it.
+so `z@w.test@…` reads as clean: `z@w.test` is skipped, and the address that starts at `w.test@` is never seen.
 
 ## The rule
 
