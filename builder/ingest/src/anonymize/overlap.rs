@@ -71,8 +71,8 @@ impl Pattern {
     }
 
     /// As `reaching`, for a pattern that takes in marks around a hit. `own` is the hit without them, and only that
-    /// has to be held. A hit of more than `longest` bytes is never held: looking into it again takes time in step
-    /// with the square of its length.
+    /// has to be held. A hit of more than `longest` bytes is returned as it is: looking into it again takes time in
+    /// step with the square of its length.
     pub fn reaching_past(
         &self,
         text: &str,

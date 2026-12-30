@@ -988,7 +988,7 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
 - **One rewrite for every reader.** The member's `personal` and `secret` filters have it (VF91a), and so do the `patterns` in the person's
   list (VF91c), in `voice anonymize`, the skill copy and its file names, and `voice check-text`. Python's half is VF91b.
 - **The looser pattern only adds.** What the pattern finds as written is found as before. An allowed phrase quiets a looser hit
-  only when the phrase, read the same way, holds all of it (VF92's rule). It never quiets a hit found as written, so
+  only when the phrase, read the same way, holds all of it (VF92's rule). That looser reading never quiets a hit found as written, so
   `maple orchard budget` with only `maple orchard budget sample` allowed is still reported when the line breaks before `sample`.
 - **Underscores around a phrase are Markdown's, not the pattern's.** They don't count as reaching past an allowed phrase, unless
   the pattern could match an underscore of its own.
@@ -997,9 +997,10 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
   written, and the other two copies take the pattern's own mark out. The other two stay because a looser pattern does not cross
   a slash, a bar, or the mark of a comment, a heading or a list item. There those can't be told from a path, a table or the
   next item, and the privacy check stops a save on one finding.
-- **A padded hit is reported.** A looser hit of more than 1,024 bytes is never quieted, because looking into it again takes time in
-  step with the square of its length. An allowed phrase is at most 200 characters.
-- **Hidden characters are taken out before a filter is read as written, too,** beside the text as it stands. A number's shape, a key and
-  an email address have no looser form, so a hidden character inside one hid it from the privacy check and the history readers.
+- **A padded hit is reported.** When the looser pattern's own match is more than 1,024 bytes, no allowed phrase is asked, because looking
+  into it again takes time in step with the square of its length. An allowed phrase is at most 200 characters.
+- **Hidden characters are taken out before a filter is read as written, too,** beside the text as it stands. A number's shape, and the run
+  of letters and digits in a key or an email address, stay as written in the looser pattern, so a hidden character inside one hid
+  it from the privacy check and the history readers.
 - **A part Voice can't loosen is said, never guessed.** It runs only as it is written. The privacy check names the field, and `check-text`'s
   help says so; neither shows the pattern. A number's shape is left as written on purpose, so it is not named.

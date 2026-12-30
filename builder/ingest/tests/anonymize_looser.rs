@@ -208,7 +208,11 @@ fn a_match_that_starts_at_a_trailing_underscore_is_not_hidden() {
 #[test]
 fn a_hit_is_on_the_line_of_its_first_word() {
     let r = rules(json!({"patterns": [r"\smaple orchard"]}));
-    found(&[" maple\norchard"], &r);
+    // The match itself starts at the line break before "maple".
+    assert_eq!(
+        readers("one\nmaple\norchard", &r),
+        (vec![(2, KIND)], vec![KIND], true)
+    );
 }
 
 #[test]
@@ -219,8 +223,8 @@ fn phrases_allowed_as_written_quiet_the_looser_pattern_too() {
     found(&["github", "123456 maple"], &r);
     // The phrase is read as the plain copy shows it.
     clean(
-        &["12345–6"],
-        &rules(json!({"patterns": [r"(?:maple|12345)\b"], "allow": ["12345–6"]})),
+        &["１２３４５"],
+        &rules(json!({"patterns": [r"(?:maple|12345)\b"], "allow": ["１２３４５"]})),
     );
 }
 
