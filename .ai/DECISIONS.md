@@ -997,8 +997,9 @@ Voice makes a looser pattern from each one and runs it on a plain copy of the te
   written, and the other two copies take the pattern's own mark out. The other two stay because a looser pattern does not cross
   a slash, a bar, or the mark of a comment, a heading or a list item. There those can't be told from a path, a table or the
   next item, and the privacy check stops a save on one finding.
-- **A padded hit is reported.** When the looser pattern's own match is more than 1,024 bytes, no allowed phrase is asked, because looking
-  into it again takes time in step with the square of its length. An allowed phrase is at most 200 characters.
+- **A padded hit is reported.** When the match the looser pattern finds first is more than 1,024 bytes, no allowed phrase is asked, because
+  looking into it again takes time in step with the square of its length. A longer match found while looking into a short one still asks
+  them, and is quiet only when one phrase holds all of it. An allowed phrase is at most 200 characters.
 - **Hidden characters are taken out before a filter is read as written, too,** beside the text as it stands. A number's shape, and the run
   of letters and digits in a key or an email address, stay as written in the looser pattern, so a hidden character inside one hid
   it from the privacy check and the history readers.
